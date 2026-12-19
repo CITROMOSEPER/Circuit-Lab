@@ -118,3 +118,11 @@ Add a `def('mytype', { … })` entry in `js/components.js` with `terms` (grid-un
 `box`, `props`, `draw(g, c, el, S)` and the model hooks: `stamp(el, S)` writes into the MNA matrix
 (`S.G`, `S.Isrc`, `S.VS`, `S.NL`, …) and `accept(el, S)` records terminal currents in `el.ti` after each step.
 It shows up in the palette automatically. (Or, without code: write a `.crctlbpart` file, see `js/parts.js`.)
+
+## About
+
+Made by Nemes Dániel. The app is open source under the [MIT License](LICENSE). The one piece of third-party code it contains, pdf.js (for reading PDFs), is credited in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Issues and suggestions are welcome on GitHub.
+
+To pass the app on, press **Invite others** at the bottom of **Settings**: a big QR code to the app, to scan with another phone's camera, and the link to copy.
