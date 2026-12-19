@@ -1,0 +1,1602 @@
+'use strict';
+// Schematic canvas: rendering, hit-testing and direct manipulation.
+//
+// Built for touch first, and just as good with a mouse, a pen and a keyboard (gestures from Whiteboard):
+//   one finger      on a part: move it · on a terminal: draw a wire · on empty board: pan (with momentum)
+//   tap             select, flip a switch · tap empty board: deselect
+//   double tap      on a part: edit its values · on empty board: paste there
+//   press and hold  on a part: its menu · on empty board: box-select (lift without moving: the board's menu)
+//   two fingers     pinch to zoom and pan · a quick two-finger tap undoes, three fingers redo
+//   while dragging  tap with a second finger to rotate what you hold
+//   a stylus        works like a mouse; the hand resting on the screen is ignored while it writes
+// Mouse: drag empty board to box-select, right/middle drag or Space+drag to pan, wheel to zoom.
+
+const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+const MIN_SCALE = 2, MAX_SCALE = 160, BASE_SCALE = 24;
+const LONG_PRESS = 480;
+const TAP_TOGETHER = 140, TAP_APART = 36, TAP_SPAN = 300;      // ms, px, px (multi-finger taps)
+const JUMP = 60, JUMP_SPEED = 3;                                 // touch glitches: px, px/ms
+const PINCH_MIN = 40;
+
+const hexToRgb = (h) => {
+  h = h.trim();
+  if (h.startsWith('rgb')) return h.match(/[\d.]+/g).slice(0, 3).map(Number);
+  h = h.replace('#', '');
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  const n = parseInt(h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+
+function distToSeg(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const L = dx * dx + dy * dy;
+  let t = L ? ((px - x1) * dx + (py - y1) * dy) / L : 0;
+  t = clamp(t, 0, 1);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+const PRINT_COLORS = { bg: '#ffffff', grid: 'rgba(0,0,0,0.16)', fg: '#111111', muted: '#444444', accent: '#0071e3', wire: '#111111', dot: '#f5a300', panel: '#ffffff', on: '#0071e3', tip: '#fff', tipInk: '#111' };
+
+class Editor {
+  constructor(canvas, app) {
+    this.cv = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.app = app;
+    this.scale = BASE_SCALE;
+    this.ox = 0; this.oy = 0;
+    this.sel = new Set();
+    this.tool = 'select';
+    this.drag = null;
+    this.hover = null;
+    this.placing = null;
+    this.pinSel = null;            // a sheet block's pin, selected on its own: { comp, id }
+    this.laser = { el: document.getElementById('laser'), trail: [] };
+    this.touches = new Map();
+    this.tap = null;
+    this.lastTap = null;
+    this.penDown = false; this.lastPen = -1e9;
+    this.inertia = null;
+    this.viewAnim = null;
+    this.res = { x: new Spring(0, { response: 0.25, damping: 0.8 }), y: new Spring(0, { response: 0.25, damping: 0.8 }) };
+    this.moving = null;
+    this.mouse = { sx: 0, sy: 0, inside: false };
+    this.vr = 5;
+    this.colors = {};
+    this.spaceDown = false;
+    this.exporting = false;
+    this.readColors();
+    this.resize();
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.bind();
+  }
+
+  /* ---------------- view ---------------- */
+
+  resize() {
+    const r = this.cv.getBoundingClientRect();
+    this.dpr = window.devicePixelRatio || 1;
+    this.W = r.width; this.H = r.height;
+    this.cv.width = Math.round(r.width * this.dpr);
+    this.cv.height = Math.round(r.height * this.dpr);
+    this.dirty = true;
+  }
+
+  readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (n) => cs.getPropertyValue(n).trim();
+    this.colors = {
+      bg: v('--canvas'), paper: v('--canvas'), grid: v('--grid'), gridLine: v('--grid-line'), fg: v('--ink'), muted: v('--ink-2'), accent: v('--accent'),
+      wire: v('--wire'), dot: v('--dot'), panel: v('--canvas'), on: v('--accent'), tip: v('--tip'), tipInk: v('--tip-ink'),
+    };
+    this.rgb = { wire: hexToRgb(this.colors.wire), pos: hexToRgb(v('--pos')), neg: hexToRgb(v('--neg')) };
+    // A sheet, as in Whiteboard: what lies outside the page is tinted, the page has a fine edge.
+    const c = hexToRgb(this.colors.bg), dark = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 128;
+    this.colors.outside = dark ? 'rgba(0, 0, 0, 0.32)' : 'rgba(96, 96, 104, 0.13)';
+    this.colors.edge = dark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(0, 0, 0, 0.22)';
+    this.dirty = true;
+  }
+
+  toWorld(sx, sy) { return [(sx - this.ox) / this.scale, (sy - this.oy) / this.scale]; }
+  toScreen(wx, wy) { return [wx * this.scale + this.ox, wy * this.scale + this.oy]; }
+
+  get zoom() { return this.scale / BASE_SCALE; }
+
+  zoomAt(sx, sy, factor) {
+    if (this.app.settings.zoomLock) return;          // zoom lock (the zoom menu): the wheel and the keys leave the zoom alone
+    const ns = clamp(this.scale * factor, MIN_SCALE, MAX_SCALE);
+    const [wx, wy] = this.toWorld(sx, sy);
+    this.scale = ns;
+    this.ox = sx - wx * ns; this.oy = sy - wy * ns;
+    this.viewAnim = null;
+    this.dirty = true;
+    this.app.viewChanged?.();
+  }
+
+  /** Zoom to a percentage around the middle of the free area (animated). */
+  zoomTo(pct, animate = true) {
+    const ins = this.app.insets();
+    const cx = ins.left + (this.W - ins.left - ins.right) / 2, cy = ins.top + (this.H - ins.top - ins.bottom) / 2;
+    const s = clamp((pct / 100) * BASE_SCALE, MIN_SCALE, MAX_SCALE);
+    const [wx, wy] = this.toWorld(cx, cy);
+    this.animateTo(s, cx - wx * s, cy - wy * s, animate);
+  }
+
+  animateTo(s, ox, oy, animate = true) {
+    if (!animate || reducedMotion.value) { this.scale = s; this.ox = ox; this.oy = oy; this.dirty = true; this.app.viewChanged?.(); return; }
+    const mk = (v, t) => { const sp = new Spring(v, { response: 0.45, damping: 1 }); sp.to(t); return sp; };
+    this.viewAnim = { s: mk(this.scale, s), x: mk(this.ox, ox), y: mk(this.oy, oy) };
+  }
+
+  /* The sideways lock (the button beside undo, on a sheet): the page stays centred left to right;
+     moving the board only scrolls it up and down (as in Whiteboard). */
+  holdSheetCentre() {
+    if (!this.app.hLocked?.()) return;
+    const page = pageOf(this.app.circuit.board), ins = this.app.insets();
+    const ox = ins.left + (this.W - ins.left - ins.right) / 2 - (page.x + page.w / 2) * this.scale;
+    if (Math.abs(ox - this.ox) > 0.01) { this.ox = ox; this.dirty = true; }
+    if (this.inertia) this.inertia.vx = 0;
+  }
+
+  /** Bounds of everything on the board, in grid units, or null. */
+  contentBounds() {
+    const c = this.app.circuit;
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const comp of c.components) { const b = worldBox(comp); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
+    for (const w of c.wires) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); x2 = Math.max(x2, w.x1, w.x2); y2 = Math.max(y2, w.y1, w.y2); }
+    for (const p of c.pictures || []) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x + p.w); y2 = Math.max(y2, p.y + p.h); }
+    return Number.isFinite(x1) ? [x1, y1, x2, y2] : null;
+  }
+
+  /** Animate the view to fit the circuit, or the page on a sheet (critically damped spring). */
+  fit(animate = true, what = 'auto') {
+    const page = pageOf(this.app.circuit.board);
+    let b = what !== 'circuit' && page ? [page.x, page.y, page.x + page.w, page.y + page.h] : this.contentBounds();
+    if (!b) b = page ? [page.x, page.y, page.x + page.w, page.y + page.h] : null;
+    const ins = this.app.insets();
+    if (!b) {                                         // nothing on an endless board: 100 %, around the origin
+      const cx = ins.left + (this.W - ins.left - ins.right) / 2, cy = ins.top + (this.H - ins.top - ins.bottom) / 2;
+      this.animateTo(BASE_SCALE, cx, cy, animate);
+      return;
+    }
+    const [x1, y1, x2, y2] = b;
+    const pad = page && what !== 'circuit' ? 24 : 56;
+    const aw = Math.max(80, this.W - ins.left - ins.right - pad * 2), ah = Math.max(80, this.H - ins.top - ins.bottom - pad * 2);
+    const s = clamp(Math.min(aw / Math.max(x2 - x1, 4), ah / Math.max(y2 - y1, 4)), MIN_SCALE, 44);
+    const cx = ins.left + pad + aw / 2, cy = ins.top + pad + ah / 2;
+    this.animateTo(s, cx - ((x1 + x2) / 2) * s, cy - ((y1 + y2) / 2) * s, animate);
+  }
+
+  /* ---------------- hit testing ---------------- */
+
+  hitTerminal(wx, wy, touch) {
+    const r = Math.max(0.45, (touch ? 14 : 8) / this.scale);
+    const comps = this.app.circuit.components;
+    let best = null, bd = r;
+    for (let i = comps.length - 1; i >= 0; i--) {
+      const tp = termPos(comps[i]);
+      for (let k = 0; k < tp.length; k++) {
+        const d = Math.hypot(tp[k][0] - wx, tp[k][1] - wy);
+        if (d < bd) { bd = d; best = { comp: comps[i], k, x: tp[k][0], y: tp[k][1] }; }
+      }
+    }
+    return best;
+  }
+  hitComp(wx, wy, touch) {
+    const comps = this.app.circuit.components;
+    const pad = touch ? Math.max(0.25, 6 / this.scale) : 0.25;
+    for (let i = comps.length - 1; i >= 0; i--) {
+      const c = comps[i];
+      const [lx, ly] = toLocal(c, wx, wy);
+      const b = boxOf(c);
+      if (lx >= b[0] - pad && lx <= b[2] + pad && ly >= b[1] - pad && ly <= b[3] + pad) return c;
+    }
+    return null;
+  }
+  hitWire(wx, wy, touch) {
+    const r = Math.max(0.35, (touch ? 12 : 6) / this.scale);
+    const ws = this.app.circuit.wires;
+    for (let i = ws.length - 1; i >= 0; i--) {
+      const w = ws[i];
+      if (distToSeg(wx, wy, w.x1, w.y1, w.x2, w.y2) < r) return w;
+    }
+    return null;
+  }
+  hitWireEnd(wx, wy, touch) {
+    const r = Math.max(0.4, (touch ? 14 : 7) / this.scale);
+    const ws = this.app.circuit.wires;
+    for (let i = ws.length - 1; i >= 0; i--) {
+      const w = ws[i];
+      if (Math.hypot(w.x1 - wx, w.y1 - wy) < r) return { w, end: 1, x: w.x1, y: w.y1 };
+      if (Math.hypot(w.x2 - wx, w.y2 - wy) < r) return { w, end: 2, x: w.x2, y: w.y2 };
+    }
+    return null;
+  }
+  hitPicture(wx, wy, withLocked = false) {
+    const ps = this.app.circuit.pictures || [];
+    for (let i = ps.length - 1; i >= 0; i--) {
+      const p = ps[i];
+      if ((withLocked || !p.locked) && wx >= p.x && wx <= p.x + p.w && wy >= p.y && wy <= p.y + p.h) return p;
+    }
+    return null;
+  }
+  /** The resize handle of a single selected picture, at screen point. */
+  hitHandle(sx, sy, touch) {
+    if (this.sel.size !== 1) return null;
+    const id = [...this.sel][0];
+    const c = this.app.circuit.components.find((q) => q.id === id && q.sheet);
+    if (c) {                                         // a sheet block: its bottom right corner resizes it
+      const [hx, hy] = this.toScreen(...xf(c, c.sheet.w, c.sheet.h));
+      return Math.hypot(hx - sx, hy - sy) < (touch ? 22 : 11) ? { block: c } : null;
+    }
+    const p = (this.app.circuit.pictures || []).find((q) => q.id === id);
+    if (!p) return null;
+    const [hx, hy] = this.toScreen(p.x + p.w, p.y + p.h);
+    return Math.hypot(hx - sx, hy - sy) < (touch ? 22 : 11) ? p : null;
+  }
+  hitAt(wx, wy, touch, withLocked) {
+    const t = this.hitTerminal(wx, wy, touch);
+    if (t) return { kind: 'term', ...t };
+    const c = this.hitComp(wx, wy, touch);
+    if (c) return { kind: 'comp', comp: c };
+    const w = this.hitWire(wx, wy, touch);
+    if (w) return { kind: 'wire', wire: w };
+    const p = this.hitPicture(wx, wy, withLocked);
+    if (p) return { kind: 'pic', pic: p };
+    return null;
+  }
+
+  /* ---------------- events ---------------- */
+
+  bind() {
+    const cv = this.cv;
+    cv.addEventListener('pointerdown', (e) => this.onDown(e));
+    cv.addEventListener('pointermove', (e) => this.onMove(e));
+    cv.addEventListener('pointerup', (e) => this.onUp(e, false));
+    cv.addEventListener('pointercancel', (e) => this.onUp(e, true));
+    cv.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'touch') return;
+      this.mouse.inside = false; this.hover = null; this.dirty = true;
+      this.laserOff();
+      this.app.livePointer?.(null);
+    });
+    cv.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') this.mouse.inside = true; });
+    cv.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    cv.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
+  }
+
+  local(e) { const r = this.cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+
+  onDown(e) {
+    const [sx, sy] = this.local(e);
+    const now = performance.now();
+    this.app.closeMenus();
+    this.inertia = null; this.viewAnim = null;
+    if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
+    try { this.cv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+
+    if (e.pointerType === 'touch') {
+      if (this.penDown || now - this.lastPen < 400) return;   // the hand resting while a stylus writes
+      this.touches.set(e.pointerId, { x: sx, y: sy, sx, sy });
+      const n = this.touches.size;
+      const down = { x: sx, y: sy, t: now, size: Math.max(e.width || 0, e.height || 0) };
+      if (n === 1) {
+        this.tap = { t: now, max: 1, moved: false, dirty: now - this.lastPen < 1000, downs: [down], ups: [] };
+        this.begin(e, sx, sy, 'touch');
+        return;
+      }
+      if (this.tap) { this.tap.max = Math.max(this.tap.max, n); this.tap.downs.push(down); }
+      const d = this.drag;
+      // A second finger tapping while the first drags parts: rotate them.
+      if (n === 2 && d && d.kind === 'move' && d.moved && d.touch) { d.rotTap = { id: e.pointerId, t: now, x: sx, y: sy }; if (this.tap) this.tap.moved = true; return; }
+      if (d && d.kind === 'pinch') return;                      // a third finger: the first two keep the pinch
+      this.abandon();
+      this.beginPinch();
+      return;
+    }
+
+    this.touches.clear(); this.tap = null;
+    if (e.pointerType === 'pen') { this.penDown = true; this.lastPen = now; }
+    if (this.drag) return;
+    if (e.button === 2 && this.placing) { this.cancelPlacing(); return; }      // a right click stops putting parts down
+    if (e.button === 1 || e.button === 2 || this.spaceDown || this.tool === 'hand') {
+      if (this.spaceDown) this.app.spaceUsed = true;
+      this.drag = { kind: 'pan', id: e.pointerId, sx, sy, ox: this.ox, oy: this.oy, hist: [[sx, sy, e.timeStamp]], moved: false, button: e.button };
+      this.cv.classList.add('panning');
+      return;
+    }
+    if (e.button !== 0) return;
+    this.begin(e, sx, sy, e.pointerType);
+  }
+
+  /** What a press starts (one finger, the mouse's left button or a pen). */
+  begin(e, sx, sy, ptype) {
+    const touch = ptype === 'touch';
+    const [wx, wy] = this.toWorld(sx, sy);
+    const gx = Math.round(wx), gy = Math.round(wy);
+    const base = { id: e.pointerId, sx, sy, wx, wy, moved: false, shift: e.shiftKey, touch, ptype, t0: performance.now() };
+
+    if (this.placing) {
+      if (touch) { this.drag = { ...base, kind: 'place' }; this.mouse.inside = true; this.ghostTo(wx, wy); return; }
+      this.ghostTo(wx, wy);
+      this.app.placeFromGhost(e.shiftKey);
+      return;
+    }
+    if (this.pinSel) { this.pinSel = null; this.dirty = true; }      // (a press anywhere else lets go of a selected pin)
+    if (this.tool === 'laser') { this.drag = { ...base, kind: 'laser' }; this.laserAt(e.clientX, e.clientY); return; }   // the laser only points
+    if (this.tool === 'hand' && touch) { this.startPan(base, true); return; }
+
+    const hp = this.hitHandle(sx, sy, touch);
+    if (hp && hp.block) { this.drag = { ...base, kind: 'sheetsize', comp: hp.block }; return; }
+    if (hp) { this.drag = { ...base, kind: 'resize', pic: hp, x0: hp.x, y0: hp.y, w0: hp.w, h0: hp.h }; return; }
+
+    if (this.tool === 'wire') {
+      const t = this.hitTerminal(wx, wy, touch);
+      const p = t ? [t.x, t.y] : clampPoint(this.app.circuit.board, gx, gy);
+      this.drag = { ...base, kind: 'wire', x0: p[0], y0: p[1], x1: p[0], y1: p[1], dir: null };
+      return;
+    }
+
+    const term = this.hitTerminal(wx, wy, touch);
+    const comp = this.hitComp(wx, wy, touch);
+    // A terminal hit wins unless the pointer is well inside the body of another part
+    if (term && !(comp && comp !== term.comp)) {
+      this.drag = { ...base, kind: 'wire', x0: term.x, y0: term.y, x1: term.x, y1: term.y, dir: null };
+      if (touch) this.armHold(base, { kind: 'term', ...term });
+      return;
+    }
+    // A sheet block's pin (its lead or its name): selected on its own, and dragged along the block's edges.
+    const sp = hitSheetPin(this.app.circuit.components, wx, wy, touch ? 0.6 : 0.4);
+    if (sp && !(comp && comp !== sp.comp && !term)) {
+      this.pinSel = { comp: sp.comp, id: sp.pin.id };
+      if (!this.sel.has(sp.comp.id)) this.sel = this.app.withGroups(new Set([sp.comp.id]));
+      this.app.selectionChanged();
+      this.drag = { ...base, kind: 'pin', comp: sp.comp, pin: sp.pin };
+      return;
+    }
+    this.pinSel = null;
+    const end = this.hitWireEnd(wx, wy, touch);
+    if (end && this.sel.has(end.w.id)) {
+      this.drag = { ...base, kind: 'endpoint', w: end.w, end: end.end };
+      return;
+    }
+    if (comp) {
+      const def = TYPES[comp.type];
+      const wasSel = this.sel.has(comp.id), ids = this.app.withGroups(new Set([comp.id]));
+      if (e.shiftKey || e.ctrlKey || e.metaKey) { for (const id of ids) wasSel ? this.sel.delete(id) : this.sel.add(id); }
+      else if (!wasSel) this.sel = new Set(ids);
+      this.app.selectionChanged();
+      if (def.interactive && def.interact(comp, 'down')) this.app.live(true);
+      this.drag = { ...base, kind: 'move', target: comp, wasSel };
+      if (touch && !def.interactive) this.armHold(base, { kind: 'comp', comp });
+      return;
+    }
+    if (end) {
+      this.drag = { ...base, kind: 'wire', x0: end.x, y0: end.y, x1: end.x, y1: end.y, dir: null };
+      return;
+    }
+    const wire = this.hitWire(wx, wy, touch);
+    const pic = !wire && this.hitPicture(wx, wy);
+    const item = wire || pic;
+    if (item) {
+      const wasSel = this.sel.has(item.id), ids = this.app.withGroups(new Set([item.id]));
+      if (e.shiftKey || e.ctrlKey || e.metaKey) { for (const id of ids) wasSel ? this.sel.delete(id) : this.sel.add(id); }
+      else if (!wasSel) this.sel = new Set(ids);
+      this.app.selectionChanged();
+      this.drag = { ...base, kind: 'move', target: item, wasSel };
+      if (touch) this.armHold(base, wire ? { kind: 'wire', wire } : { kind: 'pic', pic });
+      return;
+    }
+    if (touch) { this.startPan(base, true); this.armHold(base, null); return; }
+    if (!(e.shiftKey || e.ctrlKey || e.metaKey) && this.sel.size) { this.sel.clear(); this.app.selectionChanged(); }
+    this.drag = { ...base, kind: 'box', x1: wx, y1: wy, x2: wx, y2: wy, base: new Set(this.sel) };
+  }
+
+  startPan(base, tapClear) {
+    this.drag = { ...base, kind: 'pan', ox: this.ox, oy: this.oy, hist: [[base.sx, base.sy, performance.now()]], tapClear };
+    this.cv.classList.add('panning');
+  }
+
+  /* Press and hold (touch): on something, its menu; on empty board, box selection. */
+  armHold(base, hit) {
+    clearTimeout(this.holdT);
+    this.holdT = setTimeout(() => {
+      const d = this.drag;
+      if (!d || d.id !== base.id || d.moved || this.touches.size !== 1) return;
+      try { navigator.vibrate?.(12); } catch { /* ignore */ }
+      if (hit) {
+        if (d.kind === 'move' && hit.kind !== 'term') {
+          this.drag = null;
+          const r = this.cv.getBoundingClientRect();
+          this.app.contextMenu(base.sx + r.left, base.sy + r.top, hit);
+          return;
+        }
+        if (d.kind === 'wire') { d.held = true; return; }  // hold on a terminal: still a wire, but its menu if it never moves
+      } else if (d.kind === 'pan') {
+        this.cv.classList.remove('panning');
+        this.drag = { ...base, kind: 'box', x1: base.wx, y1: base.wy, x2: base.wx, y2: base.wy, base: new Set(this.sel), held: true, moved: false };
+        this.dirty = true;
+      }
+    }, LONG_PRESS);
+  }
+
+  abandon() {
+    clearTimeout(this.holdT);
+    const d = this.drag;
+    if (!d) return;
+    if (d.kind === 'move' && d.moved) { this.res.x.set(0); this.res.y.set(0); this.app.commit(); }
+    if (d.kind === 'endpoint') { this.app.cleanupWires(); this.app.commit(); }
+    if (d.kind === 'resize') this.app.commit();
+    this.drag = null;
+    this.cv.classList.remove('panning');
+    this.dirty = true;
+  }
+
+  beginPinch() {
+    const [ia, ib] = [...this.touches.keys()], a = this.touches.get(ia), b = this.touches.get(ib);
+    this.cv.classList.remove('panning');
+    this.drag = { kind: 'pinch', a: ia, b: ib, d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, t: performance.now() };
+  }
+  movePinch() {
+    const p = this.drag, a = this.touches.get(p.a), b = this.touches.get(p.b);
+    if (!a || !b) { if (this.touches.size >= 2) this.beginPinch(); return; }
+    const now = performance.now(), d = Math.hypot(a.x - b.x, a.y - b.y) || 1, cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    const jump = Math.hypot(cx - p.cx, cy - p.cy) > JUMP && Math.hypot(cx - p.cx, cy - p.cy) / Math.max(now - p.t, 8) > JUMP_SPEED;
+    if (jump || (d > PINCH_MIN && p.d > PINCH_MIN && Math.abs(Math.log(d / p.d)) > 0.7)) { Object.assign(p, { d, cx, cy, t: now }); return; }
+    const ratio = d > PINCH_MIN && p.d > PINCH_MIN && !this.app.settings.zoomLock ? clamp(d / p.d, 0.82, 1.22) : 1;
+    const s = clamp(this.scale * ratio, MIN_SCALE, MAX_SCALE), k = s / this.scale;
+    this.ox = cx - (p.cx - this.ox) * k; this.oy = cy - (p.cy - this.oy) * k; this.scale = s;
+    Object.assign(p, { d, cx, cy, t: now });
+    this.dirty = true;
+    this.app.viewChanged?.();
+  }
+
+  /* A two- or three-finger tap: two or three distinct, steady fingers, set down and lifted together. */
+  tapCount(t, now) {
+    const n = t.downs.length;
+    if (t.moved || t.dirty || now - t.t >= 340 || (n !== 2 && n !== 3) || t.max !== n || t.ups.length !== n) return 0;
+    if (t.downs[n - 1].t - t.downs[0].t > TAP_TOGETHER || t.ups[n - 1] - t.ups[0] > TAP_TOGETHER) return 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const d = Math.hypot(t.downs[i].x - t.downs[j].x, t.downs[i].y - t.downs[j].y);
+      if (d < TAP_APART || d > TAP_SPAN) return 0;
+    }
+    const sizes = t.downs.map((d) => d.size).filter((s) => s > 1);
+    if (sizes.length === n && Math.max(...sizes) > 2.2 * Math.min(...sizes)) return 0;
+    return n;
+  }
+
+  onMove(e) {
+    const [sx, sy] = this.local(e);
+    if (e.pointerType === 'touch') {
+      const t = this.touches.get(e.pointerId);
+      if (!t) return;
+      t.x = sx; t.y = sy;
+      if (this.tap && Math.hypot(t.x - t.sx, t.y - t.sy) > 8) this.tap.moved = true;
+      if (this.drag?.kind === 'pinch') { this.movePinch(); return; }
+    } else {
+      if (e.pointerType === 'pen') this.lastPen = performance.now();
+      this.mouse.sx = sx; this.mouse.sy = sy; this.mouse.inside = true;
+    }
+    const [wx, wy] = this.toWorld(sx, sy);
+    if (e.isPrimary) this.app.livePointer?.([wx, wy]);
+    const d = this.drag;
+    this.dirty = true;
+
+    if (!d) {
+      if (e.pointerType === 'touch') return;
+      if (this.tool === 'laser') { this.laserAt(e.clientX, e.clientY); return; }
+      if (this.placing) this.ghostTo(wx, wy);
+      this.updateHover(wx, wy, e.pointerType === 'pen');
+      return;
+    }
+    if (d.id !== undefined && d.id !== e.pointerId) return;
+    const thresh = d.touch ? 9 : 3;
+    if (!d.moved && d.sx !== undefined && Math.hypot(sx - d.sx, sy - d.sy) > thresh) {
+      d.moved = true;
+      clearTimeout(this.holdT);
+      if (d.kind === 'move') this.beginMove(d);
+    }
+
+    switch (d.kind) {
+      case 'pan': {
+        const l = d.hist[d.hist.length - 1];
+        if (d.touch && Math.hypot(sx - l[0], sy - l[1]) > JUMP && Math.hypot(sx - l[0], sy - l[1]) / Math.max(e.timeStamp - l[2], 8) > JUMP_SPEED) {
+          d.ox += l[0] - sx; d.oy += l[1] - sy;          // a glitch: re-anchor, don't jump
+        }
+        this.ox = d.ox + sx - d.sx; this.oy = d.oy + sy - d.sy;
+        d.hist.push([sx, sy, e.timeStamp]);
+        if (d.hist.length > 8) d.hist.shift();
+        this.app.viewChanged?.();
+        break;
+      }
+      case 'place':
+        this.ghostTo(wx, wy);
+        break;
+      case 'laser':
+        this.laserAt(e.clientX, e.clientY);
+        break;
+      case 'pin': {
+        if (!d.moved) break;
+        const at = sheetSpot(d.comp, wx, wy, d.pin);
+        if (at.side !== d.pin.side || at.pos !== d.pin.pos) { d.pin.side = at.side; d.pin.pos = at.pos; this.app.live(); }
+        break;
+      }
+      case 'wire': {
+        const t = this.hitTerminal(wx, wy, d.touch);
+        const [x1, y1] = t ? [t.x, t.y] : clampPoint(this.app.circuit.board, Math.round(wx), Math.round(wy));
+        d.x1 = x1; d.y1 = y1;
+        if (x1 === d.x0 && y1 === d.y0) d.dir = null;
+        else if (!d.dir) d.dir = Math.abs(wx - d.x0) >= Math.abs(wy - d.y0) ? 'h' : 'v';
+        break;
+      }
+      case 'endpoint': {
+        const t = this.hitTerminal(wx, wy, d.touch);
+        const [x, y] = t ? [t.x, t.y] : clampPoint(this.app.circuit.board, Math.round(wx), Math.round(wy));
+        if (d.end === 1) { d.w.x1 = x; d.w.y1 = y; } else { d.w.x2 = x; d.w.y2 = y; }
+        this.app.live();
+        break;
+      }
+      case 'move': {
+        if (!d.moved) break;
+        const rx = wx - d.wx, ry = wy - d.wy;
+        let dx = Math.round(rx / d.snap) * d.snap, dy = Math.round(ry / d.snap) * d.snap;
+        [dx, dy] = clampMove(this.app.circuit.board, d.box, dx, dy);
+        if (dx !== d.dx || dy !== d.dy) {
+          d.dx = dx; d.dy = dy;
+          this.applyMove(d, dx, dy);
+          this.app.live();
+        }
+        // 1:1 tracking: the residual sub-grid offset follows the pointer exactly
+        const cl = confined(this.app.circuit.board);
+        this.res.x.set(cl ? 0 : clamp(rx - dx, -0.5, 0.5)); this.res.y.set(cl ? 0 : clamp(ry - dy, -0.5, 0.5));
+        break;
+      }
+      case 'sheetsize': {
+        // Whole steps; never smaller than its pins need.
+        const s = d.comp.sheet, [lx, ly] = toLocal(d.comp, wx, wy);
+        const need = (sides) => s.pins.filter((p) => sides.includes(p.side)).reduce((a, p) => Math.max(a, p.pos + 1), 2);
+        const w = Math.max(need('tb'), Math.round(lx)), h = Math.max(need('lr'), Math.round(ly));
+        if (w !== s.w || h !== s.h) { s.w = w; s.h = h; this.app.live(); }
+        break;
+      }
+      case 'resize': {
+        const p = d.pic;
+        let w = Math.max(1, wx - d.x0), h = Math.max(1, wy - d.y0);
+        if (!e.shiftKey) { const k = Math.max(w / d.w0, h / d.h0); w = d.w0 * k; h = d.h0 * k; }
+        p.w = Math.round(w * 4) / 4; p.h = Math.round(h * 4) / 4;
+        this.app.live();
+        break;
+      }
+      case 'box': {
+        d.x2 = wx; d.y2 = wy;
+        this.boxSelect(d);
+        break;
+      }
+    }
+  }
+
+  onUp(e, cancelled) {
+    const now = performance.now();
+    if (e.pointerType === 'pen') { this.penDown = false; this.lastPen = now; }
+    if (e.pointerType === 'touch') {
+      if (!this.touches.delete(e.pointerId)) return;
+      if (this.tap) this.tap.ups.push(now);
+      const d = this.drag;
+      if (d?.rotTap && d.rotTap.id === e.pointerId) {
+        if (!cancelled && now - d.rotTap.t < 400) this.rotateDuring(d);
+        d.rotTap = null;
+      } else if (d?.kind === 'pinch') {
+        if (this.touches.size >= 2) this.beginPinch();
+        else if (this.touches.size === 1) {
+          const [id, t] = [...this.touches][0];
+          this.drag = { kind: 'pan', id, sx: t.x, sy: t.y, ox: this.ox, oy: this.oy, hist: [[t.x, t.y, e.timeStamp]], moved: true, touch: true };
+        } else this.drag = null;
+      } else if (d && d.id === e.pointerId) this.endDrag(e, cancelled);
+      if (this.touches.size === 0 && this.tap) {
+        const n = cancelled ? 0 : this.tapCount(this.tap, now);
+        this.tap = null;
+        if (n === 2) this.app.undo(); else if (n === 3) this.app.redo();
+      }
+      return;
+    }
+    const d = this.drag;
+    if (d && (d.id === undefined || d.id === e.pointerId)) this.endDrag(e, cancelled);
+  }
+
+  endDrag(e, cancelled) {
+    clearTimeout(this.holdT);
+    const d = this.drag;
+    this.drag = null;
+    this.dirty = true;
+    this.cv.classList.remove('panning');
+    const [ux, uy] = this.local(e);
+    const tapped = !cancelled && !d.moved && Math.hypot(ux - d.sx, uy - d.sy) < (d.touch ? 10 : 4);
+
+    switch (d.kind) {
+      case 'laser':
+        if (d.touch) this.laserOff();
+        return;
+      case 'pan': {
+        if (tapped) {
+          if (d.button === 2) {
+            const [wx, wy] = this.toWorld(d.sx, d.sy);
+            this.app.contextMenu(e.clientX, e.clientY, this.hitAt(wx, wy, false, true));
+            return;
+          }
+          if (d.tapClear) {
+            const [wx, wy] = this.toWorld(d.sx, d.sy);
+            if (this.doubleTap(d, wx, wy, null)) return;
+            if (this.sel.size) { this.sel.clear(); this.app.selectionChanged(); }
+          }
+          return;
+        }
+        // momentum: project velocity forward (Apple scroll deceleration)
+        const h = d.hist;
+        if (h.length >= 2 && !reducedMotion.value) {
+          const a = h[0], b = h[h.length - 1];
+          const dt = (b[2] - a[2]) / 1000;
+          if (dt > 0 && e.timeStamp - b[2] < 80) {
+            let vx = ((b[0] - a[0]) / dt) * 0.6, vy = ((b[1] - a[1]) / dt) * 0.6;   // a short, light glide
+            const v = Math.hypot(vx, vy);
+            if (v > 1600) { vx *= 1600 / v; vy *= 1600 / v; }
+            if (v > 220) this.inertia = { vx, vy };
+          }
+        }
+        return;
+      }
+      case 'place': {
+        if (cancelled) return;
+        const [wx, wy] = this.toWorld(ux, uy);
+        this.ghostTo(wx, wy);
+        this.app.placeFromGhost(false);
+        return;
+      }
+      case 'wire': {
+        if (d.dir && !cancelled) { this.app.addWires(this.wireSegs(d)); return; }
+        if (tapped && d.held) {
+          const [wx, wy] = this.toWorld(d.sx, d.sy);
+          this.app.contextMenu(e.clientX, e.clientY, this.hitAt(wx, wy, true));
+          return;
+        }
+        if (tapped) {
+          // a tap on a terminal: select its part (and allow a double tap to edit it)
+          const [wx, wy] = this.toWorld(d.sx, d.sy);
+          const t = this.hitTerminal(wx, wy, d.touch);
+          if (t && this.tool !== 'wire' && t.comp.sheet) {          // a sheet block's pin end: that pin, on its own
+            const pin = t.comp.sheet.pins[t.k];
+            if (pin) {
+              if (this.pinSel && this.pinSel.comp === t.comp && this.pinSel.id === pin.id && this.secondTap(d)) { this.app.renameSheetPin(t.comp, pin.id); return; }
+              this.secondTap(d);
+              this.pinSel = { comp: t.comp, id: pin.id };
+              if (!this.sel.has(t.comp.id)) this.sel = this.app.withGroups(new Set([t.comp.id]));
+              this.app.selectionChanged();
+              return;
+            }
+          }
+          if (t && this.tool !== 'wire') {
+            if (this.doubleTap(d, wx, wy, t.comp)) return;
+            if (!this.sel.has(t.comp.id)) { this.sel = this.app.withGroups(new Set([t.comp.id])); this.app.selectionChanged(); }
+          }
+        }
+        return;
+      }
+      case 'endpoint':
+        this.app.cleanupWires();
+        this.app.commit();
+        return;
+      case 'pin':
+        if (d.moved) { syncSheetPorts(d.comp.sheet); this.app.commit(); this.app.refreshInspector(true); }
+        else if (tapped && this.secondTap(d)) this.app.renameSheetPin(d.comp, d.pin.id);
+        return;
+      case 'resize':
+        this.app.commit();
+        return;
+      case 'sheetsize':
+        if (d.moved) { this.app.commit(); this.app.refreshInspector(true); }
+        return;
+      case 'move': {
+        const t = d.target;
+        if (d.moved) {
+          this.res.x.to(0); this.res.y.to(0);
+          this.app.commit();
+        } else {
+          if (t.type && TYPES[t.type].interactive) {
+            const def = TYPES[t.type];
+            const up = def.interact(t, 'up');
+            const click = !cancelled && def.interact(t, 'click');
+            if (up || click) { this.app.live(true); this.app.refreshInspector(true); this.app.commit(); }
+          }
+          if (d.wasSel && !d.shift && this.app.selectedUnits() > 1) { this.sel = this.app.withGroups(new Set([t.id])); this.app.selectionChanged(); }
+          if (tapped && !(t.type && TYPES[t.type].interactive)) {
+            const [wx, wy] = this.toWorld(d.sx, d.sy);
+            this.doubleTap(d, wx, wy, t);
+          }
+        }
+        return;
+      }
+      case 'box':
+        if (d.held && !d.moved && !cancelled) {
+          const [wx, wy] = this.toWorld(d.sx, d.sy);
+          const r = this.cv.getBoundingClientRect();
+          this.app.contextMenu(d.sx + r.left, d.sy + r.top, this.hitAt(wx, wy, true, true), [wx, wy]);
+          return;
+        }
+        if (!d.moved && !cancelled) {
+          const [wx, wy] = this.toWorld(d.sx, d.sy);
+          if (this.doubleTap(d, wx, wy, null)) return;
+        }
+        this.app.selectionChanged();
+        return;
+    }
+  }
+
+  /** The second of two quick taps at one spot: edit what is there, or paste on empty board. */
+  /** Is this tap the second of two quick ones at one spot? */
+  secondTap(d) {
+    const now = performance.now(), p = this.lastTap;
+    this.lastTap = { t: now, sx: d.sx, sy: d.sy, type: d.ptype };
+    if (!p || now - p.t > 380 || p.type !== d.ptype || Math.hypot(d.sx - p.sx, d.sy - p.sy) > (d.touch ? 26 : 8)) return false;
+    this.lastTap = null;
+    return true;
+  }
+  doubleTap(d, wx, wy, target) {
+    if (!this.secondTap(d)) return false;
+    // On a sheet block's edge: a new pin there.
+    const edge = target && target.sheet && hitSheetEdge(target, wx, wy, d.touch ? 0.7 : 0.45);
+    if (edge) { this.app.addSheetPin(target, edge.side, edge.pos); return true; }
+    if (target && target.type && TYPES[target.type].open) { TYPES[target.type].open(this.app, target); return true; }   // a sheet opens
+    if (target && target.type) { this.app.editComponent(target); return true; }
+    if (target && target.src !== undefined) { this.app.refreshInspector(true); return true; }
+    if (!target && this.app.canPaste()) { this.app.paste({ at: [wx, wy] }); return true; }
+    return false;
+  }
+
+  /* Rotate what the first finger is dragging (a tap with a second finger). */
+  rotateDuring(d) {
+    if (!d.comps) return;
+    const pts = [];
+    for (const o of d.comps) pts.push([o.x, o.y]);
+    for (const o of d.wires) pts.push([o.x1, o.y1], [o.x2, o.y2]);
+    if (!pts.length) return;
+    let px, py;
+    if (d.comps.length === 1 && !d.wires.length) [px, py] = pts[0];
+    else {
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      px = Math.round((Math.min(...xs) + Math.max(...xs)) / 2); py = Math.round((Math.min(...ys) + Math.max(...ys)) / 2);
+    }
+    const r = (x, y) => [px - (y - py), py + (x - px)];
+    for (const o of d.comps) { [o.x, o.y] = r(o.x, o.y); o.c.rot = (o.c.rot + 1) & 3; }
+    for (const o of d.wires) { [o.x1, o.y1] = r(o.x1, o.y1); [o.x2, o.y2] = r(o.x2, o.y2); }
+    for (const o of d.ends) { if (o.a) [o.x1, o.y1] = r(o.x1, o.y1); if (o.b) [o.x2, o.y2] = r(o.x2, o.y2); }
+    d.box = this.boundsOfMove(d);
+    this.applyMove(d, d.dx, d.dy);
+    this.app.live();
+    try { navigator.vibrate?.(8); } catch { /* ignore */ }
+  }
+
+  onWheel(e) {
+    e.preventDefault();
+    this.inertia = null; this.viewAnim = null;
+    this.app.closeMenus();
+    const [sx, sy] = this.local(e);
+    let dx = e.deltaX, dy = e.deltaY;
+    if (e.deltaMode === 1) { dx *= 16; dy *= 16; }
+    const [wx, wy] = this.toWorld(sx, sy);
+    const c = this.hitComp(wx, wy);
+    if (c && TYPES[c.type].wheel && !e.ctrlKey && !e.shiftKey) {
+      if (TYPES[c.type].wheel(c, Math.sign(dy))) { this.app.live(true); this.app.refreshInspector(); this.app.commitSoon(); }
+      return;
+    }
+    const mouseWheel = e.deltaMode !== 0 || (dx === 0 && Number.isInteger(dy) && Math.abs(dy) >= 50) || (e.shiftKey && dy === 0 && Math.abs(dx) >= 40);
+    if (mouseWheel && e.shiftKey) { this.oy -= dy || dx; this.dirty = true; this.app.viewChanged?.(); return; }
+    if (mouseWheel && this.app.settings.zoomLock && !e.ctrlKey && !e.metaKey) { this.oy -= dy; this.dirty = true; return; }   // zoom locked: the wheel scrolls
+    if (e.ctrlKey || e.metaKey || mouseWheel) {
+      this.zoomAt(sx, sy, Math.exp(-dy * (e.ctrlKey && !mouseWheel ? 0.01 : 0.0015)));
+    } else {
+      if (this.app.hLocked?.() && Math.abs(dx) > Math.abs(dy)) dy = dx;
+      this.ox -= dx; this.oy -= dy;
+      this.dirty = true;
+      this.app.viewChanged?.();
+    }
+  }
+
+  updateHover(wx, wy, pen) {
+    const h = this.hitAt(wx, wy, pen);
+    this.hover = h;
+    let cur = 'default';
+    if (this.tool === 'laser') cur = 'none';                 // the laser's dot is the pointer
+    else if (this.placing) cur = 'copy';
+    else if (this.tool === 'hand') cur = 'grab';
+    else if (this.hitHandle(this.mouse.sx, this.mouse.sy, pen)) cur = 'nwse-resize';
+    else if (this.tool === 'wire' || h?.kind === 'term') cur = 'crosshair';
+    else if (h?.kind === 'comp') cur = TYPES[h.comp.type].interactive ? 'pointer' : 'grab';
+    else if (h?.kind === 'wire' || h?.kind === 'pic') cur = 'move';
+    this.cv.style.cursor = cur;
+  }
+
+  /* ---------------- placing (parts and stickers) ---------------- */
+
+  startPlacing(type) {
+    const d = TYPES[type];
+    this.app.setTool('select');
+    this.placing = { type, x: 0, y: 0, rot: d.defRot || 0, flip: false, props: defaultProps(type) };
+    this.cv.style.cursor = 'copy';
+    this.dirty = true;
+  }
+  startPlacingSticker(st) {
+    this.app.setTool('select');
+    const data = st.data;
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const c of data.components || []) { if (!TYPES[c.type]) continue; const b = worldBox(c); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
+    for (const w of data.wires || []) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); x2 = Math.max(x2, w.x1, w.x2); y2 = Math.max(y2, w.y1, w.y2); }
+    if (!Number.isFinite(x1)) return;
+    this.placing = { sticker: st, data, cx: Math.round((x1 + x2) / 2), cy: Math.round((y1 + y2) / 2), box: [x1, y1, x2, y2], x: 0, y: 0 };
+    this.cv.style.cursor = 'copy';
+    this.dirty = true;
+  }
+  ghostTo(wx, wy) {
+    const p = this.placing;
+    if (!p) return;
+    let x = Math.round(wx), y = Math.round(wy);
+    const board = this.app.circuit.board;
+    if (p.sticker) {
+      const b = p.box;
+      const [ddx, ddy] = clampMove(board, [b[0] - p.cx + x, b[1] - p.cy + y, b[2] - p.cx + x, b[3] - p.cy + y], 0, 0);
+      x += ddx; y += ddy;
+    } else if (confined(board)) {
+      const wb = worldBox({ ...p, x, y });
+      const [ddx, ddy] = clampMove(board, wb, 0, 0);
+      x += ddx; y += ddy;
+    }
+    p.x = x; p.y = y;
+    this.dirty = true;
+  }
+  /** Dragging from the dock: follow the pointer in screen coordinates. */
+  ghostAt(cx, cy) {
+    const r = this.cv.getBoundingClientRect();
+    const [wx, wy] = this.toWorld(cx - r.left, cy - r.top);
+    this.mouse.sx = cx - r.left; this.mouse.sy = cy - r.top;
+    this.mouse.inside = document.elementFromPoint(cx, cy) === this.cv;
+    this.ghostTo(wx, wy);
+  }
+  dropAt(cx, cy) {
+    this.ghostAt(cx, cy);
+    if (this.placing) this.app.placeFromGhost(false);
+  }
+  cancelPlacing() { this.placing = null; this.cv.style.cursor = 'default'; this.dirty = true; this.app.placingChanged?.(); }
+
+  /* ---------------- edit operations ---------------- */
+
+  wireSegs(d) {
+    const { x0, y0, x1, y1 } = d;
+    const mid = d.dir === 'h' ? [x1, y0] : [x0, y1];
+    const segs = [];
+    if (mid[0] !== x0 || mid[1] !== y0) segs.push([x0, y0, mid[0], mid[1]]);
+    if (mid[0] !== x1 || mid[1] !== y1) segs.push([mid[0], mid[1], x1, y1]);
+    return segs;
+  }
+
+  beginMove(d) {
+    const circ = this.app.circuit;
+    if (!this.sel.has(d.target.id)) { this.sel = this.app.withGroups(new Set([d.target.id])); this.app.selectionChanged(); }
+    const comps = circ.components.filter((c) => this.sel.has(c.id));
+    const wires = circ.wires.filter((w) => this.sel.has(w.id));
+    const pics = (circ.pictures || []).filter((p) => this.sel.has(p.id));
+    const pts = new Set();
+    for (const c of comps) for (const [x, y] of termPos(c)) pts.add(x + ',' + y);
+    for (const w of wires) { pts.add(w.x1 + ',' + w.y1); pts.add(w.x2 + ',' + w.y2); }
+    const ends = [];
+    for (const w of circ.wires) {
+      if (this.sel.has(w.id)) continue;
+      const a = pts.has(w.x1 + ',' + w.y1), b = pts.has(w.x2 + ',' + w.y2);
+      if (a || b) ends.push({ w, a, b, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 });
+    }
+    d.comps = comps.map((c) => ({ c, x: c.x, y: c.y }));
+    d.wires = wires.map((w) => ({ w, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }));
+    d.pics = pics.map((p) => ({ p, x: p.x, y: p.y }));
+    d.ends = ends;
+    d.dx = 0; d.dy = 0;
+    d.snap = !comps.length && !wires.length ? 0.25 : 1;
+    d.box = this.boundsOfMove(d);
+    this.moving = { comps: new Set(comps.map((c) => c.id)), wires: new Set(wires.map((w) => w.id)), pics: new Set(pics.map((p) => p.id)), ends: new Map(ends.map((o) => [o.w.id, o])) };
+  }
+
+  boundsOfMove(d) {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const o of d.comps) { const b = worldBox({ ...o.c, x: o.x, y: o.y }); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
+    for (const o of d.wires) { x1 = Math.min(x1, o.x1, o.x2); y1 = Math.min(y1, o.y1, o.y2); x2 = Math.max(x2, o.x1, o.x2); y2 = Math.max(y2, o.y1, o.y2); }
+    for (const o of d.pics || []) { x1 = Math.min(x1, o.x); y1 = Math.min(y1, o.y); x2 = Math.max(x2, o.x + o.p.w); y2 = Math.max(y2, o.y + o.p.h); }
+    return Number.isFinite(x1) ? [x1, y1, x2, y2] : null;
+  }
+
+  applyMove(d, dx, dy) {
+    for (const o of d.comps) { o.c.x = o.x + dx; o.c.y = o.y + dy; }
+    for (const o of d.wires) { o.w.x1 = o.x1 + dx; o.w.y1 = o.y1 + dy; o.w.x2 = o.x2 + dx; o.w.y2 = o.y2 + dy; }
+    for (const o of d.pics || []) { o.p.x = o.x + dx; o.p.y = o.y + dy; }
+    for (const o of d.ends) {
+      if (o.a) { o.w.x1 = o.x1 + dx; o.w.y1 = o.y1 + dy; }
+      if (o.b) { o.w.x2 = o.x2 + dx; o.w.y2 = o.y2 + dy; }
+    }
+  }
+
+  boxSelect(d) {
+    const x1 = Math.min(d.x1, d.x2), x2 = Math.max(d.x1, d.x2), y1 = Math.min(d.y1, d.y2), y2 = Math.max(d.y1, d.y2);
+    const inside = (x, y) => x >= x1 && x <= x2 && y >= y1 && y <= y2;
+    this.sel = new Set(d.base);
+    for (const c of this.app.circuit.components) {
+      const b = worldBox(c);
+      if (b[0] <= x2 && b[2] >= x1 && b[1] <= y2 && b[3] >= y1) this.sel.add(c.id);
+    }
+    for (const w of this.app.circuit.wires) {
+      if (inside(w.x1, w.y1) || inside(w.x2, w.y2) || inside((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2)) this.sel.add(w.id);
+    }
+    for (const p of this.app.circuit.pictures || []) {
+      if (!p.locked && p.x >= x1 && p.x + p.w <= x2 && p.y >= y1 && p.y + p.h <= y2) this.sel.add(p.id);
+    }
+    this.sel = this.app.withGroups(this.sel);
+  }
+
+  /* ---------------- rendering ---------------- */
+
+  vcol(v) {
+    if (!this.app.settings.voltColors || !this.app.simActive || this.print) return this.colors.wire;
+    let t = clamp(v / this.vr, -1, 1);
+    const tgt = t >= 0 ? this.rgb.pos : this.rgb.neg;
+    t = Math.pow(Math.abs(t), 0.75);
+    const b = this.rgb.wire;
+    return `rgb(${Math.round(b[0] + (tgt[0] - b[0]) * t)},${Math.round(b[1] + (tgt[1] - b[1]) * t)},${Math.round(b[2] + (tgt[2] - b[2]) * t)})`;
+  }
+
+  makeG(ctx) {
+    const ed = this;
+    const g = {
+      ctx, lw: 0.1, sel: false, c: null, el: null, iec: SYMBOLS.iec, iecGates: SYMBOLS.gates === 'iec',
+      fg: this.colors.fg, bg: this.colors.bg, muted: this.colors.muted, on: this.colors.accent,
+      tc(k) {
+        if (g.sel) return g.fg;
+        if (!g.el || !g.el.n || g.el.n[k] === undefined) return ed.colors.wire;
+        return ed.vcol(ed.app.sim.V(g.el.n[k]));
+      },
+      grad(x1, y1, x2, y2, k1, k2) {
+        const a = g.tc(k1), b = g.tc(k2);
+        if (a === b) return a;
+        const gr = ctx.createLinearGradient(x1, y1, x2, y2);
+        gr.addColorStop(0, a); gr.addColorStop(1, b);
+        return gr;
+      },
+      line(x1, y1, x2, y2, col, w = 1) {
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+        ctx.strokeStyle = col; ctx.lineWidth = g.lw * w; ctx.stroke();
+      },
+      poly(pts, col, close = false, fill = null) {
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        if (close) ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        ctx.strokeStyle = col; ctx.lineWidth = g.lw; ctx.stroke();
+      },
+      circle(x, y, r, col, fill = null) {
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        ctx.strokeStyle = col; ctx.lineWidth = g.lw; ctx.stroke();
+      },
+      roundRect(x, y, w, h, r, col, fill) {
+        ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        ctx.strokeStyle = col; ctx.lineWidth = g.lw; ctx.stroke();
+      },
+      shape(build, col, fill = null) {
+        ctx.beginPath(); build(ctx);
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        ctx.strokeStyle = col; ctx.lineWidth = g.lw; ctx.stroke();
+      },
+      glow(x, y, r, rgb, a) {
+        if (ed.print) return;
+        const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, `rgba(${rgb},${0.55 * a})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      },
+      /* Lines of text filling a box (centred at cx, cy in the part's frame), turning with the part but
+         always readable: turned upside down or mirrored, the same box reads the right way up, its
+         justification following the side the text is anchored to. */
+      textBlock(lines, cx, cy, W, H, lh, o = {}) {
+        const m = ctx.getTransform(), unit = Math.hypot(m.a, m.b);
+        let ang = Math.atan2(m.b, m.a), align = o.align || 'left';
+        if (Math.cos(ang) < -0.5 || Math.sin(ang) > 0.5) { ang += Math.PI; if (align !== 'center') align = align === 'left' ? 'right' : 'left'; }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.translate(m.a * cx + m.c * cy + m.e, m.b * cx + m.d * cy + m.f); ctx.rotate(ang);
+        ctx.font = `${o.weight || 500} ${(o.size || 1) * unit}px ${FONT}`;
+        ctx.fillStyle = o.color || g.fg;
+        ctx.textAlign = align; ctx.textBaseline = 'middle';
+        const x = align === 'left' ? -W / 2 : align === 'right' ? W / 2 : 0;
+        lines.forEach((l, i) => ctx.fillText(l, x * unit, (-H / 2 + lh * (i + 0.5)) * unit));
+        ctx.restore();
+      },
+      text(str, x, y, o = {}) {
+        const m = ctx.getTransform();
+        const px = m.a * x + m.c * y + m.e, py = m.b * x + m.d * y + m.f;
+        const unit = Math.hypot(m.a, m.b);
+        if (o.rotate) {
+          /* Text that turns with its part but is never mirrored and always reads from the left or
+             from below (as in KiCad): the direction the part's x axis has on screen, turned upright. */
+          let ang = Math.atan2(m.b, m.a), align = o.align || 'center';
+          const swap = () => { ang += Math.PI; if (align !== 'center') align = align === 'left' ? 'right' : 'left'; };
+          if (Math.cos(ang) < -0.5 || Math.sin(ang) > 0.5) swap();
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.translate(px, py); ctx.rotate(ang);
+          ctx.font = `${o.weight || 500} ${(o.size || 0.8) * unit}px ${FONT}`;
+          ctx.fillStyle = o.color || g.fg;
+          ctx.textAlign = align; ctx.textBaseline = 'middle';
+          ctx.fillText(str, 0, 0);
+          ctx.restore();
+          return;
+        }
+        let align = o.align || 'center';
+        if (align !== 'center') {
+          if (Math.abs(m.a) < Math.abs(m.b) * 0.5) align = 'center';
+          else if (m.a < 0) align = align === 'left' ? 'right' : 'left';
+        }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.font = `${o.weight || 500} ${(o.size || 0.8) * unit}px ${FONT}`;
+        ctx.fillStyle = o.color || g.fg;
+        ctx.textAlign = align; ctx.textBaseline = 'middle';
+        ctx.fillText(str, px, py);
+        ctx.restore();
+      },
+    };
+    return g;
+  }
+
+  drawComponent(g, c, el, alpha = 1) {
+    const ctx = g.ctx;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    let ox = 0, oy = 0;
+    if (this.moving?.comps.has(c.id)) { ox = this.res.x.value; oy = this.res.y.value; }
+    ctx.translate(c.x + ox, c.y + oy);
+    ctx.rotate((c.rot & 3) * Math.PI / 2);
+    if (c.flip) ctx.scale(-1, 1);
+    g.c = c; g.el = el;
+    g.sel = this.sel.has(c.id);
+    g.fg = g.sel ? this.colors.accent : this.colors.fg;
+    g.pinSel = this.pinSel && this.pinSel.comp === c ? this.pinSel.id : null;
+    TYPES[c.type].draw(g, c, el, el ? this.app.sim : null);
+    ctx.restore();
+  }
+
+  frame(dt) {
+    let anim = false;
+    this.holdSheetCentre();
+    if (this.viewAnim) {
+      const a = this.viewAnim;
+      a.s.step(dt); a.x.step(dt); a.y.step(dt);
+      this.scale = a.s.value; this.ox = a.x.value; this.oy = a.y.value;
+      if (a.s.done && a.x.done && a.y.done) this.viewAnim = null;
+      anim = true;
+      this.app.viewChanged?.();
+    }
+    if (this.inertia) {
+      const k = Math.pow(0.988, dt * 1000);
+      this.ox += this.inertia.vx * dt; this.oy += this.inertia.vy * dt;
+      this.inertia.vx *= k; this.inertia.vy *= k;
+      if (Math.hypot(this.inertia.vx, this.inertia.vy) < 20) this.inertia = null;
+      anim = true;
+      this.app.viewChanged?.();
+    }
+    if (!this.drag || this.drag.kind !== 'move') {
+      const a = this.res.x.step(dt), b = this.res.y.step(dt);
+      if (a || b) anim = true;
+      else if (this.moving && !this.drag) this.moving = null;
+    }
+    if (this.laser.trail.length) anim = true;
+    if (anim || this.app.running || this.dirty || this.app.peersMoving?.()) this.render(dt);
+    this.dirty = false;
+  }
+
+  render(dt) {
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.renderScene(this.ctx, { dpr: this.dpr, W: this.W, H: this.H, dt, running: this.app.running, live: true });
+    if (this.laser.trail.length) this.drawLaser(performance.now());
+  }
+
+  /* ---------------- laser pointer (Whiteboard's) ----------------
+     A red dot with a glow follows the pen, finger or mouse (the #laser element), trailing a short
+     fading streak. Nothing is drawn on the board; on a live board the others see where it points. */
+  laserAt(cx, cy) {
+    const el = this.laser.el;
+    el.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
+    el.classList.add('on');
+    const r = this.cv.getBoundingClientRect(), x = cx - r.left, y = cy - r.top, t = performance.now(), l = this.laser.trail[this.laser.trail.length - 1];
+    if (!l || l.x !== x || l.y !== y) this.laser.trail.push({ x, y, t });
+    this.dirty = true;
+  }
+  laserOff() { this.laser.el.classList.remove('on'); }
+  /* The streak: one tapered ribbon, narrow and old at the tail, widest at the dot. */
+  drawLaser(now, T = 175) {
+    const tr = this.laser.trail;
+    while (tr.length && now - tr[0].t > T) tr.shift();
+    const P = [];
+    for (const p of tr) { const l = P[P.length - 1]; if (!l || Math.hypot(p.x - l.x, p.y - l.y) > 0.75) P.push(p); }
+    if (P.length < 2) return;
+    const n = P.length, L = [], R = [], ctx = this.ctx;
+    for (let i = 0; i < n; i++) {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)], len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+      const k = Math.max(0, 1 - (now - P[i].t) / T), hw = 0.2 + 1.8 * k * (0.35 + 0.65 * i / (n - 1));
+      L.push(P[i].x + nx * hw, P[i].y + ny * hw); R.push(P[i].x - nx * hw, P[i].y - ny * hw);
+    }
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.globalAlpha = 0.7; ctx.shadowColor = 'rgba(255, 42, 42, 0.75)'; ctx.shadowBlur = 6; ctx.fillStyle = '#ff2a2a';
+    ctx.beginPath(); ctx.moveTo(L[0], L[1]);
+    for (let i = 2; i < L.length; i += 2) ctx.lineTo(L[i], L[i + 1]);
+    for (let i = R.length - 2; i >= 0; i -= 2) ctx.lineTo(R[i], R[i + 1]);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  /**
+   * Draw the board into ctx at the current view (this.scale / ox / oy).
+   * o.live: the interactive view (selection, hover, ghosts, peers, page tint).
+   * o.bg: background colour (null: transparent). o.grid, o.pictures: whether to draw them.
+   */
+  renderScene(ctx, o) {
+    const dpr = o.dpr || 1, s = this.scale, W = o.W, H = o.H;
+    const app = this.app, sim = app.sim, net = app.net, settings = app.settings;
+    const C = this.colors;
+    const live = !!o.live;
+    const board = app.circuit.board;
+    const page = pageOf(board);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+    // background: the desk around a sheet, the sheet itself
+    if (live) { ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H); }
+    else if (o.bg) { ctx.fillStyle = o.bg; ctx.fillRect(0, 0, W, H); }
+
+    // voltage scale (auto, smoothed)
+    if (live && app.simActive && net) {
+      let m = 0;
+      for (let i = 0; i < sim.nodeRows; i++) m = Math.max(m, Math.abs(sim.x[i]));
+      const target = Math.max(1, m);
+      this.vr += (target - this.vr) * (target > this.vr ? 0.3 : 0.03);
+    }
+
+    // the pattern (Settings → Canvas): dots or grid lines on the grid steps, as in Whiteboard
+    const pattern = o.grid === undefined ? settings.gridStyle : o.grid ? 'dots' : 'none';
+    if (pattern === 'dots' || pattern === 'lines') {
+      let step = 1;
+      while (step * s < (pattern === 'lines' ? 12 : 9)) step *= 5;
+      let [x0, y0] = this.toWorld(0, 0), [x1, y1] = this.toWorld(W, H);
+      if (page && !(live && board.offPage)) { x0 = Math.max(x0, page.x); y0 = Math.max(y0, page.y); x1 = Math.min(x1, page.x + page.w); y1 = Math.min(y1, page.y + page.h); }
+      if (pattern === 'dots') {
+        ctx.fillStyle = C.grid;
+        const r = s > 30 ? 2 : 1.6;
+        ctx.beginPath();
+        for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) {
+          const px = x * s + this.ox;
+          for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) {
+            const big = (x % (step * 5) === 0 && y % (step * 5) === 0);
+            const rr = big ? r * 1.4 : r;
+            ctx.rect(px - rr / 2, y * s + this.oy - rr / 2, rr, rr);
+          }
+        }
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) { const px = Math.round(x * s + this.ox) + 0.5; ctx.moveTo(px, y0 * s + this.oy); ctx.lineTo(px, y1 * s + this.oy); }
+        for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const py = Math.round(y * s + this.oy) + 0.5; ctx.moveTo(x0 * s + this.ox, py); ctx.lineTo(x1 * s + this.ox, py); }
+        ctx.strokeStyle = C.gridLine || C.grid; ctx.lineWidth = 1; ctx.stroke();
+      }
+    }
+    // a sheet: the board around the page tinted, the page's own edge
+    if (live && page) {
+      const [px, py] = this.toScreen(page.x, page.y);
+      ctx.beginPath();
+      ctx.rect(-1, -1, W + 2, H + 2);
+      ctx.rect(px, py, page.w * s, page.h * s);
+      ctx.fillStyle = C.outside; ctx.fill('evenodd');
+      ctx.strokeStyle = C.edge; ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(px) + 0.5, Math.round(py) + 0.5, Math.round(page.w * s), Math.round(page.h * s));
+    }
+
+    ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * this.ox, dpr * this.oy);
+    const rx = this.res.x.value, ry = this.res.y.value;
+
+    // pictures (beneath everything)
+    if (o.pictures ?? true) {
+      for (const p of app.circuit.pictures || []) {
+        const img = app.imageEl(p.img);
+        let x = p.x, y = p.y;
+        if (this.moving?.pics?.has(p.id)) { x += rx; y += ry; }
+        ctx.save();
+        ctx.globalAlpha = p.opacity ?? 1;
+        if (img) ctx.drawImage(img, x, y, p.w, p.h);
+        else if (live) { ctx.fillStyle = C.grid; ctx.fillRect(x, y, p.w, p.h); }
+        ctx.restore();
+        if (live && this.sel.has(p.id)) {
+          ctx.strokeStyle = C.accent; ctx.lineWidth = 2 / s; ctx.strokeRect(x, y, p.w, p.h);
+          if (this.sel.size === 1) {
+            ctx.beginPath(); ctx.arc(x + p.w, y + p.h, 6 / s, 0, Math.PI * 2);
+            ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 1.5 / s; ctx.stroke();
+          }
+        }
+      }
+    }
+
+    const g = this.makeG(ctx);
+    const pre = app.scopePrefix || '';            // (inside a sheet: its parts and points carry the sheet's path)
+    const nodeAt = (x, y) => net?.points.get(pre + x + ',' + y)?.node ?? 0;
+
+    // wires
+    for (const w of app.circuit.wires) {
+      let x1 = w.x1, y1 = w.y1, x2 = w.x2, y2 = w.y2;
+      if (this.moving) {
+        if (this.moving.wires.has(w.id)) { x1 += rx; y1 += ry; x2 += rx; y2 += ry; }
+        const e = this.moving.ends.get(w.id);
+        if (e) { if (e.a) { x1 += rx; y1 += ry; } if (e.b) { x2 += rx; y2 += ry; } }
+      }
+      const selW = this.sel.has(w.id);
+      if (selW) {
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+        ctx.strokeStyle = C.accent; ctx.globalAlpha = 0.25; ctx.lineWidth = 0.4; ctx.stroke(); ctx.globalAlpha = 1;
+      }
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+      ctx.strokeStyle = selW ? C.accent : this.vcol(sim.V(nodeAt(w.x1, w.y1)));
+      ctx.lineWidth = 0.1; ctx.stroke();
+    }
+
+    // components
+    for (const c of app.circuit.components) {
+      const el = app.elOf(c);
+      if (this.sel.has(c.id)) {
+        const b = boxOf(c);
+        ctx.save();
+        ctx.translate(c.x + (this.moving?.comps.has(c.id) ? rx : 0), c.y + (this.moving?.comps.has(c.id) ? ry : 0));
+        ctx.rotate((c.rot & 3) * Math.PI / 2);
+        if (c.flip) ctx.scale(-1, 1);
+        ctx.beginPath(); ctx.roundRect(b[0] - 0.3, b[1] - 0.3, b[2] - b[0] + 0.6, b[3] - b[1] + 0.6, 0.35);
+        ctx.fillStyle = C.accent; ctx.globalAlpha = 0.1; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.restore();
+      }
+      this.drawComponent(g, c, el);
+    }
+
+    // a single selected sheet block: its resize handle at the bottom right corner
+    if (live && this.sel.size === 1) {
+      const c = app.circuit.components.find((q) => q.sheet && this.sel.has(q.id));
+      if (c) {
+        const mv = this.moving?.comps.has(c.id), [hx, hy] = xf(c, c.sheet.w, c.sheet.h);
+        ctx.beginPath(); ctx.arc(hx + (mv ? rx : 0), hy + (mv ? ry : 0), 6 / s, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5 / s; ctx.stroke();
+      }
+    }
+
+    // a selected group: a dashed outline around all of it
+    if (live && this.sel.size > 1) {
+      const boxes = new Map();
+      const grow = (gid, b) => { const q = boxes.get(gid); boxes.set(gid, q ? [Math.min(q[0], b[0]), Math.min(q[1], b[1]), Math.max(q[2], b[2]), Math.max(q[3], b[3])] : b); };
+      for (const c of app.circuit.components) if (c.g?.length && this.sel.has(c.id)) grow(c.g[0], worldBox(c));
+      for (const w of app.circuit.wires) if (w.g?.length && this.sel.has(w.id)) grow(w.g[0], [Math.min(w.x1, w.x2), Math.min(w.y1, w.y2), Math.max(w.x1, w.x2), Math.max(w.y1, w.y2)]);
+      for (const p of app.circuit.pictures || []) if (p.g?.length && this.sel.has(p.id)) grow(p.g[0], [p.x, p.y, p.x + p.w, p.y + p.h]);
+      const mx = this.moving ? rx : 0, my = this.moving ? ry : 0;
+      ctx.save();
+      ctx.setLineDash([6 / s, 4 / s]); ctx.strokeStyle = C.accent; ctx.lineWidth = 1.25 / s; ctx.globalAlpha = 0.8;
+      for (const b of boxes.values()) { ctx.beginPath(); ctx.roundRect(b[0] - 0.6 + mx, b[1] - 0.6 + my, b[2] - b[0] + 1.2, b[3] - b[1] + 1.2, 0.5); ctx.stroke(); }
+      ctx.restore();
+    }
+
+    // current dots
+    if (settings.showCurrents && app.simActive && net && !this.moving && !this.print) this.drawCurrents(ctx, o.dt || 0, !!o.running);
+
+    // junctions & open ends
+    if (net && !this.moving) {
+      for (const p of net.list) {
+        if ((p.scope || '') !== pre || p.internal) continue;
+        if (p.deg >= 3) {
+          ctx.beginPath(); ctx.arc(p.x, p.y, 0.2, 0, Math.PI * 2);
+          ctx.fillStyle = this.vcol(sim.V(p.node)); ctx.fill();
+        } else if (p.deg === 1 && live) {
+          ctx.beginPath(); ctx.arc(p.x, p.y, 0.16, 0, Math.PI * 2);
+          ctx.fillStyle = page ? C.paper : C.bg; ctx.fill();
+          ctx.strokeStyle = C.muted; ctx.lineWidth = 0.06; ctx.stroke();
+        }
+      }
+    }
+
+    const h = this.hover;
+    const d = this.drag;
+    if (live) {
+      if (h && !d && h.kind === 'term') {
+        ctx.beginPath(); ctx.arc(h.x, h.y, 0.38, 0, Math.PI * 2);
+        ctx.strokeStyle = C.accent; ctx.lineWidth = 0.08; ctx.stroke();
+      }
+      // wire being drawn
+      if (d?.kind === 'wire' && d.dir) {
+        ctx.beginPath();
+        for (const [a, b, c2, e] of this.wireSegs(d)) { ctx.moveTo(a, b); ctx.lineTo(c2, e); }
+        ctx.strokeStyle = C.accent; ctx.lineWidth = 0.12; ctx.stroke();
+        ctx.beginPath(); ctx.arc(d.x1, d.y1, 0.2, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
+      }
+      if (d?.kind === 'wire') {
+        ctx.beginPath(); ctx.arc(d.x0, d.y0, d.touch ? 0.3 : 0.2, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
+      }
+      // placement ghost
+      if (this.placing && this.mouse.inside) this.drawGhost(g);
+      // selection box
+      if (d?.kind === 'box' && (d.moved || d.held)) {
+        const x = Math.min(d.x1, d.x2), y = Math.min(d.y1, d.y2);
+        ctx.beginPath(); ctx.roundRect(x, y, Math.max(Math.abs(d.x2 - d.x1), 0.01), Math.max(Math.abs(d.y2 - d.y1), 0.01), 0.2);
+        ctx.fillStyle = C.accent; ctx.globalAlpha = 0.08; ctx.fill(); ctx.globalAlpha = 0.6;
+        ctx.strokeStyle = C.accent; ctx.lineWidth = 1 / s; ctx.stroke(); ctx.globalAlpha = 1;
+      }
+    }
+
+    // labels (screen space)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (settings.showValues && (s >= 9 || !live)) this.drawLabels(ctx, live);
+    if (live) {
+      this.drawPeers(ctx);
+      if (h && !d && !this.placing && settings.tooltips) this.drawTooltip(ctx, h);
+    }
+  }
+
+  drawGhost(g) {
+    const p = this.placing;
+    if (!p.sticker) {
+      this.drawComponent(g, { id: '_ghost', type: p.type, x: p.x, y: p.y, rot: p.rot, flip: p.flip, props: p.props }, null, 0.55);
+      return;
+    }
+    const ctx = g.ctx, dx = p.x - p.cx, dy = p.y - p.cy;
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    for (const w of p.data.wires || []) { ctx.moveTo(w.x1 + dx, w.y1 + dy); ctx.lineTo(w.x2 + dx, w.y2 + dy); }
+    ctx.strokeStyle = this.colors.accent; ctx.lineWidth = 0.1; ctx.stroke();
+    ctx.restore();
+    for (const c of p.data.components || []) if (TYPES[c.type]) this.drawComponent(g, { ...c, id: '_ghost', x: c.x + dx, y: c.y + dy }, null, 0.55);
+  }
+
+  drawPeers(ctx) {
+    const peers = this.app.peers?.() || [];
+    for (const p of peers) {
+      if (!p.at) continue;
+      const [x, y] = this.toScreen(p.at[0], p.at[1]);
+      if (x < -40 || y < -40 || x > this.W + 40 || y > this.H + 40) continue;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 16); ctx.lineTo(4.5, 12); ctx.lineTo(8, 19); ctx.lineTo(10.5, 18); ctx.lineTo(7.2, 11.2); ctx.lineTo(12.5, 11); ctx.closePath();
+      ctx.fillStyle = p.color; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+      if (p.name) {
+        ctx.font = `600 11.5px ${FONT}`;
+        const w = ctx.measureText(p.name).width + 12;
+        ctx.beginPath(); ctx.roundRect(12, 18, w, 19, 7);
+        ctx.fillStyle = p.color; ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(p.name, 18, 28);
+      }
+      ctx.restore();
+    }
+  }
+
+  drawLabels(ctx, live) {
+    const app = this.app, s = this.scale;
+    const size = live ? clamp(s * 0.5, 9, 15) : s * 0.5;
+    ctx.font = `500 ${size}px ${FONT}`;
+    ctx.fillStyle = this.colors.muted;
+    for (const c of app.circuit.components) {
+      const def = TYPES[c.type];
+      const el = app.elOf(c);
+      let txt = def.label ? def.label(c, el, app.simActive && !this.print ? app.sim : null) : '';
+      if (app.settings.showNames && c.name) txt = txt ? `${c.name}  ${txt}` : c.name;
+      if (!txt) continue;
+      const off = def.labelOff || [0, -1.2];
+      const [wx, wy] = xf(c, off[0], off[1]);
+      const dx = wx - c.x, dy = wy - c.y;
+      let mx = 0, my = 0;
+      if (this.moving?.comps.has(c.id)) { mx = this.res.x.value; my = this.res.y.value; }
+      const [px, py] = this.toScreen(wx + mx, wy + my);
+      if (Math.abs(dx) > Math.abs(dy) + 0.01) { ctx.textAlign = dx > 0 ? 'left' : 'right'; ctx.textBaseline = 'middle'; }
+      else if (Math.abs(dy) > 0.01) { ctx.textAlign = 'center'; ctx.textBaseline = dy < 0 ? 'bottom' : 'top'; }
+      else { ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; }
+      ctx.fillStyle = def.liveLabel ? this.colors.fg : this.colors.muted;
+      ctx.fillText(txt, px, py);
+    }
+  }
+
+  drawTooltip(ctx, h) {
+    const app = this.app;
+    if (!app.net) return;
+    const lines = [];
+    if (h.kind === 'term' || h.kind === 'wire') {
+      const x = h.kind === 'term' ? h.x : h.wire.x1, y = h.kind === 'term' ? h.y : h.wire.y1;
+      const p = app.ptAt(x, y);
+      if (!p) return;
+      if (h.kind === 'term') {
+        const nm = termName(h.comp, h.k);
+        lines.push([`${h.comp.name || TYPES[h.comp.type].name}${nm ? ' · ' + nm : ''}`, '']);
+      } else lines.push(['Wire', '']);
+      lines.push(['Node voltage', p.node === 0 ? '0 V (ground)' : fmtSI(app.sim.V(p.node), 'V')]);
+      if (h.kind === 'wire') {
+        const e = app.net.edges.find((q) => q.w === h.wire);
+        if (e) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
+      }
+    } else if (h.kind === 'comp') {
+      const el = app.elOf(h.comp);
+      const def = TYPES[h.comp.type];
+      lines.push([h.comp.name ? `${h.comp.name} · ${def.name}` : def.name, '']);
+      if (el && def.readout) for (const r of def.readout(el, app.sim)) lines.push(r);
+    } else return;
+    if (lines.length < 2 && h.kind !== 'comp') return;
+    const pad = 8, lh = 17;
+    ctx.font = `500 12px ${FONT}`;
+    let w = 0;
+    for (const [a, b] of lines) w = Math.max(w, ctx.measureText(a).width + (b ? ctx.measureText(b).width + 16 : 0));
+    const W = w + pad * 2, H = lines.length * lh + pad * 2 - 4;
+    let x = this.mouse.sx + 16, y = this.mouse.sy + 18;
+    if (x + W > this.W - 8) x = this.mouse.sx - W - 12;
+    if (y + H > this.H - 8) y = this.mouse.sy - H - 12;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.18)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 4;
+    ctx.beginPath(); ctx.roundRect(x, y, W, H, 9);
+    ctx.fillStyle = this.colors.tip; ctx.fill();
+    ctx.restore();
+    ctx.textBaseline = 'middle';
+    lines.forEach(([a, b], i) => {
+      const yy = y + pad + i * lh + 6;
+      ctx.textAlign = 'left';
+      ctx.font = i === 0 ? `600 12px ${FONT}` : `400 12px ${FONT}`;
+      ctx.fillStyle = i === 0 ? this.colors.tipInk : this.colors.muted;
+      ctx.fillText(a, x + pad, yy);
+      if (b) {
+        ctx.textAlign = 'right';
+        ctx.font = `500 12px ${FONT}`;
+        ctx.fillStyle = this.colors.tipInk;
+        ctx.fillText(b, x + W - pad, yy);
+      }
+    });
+  }
+
+  drawCurrents(ctx, dt, running) {
+    const app = this.app;
+    const k = app.settings.currentSpeed;
+    const SP = 0.8; // spacing in grid units
+    const speed = (I) => (Math.abs(I) < 1e-7 ? 0 : clamp(I * k, -14, 14));
+    ctx.fillStyle = this.colors.dot;
+    const r = 0.11;
+    ctx.beginPath();
+    const pre = app.scopePrefix || '';
+    for (const e of app.net.edges) {
+      if (e.scope !== pre) continue;
+      const v = speed(e.I);
+      if (!v) continue;
+      if (running) e.phase = (((e.phase + v * dt) % SP) + SP) % SP;
+      const L = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
+      const ux = (e.b.x - e.a.x) / L, uy = (e.b.y - e.a.y) / L;
+      for (let p = e.phase; p < L; p += SP) {
+        const x = e.a.x + ux * p, y = e.a.y + uy * p;
+        ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2);
+      }
+    }
+    ctx.fill();
+    for (const c of app.circuit.components) {
+      const el = app.elOf(c);
+      if (!el || !el.ti) continue;
+      const paths = pathsOf(c);
+      el.phase ||= [];
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate((c.rot & 3) * Math.PI / 2);
+      if (c.flip) ctx.scale(-1, 1);
+      ctx.beginPath();
+      paths.forEach((pth, i) => {
+        const v = speed(el.ti[pth.k] || 0);
+        if (!v) return;
+        let ph = el.phase[i] || 0;
+        if (running) ph = (((ph + v * dt) % SP) + SP) % SP;
+        el.phase[i] = ph;
+        let acc = 0;
+        let next = ph;
+        for (let j = 0; j + 1 < pth.pts.length; j++) {
+          const [x1, y1] = pth.pts[j], [x2, y2] = pth.pts[j + 1];
+          const L = Math.hypot(x2 - x1, y2 - y1);
+          while (next < acc + L) {
+            const t = (next - acc) / L;
+            const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
+            ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2);
+            next += SP;
+          }
+          acc += L;
+        }
+      });
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Render a rectangle of the board (grid units) into ctx for export.
+   * opt: { x, y, w, h (grid), scale (px per grid unit), style: 'live'|'print', bg, grid, pictures, dpr }
+   */
+  renderExport(ctx, opt) {
+    const save = { scale: this.scale, ox: this.ox, oy: this.oy, sel: this.sel, moving: this.moving, hover: this.hover, colors: this.colors, rgb: this.rgb, print: this.print, drag: this.drag, placing: this.placing };
+    try {
+      this.scale = opt.scale; this.ox = -opt.x * opt.scale; this.oy = -opt.y * opt.scale;
+      this.sel = new Set(); this.moving = null; this.hover = null; this.drag = null; this.placing = null;
+      this.print = opt.style === 'print';
+      const ink = opt.dark ? { fg: '#f5f5f7', muted: '#a1a1a6', wire: '#8e8e93' } : { fg: '#1d1d1f', muted: '#6e6e73', wire: '#8e8e93' };
+      if (this.print) this.colors = { ...this.colors, ...PRINT_COLORS, ...(opt.dark ? { fg: '#f5f5f7', muted: '#c7c7cc', wire: '#f5f5f7', grid: 'rgba(255,255,255,0.2)' } : {}) };
+      else this.colors = { ...this.colors, ...ink, grid: opt.dark ? 'rgba(235,235,245,0.16)' : 'rgba(60,60,67,0.22)' };
+      const paper = opt.bg || (opt.dark ? '#1c1c1e' : '#ffffff');      // what symbol bodies are filled with
+      this.colors.bg = paper; this.colors.paper = paper; this.colors.panel = paper;
+      this.rgb = { ...this.rgb, wire: hexToRgb(this.colors.wire) };
+      this.renderScene(ctx, { dpr: opt.dpr || 1, W: opt.w * opt.scale, H: opt.h * opt.scale, bg: opt.bg, grid: opt.grid, pictures: opt.pictures, dt: 0, running: false, live: false });
+    } finally { Object.assign(this, save); this.dirty = true; }
+  }
+
+  /** Render a component icon into a small canvas (palette). */
+  static drawIcon(canvas, type, colors) {
+    const dpr = window.devicePixelRatio || 1;
+    const W = canvas.clientWidth || 44, H = canvas.clientHeight || 32;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    const ctx = canvas.getContext('2d');
+    const def = TYPES[type];
+    const c = { id: '_icon', type, x: 0, y: 0, rot: 0, props: {} };
+    for (const p of def.props) c.props[p.key] = p.def;
+    if (type === 'text') c.props.text = 'Aa';
+    const b = boxOf(c);
+    const bw = b[2] - b[0], bh = b[3] - b[1];
+    const s = Math.min((W - 6) / bw, (H - 6) / bh, 9);
+    ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (W / 2 - ((b[0] + b[2]) / 2) * s), dpr * (H / 2 - ((b[1] + b[3]) / 2) * s));
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const fake = { colors, app: { settings: { voltColors: false }, simActive: false, sim: { V: () => 0 } }, sel: new Set(), moving: null, res: { x: { value: 0 }, y: { value: 0 } } };
+    const g = Editor.prototype.makeG.call(fake, ctx);
+    g.lw = Math.max(0.1, 1.5 / s);
+    g.fg = colors.fg; g.c = c; g.el = null;
+    g.tc = () => colors.fg;
+    g.grad = () => colors.fg;
+    def.draw(g, c, null, null);
+  }
+
+  /** A small preview of a set of components and wires (stickers, gallery thumbnails). */
+  static thumbnail(data, colors, W = 240, H = 160, images) {
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d');
+    if (colors.fill) { ctx.fillStyle = colors.fill; ctx.fillRect(0, 0, W, H); }
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    const comps = (data.components || []).filter((c) => TYPES[c.type]);
+    for (const c of comps) { const b = worldBox(c); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
+    for (const w of data.wires || []) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); x2 = Math.max(x2, w.x1, w.x2); y2 = Math.max(y2, w.y1, w.y2); }
+    for (const p of data.pictures || []) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x + p.w); y2 = Math.max(y2, p.y + p.h); }
+    if (!Number.isFinite(x1)) return cv;
+    const pad = 1.2;
+    const s = Math.min(W / (x2 - x1 + pad * 2), H / (y2 - y1 + pad * 2), W / 12);
+    ctx.setTransform(s, 0, 0, s, W / 2 - ((x1 + x2) / 2) * s, H / 2 - ((y1 + y2) / 2) * s);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const p of data.pictures || []) {
+      const img = images && images(p.img);
+      if (img) { ctx.globalAlpha = p.opacity ?? 1; ctx.drawImage(img, p.x, p.y, p.w, p.h); ctx.globalAlpha = 1; }
+      else { ctx.fillStyle = 'rgba(128,128,128,0.15)'; ctx.fillRect(p.x, p.y, p.w, p.h); }
+    }
+    ctx.beginPath();
+    for (const w of data.wires || []) { ctx.moveTo(w.x1, w.y1); ctx.lineTo(w.x2, w.y2); }
+    ctx.strokeStyle = colors.fg; ctx.lineWidth = Math.max(0.1, 1.4 / s); ctx.stroke();
+    const fake = { colors, app: { settings: { voltColors: false }, simActive: false, sim: { V: () => 0 } }, sel: new Set(), moving: null, res: { x: { value: 0 }, y: { value: 0 } } };
+    const g = Editor.prototype.makeG.call(fake, ctx);
+    g.lw = Math.max(0.1, 1.4 / s);
+    g.tc = () => colors.fg; g.grad = () => colors.fg;
+    for (const c of comps) {
+      ctx.save();
+      ctx.translate(c.x, c.y); ctx.rotate((c.rot & 3) * Math.PI / 2); if (c.flip) ctx.scale(-1, 1);
+      g.c = c; g.el = null; g.fg = colors.fg; g.sel = false;
+      try { TYPES[c.type].draw(g, { ...c, props: { ...defaultProps(c.type), ...c.props } }, null, null); } catch { /* ignore */ }
+      ctx.restore();
+    }
+    return cv;
+  }
+}

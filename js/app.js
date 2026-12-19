@@ -1,0 +1,2849 @@
+'use strict';
+// Application shell, laid out and behaving like Whiteboard: the menu and the circuit's name top left,
+// undo / redo / scale top right, the parameters on the left, the tools and parts in the dock.
+// Also: per-object undo, persistence, the gallery and stickers (js/gallery.js, from Whiteboard),
+// cloud sync (js/sync.js), import / export, share links and live boards.
+
+const $ = (s) => document.querySelector(s);
+const LS_SETTINGS = 'circuitlab.settings';
+const NARROW = () => innerWidth < 900;
+const UPRIGHT = (edge) => edge === 'left' || edge === 'right';
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+const DEFAULT_SETTINGS = {
+  voltColors: true, showCurrents: true, showValues: true, showNames: true, gridStyle: 'dots',
+  iec: false, gates: 'ansi', tooltips: true, currentSpeed: 300, theme: 'system', canvas: 'theme', canvasCustom: '#f4f1e8',
+  inspector: true, scope: false, scopeH: 230,
+  orient: 'landscape', offPage: false, zoomLock: false, hLock: false,
+  dockEdge: 'bottom', simEdge: 'top', inspEdge: 'left',      // where the dock, the simulation bar and the parameters are docked
+  nick: '', turnUrl: '', turnUser: '', turnPass: '',
+  export: { format: 'png', area: 'circuit', style: 'live', scale: '2', bg: 'board', grid: false, pictures: true, embed: true },
+};
+const CIRCUIT_TYPES = [{ description: 'Circuit Lab circuit', accept: { 'application/json': ['.crctlb'] } }];
+const OPEN_TYPES = [{ description: 'Circuit Lab', accept: { 'application/json': ['.crctlb', '.json'], 'image/png': ['.png'], 'image/svg+xml': ['.svg'], 'application/pdf': ['.pdf'] } }];
+
+class App {
+  constructor() {
+    const saved = safeJSON(localStorage.getItem(LS_SETTINGS)) || {};
+    this.settings = { ...DEFAULT_SETTINGS, ...saved };
+    if (this.settings.theme === 'auto') this.settings.theme = 'system';
+    if (saved.grid === false && !saved.gridStyle) this.settings.gridStyle = 'none';
+    this.settings.export = { ...DEFAULT_SETTINGS.export, ...(saved.export || {}) };
+    if (NARROW()) this.settings.inspector = false;
+    delete this.settings.multiTap;
+    if (!saved.orient2) { this.settings.orient = 'landscape'; this.settings.orient2 = true; }   // (landscape is the default now, also for settings saved before)
+    SYMBOLS.iec = !!this.settings.iec; SYMBOLS.gates = this.settings.gates === 'iec' ? 'iec' : 'ansi';
+    this.circuit = { components: [], wires: [], pictures: [], settings: { dt: 5e-6, speed: 10 }, board: { kind: 'infinite' } };
+    this.root = this.circuit;           // the whole circuit; this.circuit is the sheet on screen (the same, unless a sheet is open)
+    this.stack = [];                    // the sheets opened, outermost first (js/sheets.js)
+    this.title = '';
+    this.fileHandle = null;             // the device file this circuit was opened from or saved to
+    this.saveTarget = 'gallery';        // where Ctrl S saves: 'file' or 'gallery' (whichever was used last)
+    this.unsaved = false;
+    this.images = new Map();            // key -> { src, img }
+    this.sim = new Simulator();
+    this.net = null;
+    this.elById = new Map();
+    this.running = true;
+    this.simActive = false;
+    this.history = []; this.hIndex = -1; this.snap = new Map();
+    this.clipboard = null;
+    this.applyTheme();
+    this.editor = new Editor($('#canvas'), this);
+    this.scope = new Scope($('#scope-canvas'), this);
+    this.buildBars();
+    this.buildMenus();
+    this.buildDock();
+    this.buildScope();
+    this.buildSelBar();
+    this.buildSheets();
+    this.bindKeys();
+    this.bindDrop();
+    this.applyPanels();
+    this.initPanels();
+    this.initTips();
+    this.initModules();
+    this.loadPartsLibrary().catch((e) => console.warn('the parts library', e));
+    this.load()
+      .catch((e) => { window.__loadError = e; console.error('restoring the circuit', e); })
+      .then(() => requestAnimationFrame((t) => { this.last = t; this.loop(t); requestAnimationFrame(() => document.body.classList.add('ready')); }));
+  }
+
+  /* ================= circuit model ================= */
+
+  /** The canonical, plain form of one object ('c' part, 'w' wire, 'p' picture). */
+  plain(k, o) {
+    const g = o.g && o.g.length ? { g: [...o.g] } : {};          // the groups it is in, outermost first
+    if (k === 'c') return { id: o.id, type: o.type, x: o.x, y: o.y, rot: o.rot || 0, ...(o.flip ? { flip: true } : {}), props: { ...o.props }, ...(o.name ? { name: o.name } : {}), ...g, ...(o.sheet ? { sheet: plainSheet(o.sheet, (kk, oo) => this.plain(kk, oo)) } : {}) };
+    if (k === 'w') return { id: o.id, x1: o.x1, y1: o.y1, x2: o.x2, y2: o.y2, ...g };
+    return { id: o.id, x: o.x, y: o.y, w: o.w, h: o.h, img: o.img, ...(o.opacity !== undefined && o.opacity !== 1 ? { opacity: o.opacity } : {}), ...(o.locked ? { locked: true } : {}), ...g };
+  }
+  /** Something from a file, a link or another browser -> a valid object, or null. */
+  accept(k, r) {
+    if (!r || typeof r !== 'object') return null;
+    const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
+    const id = typeof r.id === 'string' && r.id.length <= 64 ? r.id : uid();
+    const o = this.acceptBare(k, r, num, id);
+    if (!o) return null;
+    if (Array.isArray(r.g)) { const g = r.g.filter((x) => typeof x === 'string' && x.length <= 64).slice(0, 32); if (g.length) o.g = g; }
+    return o;
+  }
+  acceptBare(k, r, num, id) {
+    if (k === 'c') {
+      if (!TYPES[r.type]) return null;
+      const c = { id, type: r.type, x: Math.round(num(r.x)), y: Math.round(num(r.y)), rot: num(r.rot) & 3, flip: !!r.flip, name: typeof r.name === 'string' ? r.name.slice(0, 40) : undefined, props: { ...defaultProps(r.type), ...(r.props && typeof r.props === 'object' ? r.props : {}) } };
+      if (TYPES[r.type].hasSheet) c.sheet = acceptSheet(r.sheet, (kk, rr) => this.accept(kk, rr));
+      return c;
+    }
+    if (k === 'w') return { id, x1: Math.round(num(r.x1)), y1: Math.round(num(r.y1)), x2: Math.round(num(r.x2)), y2: Math.round(num(r.y2)) };
+    if (k === 'p') {
+      if (typeof r.img !== 'string') return null;
+      return { id, x: num(r.x), y: num(r.y), w: Math.max(0.25, num(r.w, 10)), h: Math.max(0.25, num(r.h, 10)), img: r.img, opacity: clamp(num(r.opacity, 1), 0.05, 1), locked: !!r.locked };
+    }
+    return null;
+  }
+
+  /** The circuit as a file object. images: include the pictures' data. */
+  serialize({ images = true, scope = true } = {}) {
+    const c = this.root;
+    const out = {
+      v: 3, app: 'circuitlab', title: this.shownTitle(), created: new Date(c.created || Date.now()).toISOString(),
+      board: isSheet(c.board) ? { kind: 'sheet', name: c.board.name, orient: c.board.orient, offPage: c.board.offPage, ...(c.board.name === 'Custom' ? { pw: c.board.pw, ph: c.board.ph } : {}) } : { kind: 'infinite' },
+      components: c.components.map((o) => this.plain('c', o)),
+      wires: c.wires.map((o) => this.plain('w', o)),
+      pictures: c.pictures.map((o) => this.plain('p', o)),
+      settings: { ...c.settings },
+    };
+    if (scope) out.scope = this.scope.serialize();
+    const pics = [...allCircuits(c)].flatMap((q) => q.pictures);        // (pictures on every sheet)
+    if (images && pics.length) {
+      out.images = {};
+      for (const p of pics) { const im = this.images.get(p.img); if (im) out.images[p.img] = im.src; }
+    }
+    this.embedParts?.(out);
+    const chats = this.novaAll ? this.novaChats : [];
+    if (chats.length) out.nova = { chats: chats.map((c) => ({ id: c.id, title: c.title, board: { created: c.board.created, title: c.board.title }, created: c.created, updated: c.updated, msgs: c.msgs })) };   // Nova's chats travel with the circuit
+    return out;
+  }
+
+  /* The document around the circuit: its name and where it is saved. Replacing the circuit is an
+     undo step (as in Whiteboard), which brings these back too. */
+  docState() { return { title: this.title, ref: WB.gallery.ref, fileHandle: this.fileHandle, saveTarget: this.saveTarget }; }
+  setDocState(d) {
+    this.title = d.title; WB.gallery.ref = d.ref; this.fileHandle = d.fileHandle; this.saveTarget = d.saveTarget;
+    this.showTitle();
+  }
+  shownTitle() { return this.title && this.title.trim() ? this.title : 'Untitled'; }
+  showTitle() {
+    const el = $('#doc-title');
+    if (document.activeElement !== el) el.value = this.shownTitle();
+    document.title = `${this.shownTitle()} – Circuit Lab`;
+    WB.sync?.renderCloud?.();
+    this.renderCrumbs?.();
+    this.syncNovaBoard?.();
+  }
+
+  /**
+   * Replace the circuit. history: 'reset' (nothing to undo), 'step' (an undoable change), 'none'.
+   * doc: the document state after it (title, gallery entry, file), restored by undo/redo.
+   */
+  setCircuit(data, { fit = true, history = 'reset', scope, doc } = {}) {
+    const before = this.docState();
+    this.adoptParts(data);                           // (the custom parts it carries, before its parts are read)
+    if (data.images && typeof data.images === 'object') for (const [k, src] of Object.entries(data.images)) if (typeof src === 'string' && /^data:image\//.test(src)) this.addImage(src, k);
+    const comps = (data.components || []).map((r) => this.accept('c', r)).filter(Boolean);
+    const wires = (data.wires || []).map((r) => this.accept('w', r)).filter(Boolean);
+    const pics = (data.pictures || []).map((r) => this.accept('p', r)).filter(Boolean);
+    const seen = new Set();
+    for (const list of [comps, wires, pics]) for (const o of list) { if (seen.has(o.id)) o.id = uid(); seen.add(o.id); }
+    this.stack = [];
+    this.circuit = this.root = { components: comps, wires, pictures: pics, settings: { dt: 5e-6, speed: 10, ...(data.settings || {}) }, board: normalizeBoard(data.board), created: Date.parse(data.created) || Date.now() };
+    this.renderCrumbs();
+    for (const c of comps) if (!c.name) c.name = this.nextName(c.type);
+    if (doc) this.setDocState({ ...before, ...doc });
+    else if (typeof data.title === 'string') this.title = data.title === 'Untitled' ? '' : data.title.slice(0, 80);
+    this.editor.sel.clear();
+    this.editor.placing = null;
+    this.sim.states.clear();
+    this.sim.t = 0;
+    this.simActive = false;
+    this.recompile();
+    this.scope.load(scope ?? data.scope);
+    if (this.scope.traces.length && !this.settings.scope && !NARROW()) this.toggleScope(true);
+    this.scope.clear();
+    this.renderScopeChips();
+    if (history === 'reset') { this.history = []; this.hIndex = -1; this.snap = this.snapMap(); this.updateUndo(); }
+    else if (history === 'step') this.commit(true, { before, after: this.docState() });
+    else this.snap = this.snapMap();
+    this.showTitle();
+    this.loadNova(data);                             // (after the title: its chats belong to this circuit)
+    this.updateSpeedTitle();
+    this.refreshInspector(true);
+    this.updateSelBar();
+    this.autosave();
+    if (fit) requestAnimationFrame(() => this.editor.fit(false));
+  }
+
+  nextName(type) {
+    const pre = TYPES[type].prefix;
+    if (!pre) return undefined;
+    let n = 1;
+    const used = new Set(this.circuit.components.map((c) => c.name));
+    while (used.has(pre + n)) n++;
+    return pre + n;
+  }
+  recompile() {
+    this.net = buildNetlist(this.root);
+    this.sim.dt = this.circuit.settings.dt;
+    this.sim.trap = this.circuit.settings.method !== 'be';
+    this.sim.setNetlist(this.net);
+    this.elById = new Map(this.net.elements.map((e) => [e.id, e]));
+    this.sheetLinks = sheetLinks(this.net);
+    if (this.scope.sync()) this.renderScopeChips();
+    this.hideBanner();
+    this.editor.dirty = true;
+    this.refreshHLock?.();
+  }
+  /** Change made during a gesture or a toggle: re-solve, show it to others, no undo step. */
+  live(save = false) {
+    this.recompile();
+    if (!this.running && this.simActive) this.settle();
+    Live.changed(true);
+    if (save) this.autosave();
+  }
+  snapMap() {
+    const m = new Map();
+    const c = this.circuit;
+    for (const o of c.components) m.set(o.id, JSON.stringify({ k: 'c', o: this.plain('c', o) }));
+    for (const o of c.wires) m.set(o.id, JSON.stringify({ k: 'w', o: this.plain('w', o) }));
+    for (const o of c.pictures) m.set(o.id, JSON.stringify({ k: 'p', o: this.plain('p', o) }));
+    m.set('_meta', JSON.stringify({ settings: c.settings, board: c.board }));
+    return m;
+  }
+
+  /** Commit a finished edit as an undo step. doc: { before, after } when the document itself changed. */
+  commit(force = false, doc = null) {
+    this.recompile();
+    if (!this.running && this.simActive) this.settle();
+    const cur = this.snapMap(), changes = [];
+    for (const [id, s] of cur) if (this.snap.get(id) !== s) changes.push({ id, before: this.snap.get(id) ?? null, after: s });
+    for (const [id, s] of this.snap) if (!cur.has(id)) changes.push({ id, before: s, after: null });
+    this.snap = cur;
+    if (changes.length || doc) {
+      this.history = this.history.slice(0, this.hIndex + 1);
+      this.history.push({ changes, doc });
+      if (this.history.length > 300) this.history.shift();
+      this.hIndex = this.history.length - 1;
+    }
+    if (!changes.length && !force) return;
+    if (!doc) this.changed();
+    Live.changed();
+    this.autosave();
+    this.refreshInspector();
+    this.updateUndo();
+    this.updateSelBar();
+    this.renderCrumbs();
+  }
+  /** Something about the circuit changed: unsaved now (a gallery circuit saves itself shortly). */
+  changed() {
+    this.unsaved = true;
+    WB.sync?.renderCloud?.();
+    clearTimeout(this.galT);
+    if (WB.gallery.ref && this.saveTarget === 'gallery') this.galT = setTimeout(() => this.quietSave(), 1500);
+  }
+  async quietSave() {
+    if (!this.unsaved) return;
+    try { if (await WB.gallery.quietSave()) this.markSaved(); } catch (e) { console.warn('saving to the gallery', e); }
+  }
+  markSaved() { this.unsaved = false; WB.sync?.renderCloud?.(); }
+  commitSoon() { clearTimeout(this.commitT); this.commitT = setTimeout(() => this.commit(), 400); }
+
+  undo() {
+    if (this.hIndex < 0) return;
+    const e = this.history[this.hIndex];
+    this.applyChanges(e.changes, 'before');
+    if (e.doc) this.setDocState(e.doc.before);
+    this.hIndex--;
+    this.updateUndo();
+  }
+  redo() {
+    if (this.hIndex >= this.history.length - 1) return;
+    this.hIndex++;
+    const e = this.history[this.hIndex];
+    this.applyChanges(e.changes, 'after');
+    if (e.doc) this.setDocState(e.doc.after);
+    this.updateUndo();
+  }
+  applyChanges(changes, side) {
+    const c = this.circuit;
+    for (const ch of [...changes].reverse()) {
+      const v = ch[side];
+      if (ch.id === '_meta') {
+        if (v) { const m = JSON.parse(v); c.settings = { ...m.settings }; c.board = normalizeBoard(m.board); }
+        continue;
+      }
+      this.removeObject(ch.id);
+      if (v) {
+        const { k, o } = JSON.parse(v);
+        const obj = this.accept(k, o);
+        if (obj) (k === 'c' ? c.components : k === 'w' ? c.wires : c.pictures).push(obj);
+      }
+    }
+    const ids = new Set([...c.components, ...c.wires, ...c.pictures].map((o) => o.id));
+    this.editor.sel = new Set([...this.editor.sel].filter((id) => ids.has(id)));
+    this.editor.pinSel = null;
+    this.recompile();
+    this.snap = this.snapMap();
+    this.updateSpeedTitle();
+    this.changed();
+    Live.changed();
+    this.autosave();
+    this.refreshInspector(true);
+    this.updateUndo();
+    this.updateSelBar();
+    this.renderCrumbs();
+  }
+  removeObject(id) {
+    const c = this.circuit;
+    c.components = c.components.filter((o) => o.id !== id);
+    c.wires = c.wires.filter((o) => o.id !== id);
+    c.pictures = c.pictures.filter((o) => o.id !== id);
+  }
+  updateUndo() {
+    $('#btn-undo').disabled = this.hIndex < 0;
+    $('#btn-redo').disabled = this.hIndex >= this.history.length - 1;
+  }
+  /** a few iterations so a paused circuit shows its new operating point */
+  settle() {
+    const t = this.sim.t;
+    for (let i = 0; i < 3; i++) if (!this.sim.step()) break;
+    this.sim.t = t;
+    if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
+    this.sim.wireCurrents();
+  }
+  createComponent(type, x, y, rot = 0, flip = false, props) {
+    return { id: uid(), type, x, y, rot, flip, props: props ? { ...props } : defaultProps(type), name: this.nextName(type) };
+  }
+  placeFromGhost(keep) {
+    const p = this.editor.placing;
+    if (!p) return;
+    if (p.sticker) {
+      this.insertPieces(p.data, p.x - p.cx, p.y - p.cy, { group: !!p.sticker.group });
+      if (!keep) this.editor.cancelPlacing();
+      return;
+    }
+    const c = this.createComponent(p.type, p.x, p.y, p.rot, p.flip, p.props);
+    this.circuit.components.push(c);
+    TYPES[c.type].placed?.(this, c);
+    keep = keep || p.sticky;
+    this.editor.sel = keep ? new Set() : new Set([c.id]);
+    if (!keep) this.editor.cancelPlacing();
+    this.commit();
+    this.selectionChanged();
+    TYPES[c.type].afterPlace?.(this, c);
+  }
+
+  placingChanged() {
+    const t = this.editor.placing?.type;
+    if (!this.editor.placing && this.placeToast) { this.placeToast = false; this.hideToast(); }
+    for (const el of document.querySelectorAll('.part, [data-place]')) el.setAttribute('aria-pressed', String(!!t && (el.dataset.type || el.dataset.place) === t));
+    this.updateSelBar();
+  }
+
+  /** Put copies of components/wires/pictures on the board, moved by (dx, dy), selected. */
+  insertPieces(data, dx, dy, { group = false } = {}) {
+    this.adoptParts(data);
+    const sel = new Set(), gmap = new Map(), outer = group ? 'g' + uid() : null;
+    const regroup = (o, r) => {                     // copies are groups of their own, apart from the originals
+      const g = (Array.isArray(r.g) ? r.g : []).map((x) => { if (!gmap.has(x)) gmap.set(x, 'g' + uid()); return gmap.get(x); });
+      if (outer) g.unshift(outer);
+      if (g.length) o.g = g; else delete o.g;
+    };
+    for (const r of data.components || []) {
+      if (TYPES[r.type]?.fixed) continue;           // (a sheet's own pins are never copied)
+      const c = this.accept('c', { ...r, id: uid(), x: r.x + dx, y: r.y + dy });
+      if (!c) continue;
+      c.name = this.nextName(c.type);
+      regroup(c, r);
+      this.circuit.components.push(c); sel.add(c.id);
+    }
+    for (const r of data.wires || []) {
+      const w = this.accept('w', { id: uid(), x1: r.x1 + dx, y1: r.y1 + dy, x2: r.x2 + dx, y2: r.y2 + dy });
+      regroup(w, r);
+      this.circuit.wires.push(w); sel.add(w.id);
+    }
+    for (const r of data.pictures || []) {
+      if (!this.images.has(r.img)) continue;
+      const p = this.accept('p', { ...r, id: uid(), x: r.x + dx, y: r.y + dy });
+      if (p) { regroup(p, r); this.circuit.pictures.push(p); sel.add(p.id); }
+    }
+    if (!sel.size) return;
+    this.cleanupWires();
+    this.editor.sel = sel;
+    this.commit();
+    this.selectionChanged();
+  }
+  addWires(segs) {
+    const exists = (a) => this.circuit.wires.some((w) => (w.x1 === a[0] && w.y1 === a[1] && w.x2 === a[2] && w.y2 === a[3]) || (w.x1 === a[2] && w.y1 === a[3] && w.x2 === a[0] && w.y2 === a[1]));
+    let added = 0;
+    for (const s of segs) {
+      if (exists(s)) continue;
+      this.circuit.wires.push({ id: uid(), x1: s[0], y1: s[1], x2: s[2], y2: s[3] });
+      added++;
+    }
+    if (added) { this.cleanupWires(); this.commit(); }
+  }
+  cleanupWires() {
+    const seen = new Set();
+    this.circuit.wires = this.circuit.wires.filter((w) => {
+      if (w.x1 === w.x2 && w.y1 === w.y2) return false;
+      const k = [[w.x1, w.y1], [w.x2, w.y2]].map((p) => p.join(',')).sort().join('|');
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+
+  /* ---------- pictures ---------- */
+
+  addImage(src, key) {
+    if (!key) { let h = 2166136261; for (let i = 0; i < src.length; i += Math.max(1, (src.length / 20000) | 0)) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619); } key = 'i' + (h >>> 0).toString(36) + src.length.toString(36); }
+    if (!this.images.has(key)) this.images.set(key, { src, img: null });
+    else if (!this.images.get(key).src) this.images.get(key).src = src;
+    this.editor.dirty = true;
+    return key;
+  }
+  imageEl(key) {
+    const im = this.images.get(key);
+    if (!im || !im.src) return null;
+    if (!im.img) {
+      im.img = new Image();
+      im.img.onload = () => { im.ready = true; this.editor.dirty = true; };
+      im.img.src = im.src;
+    }
+    return im.ready ? im.img : null;
+  }
+  /** Visible board area in grid units. */
+  viewRect() {
+    const ed = this.editor, ins = this.insets();
+    const [x1, y1] = ed.toWorld(ins.left, ins.top), [x2, y2] = ed.toWorld(ed.W - ins.right, ed.H - ins.bottom);
+    return { x: x1, y: y1, w: Math.max(1, x2 - x1), h: Math.max(1, y2 - y1) };
+  }
+  async importFiles(files, at) {
+    let added = 0;
+    for (const file of files) {
+      try {
+        const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+        // An export of a circuit: its parts come back, editable, as one group (as in Whiteboard).
+        const inside = await IO.extractFile(file).catch(() => null);
+        if (inside) { if (this.importCircuit(WB.parse(inside), at)) { added++; continue; } }
+        if (IO.isPdf(head)) added += await this.importPdf(file, at);
+        else if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|bmp|gif|svg)$/i.test(file.name)) { await this.importPicture(file, at); added++; }
+        else this.toast(`“${file.name}” isn’t a picture or a PDF`);
+      } catch (e) { console.warn(e); this.toast(`Couldn’t import “${file.name}”`); }
+    }
+    return added;
+  }
+  /** The parts of another circuit, put on this one as a group around `at` (or the middle of the view). */
+  importCircuit(d, at) {
+    if (!d || (!d.components?.length && !d.wires?.length)) return false;
+    if (d.images) for (const [k, src] of Object.entries(d.images)) if (typeof src === 'string' && /^data:image\//.test(src)) this.addImage(src, k);
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    this.adoptParts(d);
+    for (const c of d.components || []) if (TYPES[c.type]) { const b = worldBox(c); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
+    for (const w of d.wires || []) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); x2 = Math.max(x2, w.x1, w.x2); y2 = Math.max(y2, w.y1, w.y2); }
+    if (!Number.isFinite(x1)) return false;
+    const v = this.viewRect(), c = at || [v.x + v.w / 2, v.y + v.h / 2];
+    let dx = Math.round(c[0] - (x1 + x2) / 2), dy = Math.round(c[1] - (y1 + y2) / 2);
+    [dx, dy] = clampMove(this.circuit.board, [x1, y1, x2, y2], dx, dy);
+    this.insertPieces(d, dx, dy, { group: true });
+    this.toast(`“${d.title || 'Circuit'}” added as a group`, 'Undo', () => this.undo(), 6000);
+    return true;
+  }
+  pictureRect(pxW, pxH, at, maxFrac = 0.6) {
+    const v = this.viewRect(), page = pageOf(this.circuit.board);
+    let w = pxW / 9.6, h = pxH / 9.6;                         // true size at 96 dpi (0.1 in per grid unit)
+    const lim = page && !this.circuit.board.offPage ? { w: page.w, h: page.h } : { w: v.w * maxFrac, h: v.h * maxFrac };
+    const k = Math.min(1, lim.w / w, lim.h / h);
+    w *= k; h *= k;
+    const cx = at ? at[0] : v.x + v.w / 2, cy = at ? at[1] : v.y + v.h / 2;
+    let x = Math.round((cx - w / 2) * 4) / 4, y = Math.round((cy - h / 2) * 4) / 4;
+    if (confined(this.circuit.board)) { x = clamp(x, page.x, page.x + page.w - w); y = clamp(y, page.y, page.y + page.h - h); }
+    return { x, y, w: Math.round(w * 4) / 4, h: Math.round(h * 4) / 4 };
+  }
+  async importPicture(file, at) {
+    const pic = await IO.pictureFromFile(file);
+    const key = this.addImage(pic.src);
+    const r = this.pictureRect(pic.w, pic.h, at);
+    const p = { id: uid(), ...r, img: key, opacity: 1, locked: false };
+    this.circuit.pictures.push(p);
+    this.editor.sel = new Set([p.id]);
+    this.commit();
+    this.selectionChanged();
+    this.toast('Picture added — drag its corner to resize, or lock it in its parameters to trace over it');
+  }
+  async importPdf(file, at) {
+    this.toast('Reading the PDF…', null, null, 60000);
+    let pages;
+    try { pages = await WB.readPdf(await file.arrayBuffer(), (i, n) => this.toast(`Reading page ${i} of ${n}…`, null, null, 60000)); }
+    catch (e) { console.warn(e); this.toast('That PDF couldn’t be read (pdf.js needs a web server or the internet)'); return 0; }
+    const v = this.viewRect();
+    let y = at ? at[1] : v.y + 2;
+    const sel = new Set();
+    for (const pg of pages) {
+      const key = this.addImage(pg.src);
+      const r = this.pictureRect(pg.w * 1, pg.h * 1, null, 0.9);
+      const p = { id: uid(), x: at ? at[0] - r.w / 2 : r.x, y, w: r.w, h: r.h, img: key, opacity: 1, locked: false };
+      y += r.h + 2;
+      this.circuit.pictures.push(p); sel.add(p.id);
+    }
+    this.editor.sel = sel;
+    this.commit();
+    this.selectionChanged();
+    this.toast(`${pages.length} page${pages.length === 1 ? '' : 's'} added as pictures`);
+    return pages.length;
+  }
+
+  /* ================= selection operations ================= */
+
+  selectedItems() {
+    const s = this.editor.sel, c = this.circuit;
+    return { comps: c.components.filter((o) => s.has(o.id)), wires: c.wires.filter((o) => s.has(o.id)), pics: c.pictures.filter((o) => s.has(o.id)) };
+  }
+  deleteSelection() {
+    const s = this.editor.sel;
+    if (!s.size) return;
+    const c = this.circuit;
+    const kept = c.components.filter((o) => s.has(o.id) && TYPES[o.type]?.fixed);      // a sheet's pins stay, whatever happens
+    c.components = c.components.filter((o) => !s.has(o.id) || TYPES[o.type]?.fixed);
+    c.wires = c.wires.filter((o) => !s.has(o.id));
+    c.pictures = c.pictures.filter((o) => !s.has(o.id));
+    s.clear();
+    if (kept.length) this.toast('A sheet’s pins can’t be deleted here: remove them on its block, outside');
+    this.commit();
+    this.selectionChanged();
+  }
+  rotateSelection(dir = 1) {
+    const ed = this.editor;
+    if (ed.placing && !ed.placing.sticker) { ed.placing.rot = (ed.placing.rot + dir + 4) & 3; ed.dirty = true; return; }
+    const { comps, wires } = this.selectedItems();
+    if (!comps.length && !wires.length) return;
+    if (comps.length === 1 && !wires.length) {
+      comps[0].rot = (comps[0].rot + dir + 4) & 3;
+    } else {
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      const add = (x, y) => { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); };
+      comps.forEach((c) => add(c.x, c.y)); wires.forEach((w) => { add(w.x1, w.y1); add(w.x2, w.y2); });
+      const px = Math.round((x1 + x2) / 2), py = Math.round((y1 + y2) / 2);
+      const r = (x, y) => (dir > 0 ? [px - (y - py), py + (x - px)] : [px + (y - py), py - (x - px)]);
+      for (const c of comps) { [c.x, c.y] = r(c.x, c.y); c.rot = (c.rot + dir + 4) & 3; }
+      for (const w of wires) { [w.x1, w.y1] = r(w.x1, w.y1); [w.x2, w.y2] = r(w.x2, w.y2); }
+    }
+    this.commit();
+  }
+  /** Mirror left to right (or upside down): each part, and a group's places, about its middle. */
+  flipSelection(vertical = false) {
+    const ed = this.editor;
+    // A part mirrored on screen: left to right is (-rot, flipped), upside down (2 - rot, flipped).
+    const turn = (rot) => (vertical ? 2 - rot : -rot) & 3;
+    if (ed.placing && !ed.placing.sticker) { ed.placing.flip = !ed.placing.flip; ed.placing.rot = turn(ed.placing.rot); ed.dirty = true; return; }
+    const { comps, wires } = this.selectedItems();
+    if (!comps.length && !wires.length) return;
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    const add = (x, y) => { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); };
+    comps.forEach((c) => add(c.x, c.y)); wires.forEach((w) => { add(w.x1, w.y1); add(w.x2, w.y2); });
+    const m = (x, y) => (vertical ? [x, y1 + y2 - y] : [x1 + x2 - x, y]);
+    for (const c of comps) { [c.x, c.y] = m(c.x, c.y); c.flip = !c.flip; c.rot = turn(c.rot); }
+    for (const w of wires) { [w.x1, w.y1] = m(w.x1, w.y1); [w.x2, w.y2] = m(w.x2, w.y2); }
+    this.commit();
+  }
+  copy(cut = false) {
+    const { wires, pics } = this.selectedItems(), comps = this.selectedItems().comps.filter((o) => !TYPES[o.type].fixed);
+    const n = comps.length + wires.length + pics.length;
+    if (!n) return;
+    this.clipboard = JSON.stringify({ components: comps.map((o) => this.plain('c', o)), wires: wires.map((o) => this.plain('w', o)), pictures: pics.map((o) => this.plain('p', o)), ...this.partsOf(comps) });
+    this.pasteCount = 0;
+    try { localStorage.setItem('circuitlab.clipboard', this.clipboard); } catch { /* ignore */ }
+    if (cut) this.deleteSelection();
+    else this.toast(`Copied ${n} item${n > 1 ? 's' : ''} — double-tap the board to paste there`);
+  }
+  /** { parts: { type: file } } for the custom parts among these (and inside their sheets), or nothing. */
+  partsOf(comps) {
+    const out = {};
+    const walk = (list) => { for (const c of list) { if (TYPES[c.type]?.custom) out[c.type] = TYPES[c.type].source; if (c.sheet) walk(c.sheet.components); } };
+    walk(comps);
+    return Object.keys(out).length ? { parts: out } : {};
+  }
+  canPaste() { return !!(this.clipboard || localStorage.getItem('circuitlab.clipboard')); }
+  paste({ at } = {}) {
+    const data = safeJSON(this.clipboard || localStorage.getItem('circuitlab.clipboard'));
+    if (!data) return;
+    let dx, dy;
+    if (at) {
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      for (const c of data.components || []) if (TYPES[c.type]) { const b = worldBox(c); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
+      for (const w of data.wires || []) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); x2 = Math.max(x2, w.x1, w.x2); y2 = Math.max(y2, w.y1, w.y2); }
+      for (const p of data.pictures || []) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x + p.w); y2 = Math.max(y2, p.y + p.h); }
+      if (!Number.isFinite(x1)) return;
+      dx = Math.round(at[0] - (x1 + x2) / 2); dy = Math.round(at[1] - (y1 + y2) / 2);
+      [dx, dy] = clampMove(this.circuit.board, [x1, y1, x2, y2], dx, dy);
+    } else {
+      this.pasteCount = (this.pasteCount || 0) + 1;
+      dx = dy = 2 * this.pasteCount;
+    }
+    this.insertPieces(data, dx, dy);
+  }
+  duplicate() {
+    const prev = this.clipboard, pc = this.pasteCount;
+    const { wires, pics } = this.selectedItems(), comps = this.selectedItems().comps.filter((o) => !TYPES[o.type].fixed);
+    if (!comps.length && !wires.length && !pics.length) return;
+    this.clipboard = JSON.stringify({ components: comps.map((o) => this.plain('c', o)), wires: wires.map((o) => this.plain('w', o)), pictures: pics.map((o) => this.plain('p', o)) });
+    this.pasteCount = 0;
+    this.paste();
+    this.clipboard = prev; this.pasteCount = pc;
+  }
+  selectAll() {
+    const c = this.circuit;
+    this.editor.sel = new Set([...c.components.map((o) => o.id), ...c.wires.map((o) => o.id), ...c.pictures.filter((p) => !p.locked).map((o) => o.id)]);
+    this.selectionChanged();
+  }
+  /* ---------- groups: nested, as deep as you like ----------
+     Each object lists the groups it is in, outermost first (o.g). Selecting one selects everything in
+     its outermost group; grouping wraps what is selected in a new outermost group; ungrouping takes
+     the outermost one away, so the groups inside it come back as they were. */
+  allObjects(c = this.circuit) { return [...c.components, ...c.wires, ...c.pictures]; }
+  /** ids, grown to whole outermost groups. */
+  withGroups(ids) {
+    const top = new Set();
+    for (const o of this.allObjects()) if (ids.has(o.id) && o.g?.length) top.add(o.g[0]);
+    if (!top.size) return ids;
+    const out = new Set(ids);
+    for (const o of this.allObjects()) if (o.g?.length && top.has(o.g[0]) && !(o.locked && o.img)) out.add(o.id);
+    return out;
+  }
+  selectedGroups() {
+    const s = this.editor.sel, top = new Set();
+    for (const o of this.allObjects()) if (s.has(o.id) && o.g?.length) top.add(o.g[0]);
+    return top;
+  }
+  /** How many separate things are selected (a group counts once). */
+  selectedUnits() {
+    const s = this.editor.sel, seen = new Set();
+    let n = 0;
+    for (const o of this.allObjects()) {
+      if (!s.has(o.id)) continue;
+      if (o.g?.length) { if (!seen.has(o.g[0])) { seen.add(o.g[0]); n++; } } else n++;
+    }
+    return n;
+  }
+  groupSelection() {
+    if (this.selectedUnits() < 2) return;
+    const id = 'g' + uid(), s = this.editor.sel;
+    for (const o of this.allObjects()) if (s.has(o.id)) o.g = [id, ...(o.g || [])];
+    this.commit();
+    this.selectionChanged();
+    this.toast('Grouped');
+  }
+  ungroupSelection() {
+    const top = this.selectedGroups();
+    if (!top.size) return;
+    for (const o of this.allObjects()) if (o.g?.length && top.has(o.g[0])) { o.g = o.g.slice(1); if (!o.g.length) delete o.g; }
+    this.commit();
+    this.selectionChanged();
+    this.toast(top.size > 1 ? `${top.size} groups taken apart` : 'Ungrouped');
+  }
+
+  nudge(dx, dy) {
+    const { comps, wires, pics } = this.selectedItems();
+    if (!comps.length && !wires.length && !pics.length) return;
+    for (const c of comps) { c.x += dx; c.y += dy; }
+    for (const w of wires) { w.x1 += dx; w.x2 += dx; w.y1 += dy; w.y2 += dy; }
+    for (const p of pics) { p.x += dx; p.y += dy; }
+    this.commit();
+  }
+
+  /* Save the selected parts as a sticker: the sticker gallery opens to choose its folder (as in Whiteboard). */
+  saveSelectionAsSticker() {
+    const { comps, wires } = this.selectedItems();
+    if (!comps.length && !wires.length) { this.toast('Select some parts first, then save them as a sticker'); return; }
+    let x1 = Infinity, y1 = Infinity;
+    for (const c of comps) { const b = worldBox(c); x1 = Math.min(x1, Math.floor(b[0])); y1 = Math.min(y1, Math.floor(b[1])); }
+    for (const w of wires) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); }
+    const label = comps.length === 1 && !wires.length ? TYPES[comps[0].type].name : 'Sticker';
+    const data = {
+      title: label,
+      components: comps.map((o) => ({ ...this.plain('c', o), x: o.x - x1, y: o.y - y1, name: undefined })),
+      wires: wires.map((o) => ({ ...this.plain('w', o), x1: o.x1 - x1, y1: o.y1 - y1, x2: o.x2 - x1, y2: o.y2 - y1 })),
+      ...this.partsOf(comps),
+    };
+    WB.stickers.save(WB.serialize(data), label);
+  }
+  /** A sticker chosen in the sticker gallery: it follows the pointer until a tap or click puts it down. */
+  placeSticker(text, opt = {}) {
+    let d;
+    try { d = WB.parse(text); } catch (e) { this.toast(e.message); return; }
+    this.adoptParts(d);
+    this.editor.startPlacingSticker({ data: d, group: !!opt.group });
+    if (!this.editor.placing) return;
+    const v = this.viewRect();
+    this.editor.ghostTo(v.x + v.w / 2, v.y + v.h / 2);
+    this.editor.mouse.inside = true;
+    this.updateSelBar();
+    this.toast(`Tap or click where “${d.title}” goes · Esc cancels`, null, null, 5000);
+  }
+
+  /* ================= simulation loop ================= */
+
+  loop(ts) {
+    const dt = Math.min(0.05, Math.max(0, (ts - this.last) / 1000));
+    this.last = ts;
+    if (this.running && !this.sim.error) this.runSteps(this.circuit.settings.speed);
+    this.editor.frame(dt);
+    if (this.settings.scope && this.scope.dirty) { this.scope.render(); this.scope.dirty = false; }
+    this.scopeSheet?.step(dt);
+    if (ts - (this.lastUi || 0) > 120) { this.lastUi = ts; this.updateLive(); }
+    requestAnimationFrame((t) => this.loop(t));
+  }
+  runSteps(n) {
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) {
+      if (!this.sim.step()) { this.failed(); break; }
+      this.scope.sample(this.sim.t);
+      if ((i & 7) === 7 && performance.now() - t0 > 14) break;
+    }
+    this.simActive = true;
+    if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
+    this.sim.wireCurrents();
+  }
+  failed() {
+    this.setRunning(false);
+    this.showBanner(this.sim.error || 'Simulation error');
+  }
+
+  setRunning(on) {
+    this.running = on;
+    if (on && this.sim.error) this.recompile();
+    const b = $('#btn-run');
+    b.innerHTML = on ? ICONS.pause : ICONS.play;
+    b.title = on ? 'Pause (Space)' : 'Run (Space)';
+    b.setAttribute('aria-label', on ? 'Pause' : 'Run');
+    b.setAttribute('aria-pressed', String(on));
+    this.editor.dirty = true;
+  }
+
+  resetSim() {
+    this.sim.reset();
+    this.simActive = false;
+    this.scope.clear();
+    for (const e of this.net.edges) e.phase = 0;
+    this.hideBanner();
+    this.editor.dirty = true;
+    this.updateLive();
+  }
+  stepOnce() {
+    if (this.running) this.setRunning(false);
+    this.runSteps(1);
+    this.editor.dirty = true;
+  }
+
+  /* ================= bars and menus ================= */
+
+  buildBars() {
+    const ic = (id, name) => { const e = $(id); e.innerHTML = ICONS[name]; return e; };
+    $('#btn-undo').onclick = () => this.undo();
+    $('#btn-redo').onclick = () => this.redo();
+    ic('#btn-step', 'step').onclick = () => this.stepOnce();
+    ic('#btn-reset', 'reset').onclick = () => this.resetSim();
+    ic('#btn-scope', 'scope').onclick = () => this.toggleScope();
+    ic('#btn-inspector', 'inspector').onclick = () => this.togglePanel();
+    $('#speed-icon').innerHTML = ICONS.gauge;
+    $('#btn-run').onclick = () => this.setRunning(!this.running);
+    this.setRunning(true);
+    // The speed: steps per frame, 1 to 2000 on a logarithmic slider.
+    this.slider($('#speed'), {
+      get: () => Math.log10(this.circuit.settings.speed) / 3.3,
+      set: (t) => { this.circuit.settings.speed = Math.max(1, Math.round(Math.pow(10, t * 3.3))); this.updateSpeedTitle(); },
+      end: () => this.commit(),
+    });
+    this.initHLock();
+    // The name: shown as "Untitled" until it has one; typing it renames the circuit (and its gallery file on the next save).
+    const title = $('#doc-title');
+    title.addEventListener('input', () => { const v = title.value.trim(); this.title = v && v !== 'Untitled' ? v.slice(0, 80) : ''; document.title = `${this.shownTitle()} – Circuit Lab`; this.autosave(); this.changed(); Live.changed(true); });
+    title.addEventListener('blur', () => { title.value = this.shownTitle(); });
+    title.addEventListener('focus', () => title.select());
+    title.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') title.blur(); e.stopPropagation(); });
+    $('#live-pill').onclick = () => this.openShare();
+    window.addEventListener('resize', () => { this.closeMenus(); this.applyPanels(); });
+  }
+
+  updateSpeedTitle() {
+    const s = this.circuit.settings;
+    const rate = s.speed * s.dt * 60;
+    $('#speed').title = `Simulation speed: ${fmtSI(rate, 's')} of circuit time per second`;
+    $('#speed-label').textContent = `${fmtSI(rate, 's', 2)}/s`;
+    $('#speed').refresh?.();
+  }
+  viewChanged() {
+    if (this.zoomRaf) return;
+    this.zoomRaf = requestAnimationFrame(() => { this.zoomRaf = 0; $('#btn-zoom').textContent = `${Math.round(this.editor.zoom * 100)}%`; });
+  }
+
+  /* The menu and the zoom menu, as in Whiteboard: fixed menus that open under their buttons. */
+  buildMenus() {
+    const ed = this.editor;
+    const mid = () => { const ins = this.insets(); return [ins.left + (ed.W - ins.left - ins.right) / 2, ins.top + (ed.H - ins.top - ins.bottom) / 2]; };
+    this.ACTIONS = {
+      new: () => this.openSheets('new'),
+      examples: () => this.openExamples(),
+      gallery: () => WB.gallery.open(),
+      'save-gallery': () => this.saveDefault(),
+      'save-to': () => this.saveAs(),
+      open: () => this.openFrom(),
+      stickers: () => WB.stickers.open(),
+      copy: () => this.copy(),
+      paste: () => this.paste(),
+      export: () => this.openExport(),
+      import: () => $('#import-input').click(),
+      share: () => this.openShare(),
+      'open-link': () => this.openSheet('#open-link', '#open-link-input'),
+      settings: () => this.openSettings(),
+      nova: () => this.toggleNova(),
+      'zoom-in': () => ed.zoomAt(...mid(), 1.25),
+      'zoom-out': () => ed.zoomAt(...mid(), 0.8),
+      'zoom-100': () => { if (!this.settings.zoomLock) ed.zoomTo(100); },
+      'zoom-fit': () => { if (!this.settings.zoomLock) ed.fit(true); },
+      'zoom-lock': () => this.setZoomLock(!this.settings.zoomLock),
+    };
+    this.syncZoomLock();
+    for (const b of document.querySelectorAll('#menu .mi, #zoom-menu .mi')) b.addEventListener('click', () => { this.closeMenus(); this.ACTIONS[b.dataset.act](); });
+    $('#btn-menu').addEventListener('click', () => this.toggleMenu('#menu', '#btn-menu'));
+    $('#btn-zoom').addEventListener('click', () => this.toggleMenu('#zoom-menu', '#btn-zoom'));
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('.menu, #btn-menu, #btn-zoom, #btn-search, #nav-path, .dd')) this.closeMenus();
+    }, true);
+  }
+  toggleMenu(sel, btn) {
+    const m = $(sel), open = !m.classList.contains('open');
+    this.closeMenus();
+    if (!open) return;
+    if (sel === '#menu') {
+      $('#mi-save-gallery span').textContent = this.fileHandle && this.saveTarget === 'file' ? `Save to “${this.fileHandle.name}”` : 'Save to gallery';
+      this.squeezeMenu(m);
+    }
+    m.classList.add('open');
+    $(btn).setAttribute('aria-expanded', 'true');
+  }
+  /* Where the menu doesn't fit the screen, items step aside in their data-squeeze order (as in Whiteboard). */
+  squeezeMenu(menu) {
+    const items = [...menu.querySelectorAll('[data-squeeze]')].sort((a, b) => a.dataset.squeeze - b.dataset.squeeze);
+    items.forEach((b) => b.classList.remove('squeezed'));
+    const room = innerHeight - menu.getBoundingClientRect().top - 12;
+    for (const b of items) { if (menu.scrollHeight <= room) break; b.classList.add('squeezed'); }
+    let prev = null;
+    for (const el of menu.children) {
+      if (el.tagName === 'HR') { el.classList.toggle('squeezed', !prev || prev.tagName === 'HR'); if (!el.classList.contains('squeezed')) prev = el; }
+      else if (!el.classList.contains('squeezed')) prev = el;
+    }
+  }
+  closeMenus() {
+    for (const m of document.querySelectorAll('.menu.open')) if (m.id !== 'g-menu') m.classList.remove('open');
+    for (const b of document.querySelectorAll('#btn-menu, #btn-zoom, #btn-search, #nav-path, .dd')) b.setAttribute('aria-expanded', 'false');
+  }
+  /* Zoom lock (the zoom menu, as in Whiteboard): the zoom stays where it is. Pinching only moves the
+     board, and zoom in, zoom out, actual size and fit are off until it is unlocked. */
+  setZoomLock(on) {
+    this.settings.zoomLock = !!on; this.saveSettings(); this.syncZoomLock();
+    this.toast(on ? 'Zoom locked' : 'Zoom unlocked');
+  }
+  syncZoomLock() {
+    const on = !!this.settings.zoomLock;
+    $('#btn-zoom').classList.toggle('locked', on);
+    for (const m of document.querySelectorAll('#zoom-menu [data-act]')) {
+      if (m.dataset.act === 'zoom-lock') m.setAttribute('aria-checked', String(on));
+      else m.disabled = on;
+    }
+  }
+  /* The sideways lock (beside undo, on a sheet, as in Whiteboard): the sheet stays centred left to
+     right, and moving the board only scrolls it up and down. */
+  hLocked() { return !!this.settings.hLock && isSheet(this.circuit.board); }
+  initHLock() {
+    $('#btn-hlock').addEventListener('click', () => {
+      this.settings.hLock = !this.settings.hLock; this.saveSettings(); this.refreshHLock();
+      this.toast(this.settings.hLock ? 'The sheet stays centred: moving scrolls it up and down' : 'The sheet moves freely again');
+      if (this.settings.hLock) this.editor.viewAnim = null;
+    });
+  }
+  refreshHLock() {
+    const sheet = isSheet(this.circuit.board), b = $('#btn-hlock');
+    if (b.hidden === sheet) { b.hidden = $('#hlock-sep').hidden = !sheet; }
+    b.setAttribute('aria-pressed', String(this.hLocked()));
+  }
+
+  setTool(t) {
+    this.editor.tool = t;
+    if (this.editor.placing) this.editor.cancelPlacing();
+    for (const b of document.querySelectorAll('#dock .tool')) b.setAttribute('aria-pressed', String(b.dataset.tool === t));
+    this.editor.cv.style.cursor = t === 'wire' ? 'crosshair' : t === 'hand' ? 'grab' : t === 'laser' ? 'none' : 'default';
+    this.editor.cv.classList.toggle('t-laser', t === 'laser');
+    if (t !== 'laser') this.editor.laserOff();
+  }
+
+  /* Theme and canvas colour, as in Whiteboard's settings. */
+  applyTheme() {
+    const s = this.settings, root = document.documentElement;
+    const dark = s.theme === 'dark' || (s.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    root.dataset.theme = dark ? 'dark' : 'light';
+    const c = s.canvas === 'light' ? '#ffffff' : s.canvas === 'dark' ? '#1c1c1e' : s.canvas === 'custom' ? s.canvasCustom : '';
+    if (c) root.style.setProperty('--canvas', c); else root.style.removeProperty('--canvas');
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = dark ? '#1c1c1e' : '#ffffff';
+    if (!this.themeWatch) {
+      this.themeWatch = matchMedia('(prefers-color-scheme: dark)');
+      this.themeWatch.addEventListener('change', () => this.settings.theme === 'system' && this.applyTheme());
+    }
+    if (this.editor) { this.editor.readColors(); this.drawPaletteIcons(); this.scope.dirty = true; }
+  }
+  canvasColor() { return getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() || '#ffffff'; }
+
+  /* ================= panels ================= */
+
+  togglePanel(force) {
+    this.settings.inspector = force ?? !this.settings.inspector;
+    this.applyPanels();
+    this.saveSettings();
+    if (this.settings.inspector) this.refreshInspector(true);
+  }
+
+  applyPanels() {
+    document.body.classList.toggle('no-inspector', !this.settings.inspector);
+    document.body.classList.toggle('scope-open', !!this.settings.scope);
+    $('#btn-inspector').setAttribute('aria-pressed', String(!!this.settings.inspector));
+    $('#btn-scope').setAttribute('aria-pressed', String(!!this.settings.scope));
+    if (this.PANELS) this.layoutPanels();
+  }
+
+  /* ================= docked panels (Whiteboard's "Docked panels") =================
+     The dock, the simulation bar and the parameters can be dragged by their body (anywhere that
+     isn't a control; the parameters by their heading). Let go, a panel docks at the nearest edge of
+     the screen: upright at the left or right, lying flat at the top or bottom (the parameters only
+     at the left or right). At the top, a panel that fits between the title bar and the undo bar
+     sits in that row; otherwise below them. Panels at the same edge stack, the dock nearest it. */
+  initPanels() {
+    const ALL = ['left', 'right', 'top', 'bottom'];
+    this.PANELS = [
+      { el: $('#dock'), key: 'dockEdge', def: 'bottom', edges: ALL },
+      { el: $('#bar-sim'), key: 'simEdge', def: 'top', edges: ALL },
+      { el: $('#inspector'), key: 'inspEdge', def: 'left', edges: ['left', 'right'] },
+    ];
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;left:var(--pad);top:var(--top);right:var(--padr);bottom:var(--bottom)';
+    document.body.appendChild(probe);
+    this.insetProbe = probe;
+    const CONTROLS = 'button, input, textarea, a, .fslider, [role="slider"], #parts, .menu';
+    const nearest = (p, x, y) => {
+      const d = { left: x, right: innerWidth - x, top: y, bottom: innerHeight - y };
+      return p.edges.reduce((a, b) => (d[b] < d[a] ? b : a));
+    };
+    for (const p of this.PANELS) {
+      const el = p.el;
+      el.addEventListener('pointerdown', (e) => {
+        if ((e.button !== 0 && e.pointerType === 'mouse') || e.target.closest(CONTROLS) || this.panelDrag) return;
+        if (el.id === 'inspector' && !e.target.closest('.ihead')) return;      // (the rest of it scrolls)
+        e.preventDefault();
+        this.closeMenus();
+        el.setPointerCapture(e.pointerId);
+        const r = el.getBoundingClientRect();
+        this.panelDrag = { p, id: e.pointerId, ox: e.clientX - r.left, oy: e.clientY - r.top, x0: e.clientX, y0: e.clientY, moved: false };
+      });
+      el.addEventListener('pointermove', (e) => {
+        const d = this.panelDrag;
+        if (!d || d.p !== p || e.pointerId !== d.id) return;
+        if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return;
+        if (!d.moved) { d.moved = true; el.classList.remove('docked-snap'); el.classList.add('docked-drag'); }
+        // Turning upright or flat near an edge of the other kind, keeping the same spot along it under the pointer.
+        const edge = nearest(p, e.clientX, e.clientY), wasUp = el.classList.contains('vert');
+        if (UPRIGHT(edge) !== wasUp && el.id !== 'inspector') {
+          const t = wasUp ? d.oy / el.offsetHeight : d.ox / el.offsetWidth;
+          this.orient(p, edge);
+          el.style.maxWidth = el.style.maxHeight = '';
+          if (wasUp) { d.ox = t * el.offsetWidth; d.oy = el.offsetHeight / 2; } else { d.oy = t * el.offsetHeight; d.ox = el.offsetWidth / 2; }
+        }
+        const w = el.offsetWidth, h = el.offsetHeight;
+        el.style.left = clamp(e.clientX - d.ox, 4 - w / 2, innerWidth - w / 2 - 4) + 'px';
+        el.style.top = clamp(e.clientY - d.oy, 4 - h / 2, innerHeight - h / 2 - 4) + 'px';
+      });
+      const end = (e) => {
+        const d = this.panelDrag;
+        if (!d || d.p !== p || e.pointerId !== d.id) return;
+        this.panelDrag = null;
+        if (!d.moved) return;
+        if (e.type !== 'pointercancel') { this.settings[p.key] = nearest(p, e.clientX, e.clientY); this.saveSettings(); }
+        for (const q of this.PANELS) q.el.classList.add('docked-snap');
+        $('#scope').classList.add('docked-snap');
+        this.layoutPanels();
+        clearTimeout(this.snapT);
+        this.snapT = setTimeout(() => { this.PANELS.forEach((q) => q.el.classList.remove('docked-snap')); $('#scope').classList.remove('docked-snap'); }, 380);
+        el.classList.remove('docked-drag');
+        this.editor.dirty = true;
+      };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+    }
+    addEventListener('resize', () => this.layoutPanels());
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(() => { if (!this.panelDrag) this.layoutPanels(); });
+      [...this.PANELS.map((p) => p.el), $('#bar-file'), $('#bar-view')].forEach((el) => ro.observe(el));
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => this.layoutPanels());
+    this.layoutPanels();
+  }
+  edgeOf(p) { const e = this.settings[p.key]; return p.edges.includes(e) ? e : p.def; }
+  orient(p, edge) {
+    const up = UPRIGHT(edge);
+    p.el.classList.toggle('vert', up); p.el.classList.toggle('horiz', !up);
+    p.el.dataset.edge = edge;
+  }
+  layoutPanels() {
+    if (!this.PANELS) return;
+    const GAP = 8, root = document.documentElement;
+    const r = this.insetProbe.getBoundingClientRect(), f = $('#bar-file').getBoundingClientRect(), v = $('#bar-view').getBoundingClientRect();
+    /* The sheets' bar (as Whiteboard's): in the top row, left of the undo bar, when it fits there clear
+       of the title and of the simulation bar in the middle; otherwise
+       just under the undo bar. */
+    const nb = $('#bar-nav');
+    let n = null, navRow = false;
+    if (!nb.hidden) {
+      const w = nb.offsetWidth, left = v.left - GAP - w, sim = $('#bar-sim');
+      const mid = this.edgeOf(this.PANELS[1]) === 'top' ? sim.offsetWidth : 0;      // (the selection bar moves under the row when it doesn't fit)
+      navRow = left >= f.right + GAP * 2 && (innerWidth <= 600 || left >= innerWidth / 2 + mid / 2 + 16);
+      nb.classList.toggle('in-row', navRow);
+      nb.style.right = navRow ? Math.round(innerWidth - v.left + GAP) + 'px' : '';
+      nb.style.top = navRow ? Math.round(v.top) + 'px' : '';
+      n = nb.getBoundingClientRect();
+    }
+    const U = { l: r.left, r: r.right, t: r.top, b: r.bottom, below: Math.max(f.bottom, v.bottom, n && !navRow ? n.bottom : 0) + GAP,
+      row: { l: f.right + GAP * 2, r: (navRow ? n.left : v.left) - GAP * 2, mid: (Math.min(f.top, v.top) + Math.max(f.bottom, v.bottom)) / 2 } };
+    const off = { left: U.l, right: U.r, top: U.below, bottom: U.b };
+    let rowFree = true, inRow = false;
+    const insp = $('#inspector'), overlay = NARROW();          // (on a phone the parameters lie over the board)
+    // Flat panels first (they set the room top and bottom), then the upright ones between them.
+    const flat = this.PANELS.filter((p) => !UPRIGHT(this.edgeOf(p))), up = this.PANELS.filter((p) => UPRIGHT(this.edgeOf(p)));
+    // The row between the top bars goes to the simulation bar first (it fits there), then to the dock.
+    let rowOwner = null;
+    for (const p of [...flat].sort((a, b) => (a.el.id === 'bar-sim' ? -1 : b.el.id === 'bar-sim' ? 1 : 0))) {
+      if (this.edgeOf(p) !== 'top' || (this.panelDrag && this.panelDrag.p === p && this.panelDrag.moved)) continue;
+      this.orient(p, 'top');
+      p.el.style.maxWidth = '';
+      if (p.el.offsetWidth <= U.row.r - U.row.l) { rowOwner = p; break; }
+    }
+    for (const p of [...flat, ...up]) {
+      const el = p.el, edge = this.edgeOf(p), upright = UPRIGHT(edge), shown = el !== insp || this.settings.inspector;
+      if (this.panelDrag && this.panelDrag.p === p && this.panelDrag.moved) {   // still being dragged: it keeps its place in the stack
+        if (!upright) { const h = el.offsetHeight; if (edge === 'top') off.top += h + GAP; else off.bottom -= h + GAP; }
+        continue;
+      }
+      this.orient(p, edge);
+      el.style.maxWidth = upright ? '' : Math.max(120, U.r - U.l) + 'px';
+      el.style.maxHeight = upright ? Math.max(120, off.bottom - off.top) + 'px' : '';
+      if (el.id === 'dock') this.fitDock(upright ? off.bottom - off.top : U.r - U.l);
+      const w = el.offsetWidth, h = el.offsetHeight;
+      let x, y;
+      if (upright) {
+        y = el === insp ? off.top : clamp((U.t + U.b) / 2 - h / 2, off.top, Math.max(off.top, off.bottom - h));
+        x = edge === 'left' ? off.left : off.right - w;
+        if (shown && !(el === insp && overlay)) { if (edge === 'left') off.left += w + GAP; else off.right -= w + GAP; }
+      } else if (p === rowOwner) {
+        // In the row of the top bars, level with them: centred on the screen if it fits there, else between the bars.
+        inRow = true;
+        x = clamp((U.l + U.r) / 2 - w / 2, U.row.l, U.row.r - w);
+        y = Math.max(4, U.row.mid - h / 2);
+        off.top = Math.max(off.top, y + h + GAP);
+      } else {
+        x = clamp((U.l + U.r) / 2 - w / 2, U.l, Math.max(U.l, U.r - w));
+        y = edge === 'top' ? off.top : off.bottom - h;
+        if (edge === 'top') { off.top += h + GAP; rowFree = false; } else off.bottom -= h + GAP;
+      }
+      el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(y) + 'px';
+      if (el === insp) el.style.setProperty('--hx', edge === 'left' ? '-12px' : '12px');
+    }
+    // Nova's panel: at the right, between what lies at the top and the bottom; the board makes room.
+    const nv = $('#nova');
+    if (this.novaOpen && nv) {
+      const w = Math.min(360, Math.max(260, innerWidth - 40)), narrow = innerWidth <= 640;
+      nv.style.width = (narrow ? innerWidth - 16 : w) + 'px';
+      nv.style.left = Math.round(narrow ? 8 : off.right - w) + 'px';
+      nv.style.top = Math.round(off.top) + 'px';
+      nv.style.height = Math.max(200, Math.round(off.bottom - off.top)) + 'px';
+      if (!narrow) off.right -= w + GAP;
+    }
+    // With Nova open, the selection bar centres in the room left of it.
+    if (this.novaOpen && innerWidth > 640) root.style.setProperty('--selbar-x', Math.round((U.l + off.right) / 2) + 'px');
+    else root.style.removeProperty('--selbar-x');
+    // The oscilloscope: across the free width, above whatever lies at the bottom.
+    root.style.setProperty('--scope-l', Math.round(off.left) + 'px');
+    root.style.setProperty('--scope-r', Math.round(innerWidth - off.right) + 'px');
+    root.style.setProperty('--scope-b', Math.round(innerHeight - off.bottom) + 'px');
+    const scope = this.settings.scope ? Math.round(this.scopeH || this.settings.scopeH) + 10 : 0;
+    root.style.setProperty('--toast-b', Math.round(innerHeight - off.bottom + scope + 14) + 'px');
+    this.lay = { top: off.top, left: off.left, right: innerWidth - off.right, bottom: innerHeight - off.bottom + scope };
+    this.selRow = inRow ? null : Math.round(U.below);
+    this.selBelow = Math.round(inRow ? off.top : U.below);
+    root.style.setProperty('--banner-top', Math.round(this.selBelow + (inRow ? 0 : 56)) + 'px');
+    this.fitSelBar();
+    this.editor.dirty = true;
+  }
+  /* Where the dock doesn't fit along its edge, the parts scroll; on a narrow screen lying flat, the
+     parts take a row of their own above the tools. */
+  fitDock(room) {
+    const dock = $('#dock');
+    dock.classList.toggle('two-rows', dock.classList.contains('horiz') && innerWidth <= 640);
+    void room;
+  }
+  /* The selection bar: in the row of the top bars when it fits there (only its icons if need be, as
+     in Whiteboard); otherwise just under them (or under a panel in that row). */
+  fitSelBar() {
+    const bar = $('#sel-bar'), root = document.documentElement;
+    if (!bar.classList.contains('on') || this.selBelow === undefined) return;
+    const hits = () => {
+      const r = bar.getBoundingClientRect();
+      return ['#bar-file', '#bar-view', '#bar-sim', '#dock', '#bar-nav', '#nova'].some((s) => { const q = $(s).getBoundingClientRect(); return q.width && r.left < q.right + 8 && r.right > q.left - 8 && r.top < q.bottom && r.bottom > q.top; });
+    };
+    bar.classList.remove('compact');
+    if (this.selRow !== null) {
+      root.style.removeProperty('--selbar-top');
+      if (!hits()) return;
+      bar.classList.add('compact');
+      if (!hits()) return;
+      bar.classList.remove('compact');
+    }
+    root.style.setProperty('--selbar-top', this.selBelow + 'px');
+    if (bar.offsetWidth > innerWidth - 24) bar.classList.add('compact');
+  }
+  /** Put a popover beside a docked panel, on the side away from its edge. */
+  besidePanel(m, r, edge, gap) {
+    const mw = m.offsetWidth, mh = m.offsetHeight;
+    let x, y, o;
+    if (edge === 'right') { x = r.left - gap - mw; y = r.top + r.height / 2 - mh / 2; o = `calc(100% + ${gap}px) 50%`; }
+    else if (edge === 'top') { x = r.left + r.width / 2 - mw / 2; y = r.bottom + gap; o = `50% -${gap}px`; }
+    else if (edge === 'bottom') { x = r.left + r.width / 2 - mw / 2; y = r.top - gap - mh; o = `50% calc(100% + ${gap}px)`; }
+    else { x = r.right + gap; y = r.top + r.height / 2 - mh / 2; o = `-${gap}px 50%`; }
+    m.style.left = clamp(x, 8, Math.max(8, innerWidth - mw - 8)) + 'px';
+    m.style.top = clamp(y, 8, Math.max(8, innerHeight - mh - 8)) + 'px';
+    m.style.transformOrigin = o;
+  }
+
+  /* ================= the app's own controls (no browser widgets anywhere) ================= */
+
+  /** A dropdown: a button showing the choice, opening a menu of the choices (Whiteboard's menu look). */
+  dropdown(options, value, onSet) {
+    const b = document.createElement('button');
+    b.className = 'dd'; b.type = 'button';
+    b.setAttribute('aria-haspopup', 'listbox'); b.setAttribute('aria-expanded', 'false');
+    const show = (v) => {
+      value = v;
+      const o = options.find((x) => String(x.value) === String(v));
+      b.innerHTML = `<span>${escapeHtml(o ? o.label : String(v))}</span>${ICONS.chevDown}`;
+    };
+    show(value);
+    b.addEventListener('click', (e) => { e.preventDefault(); this.pick(b, options, value, (v) => { show(v); onSet(v); }); });
+    b.setValue = show;
+    return b;
+  }
+  pick(anchor, options, value, onPick) {
+    const m = $('#pick-menu');
+    if (m.classList.contains('open') && this.pickAnchor === anchor) { this.closeMenus(); return; }
+    this.closeMenus();
+    this.pickAnchor = anchor;
+    m.innerHTML = '';
+    for (const o of options) {
+      const it = document.createElement('button');
+      it.className = 'mi'; it.setAttribute('role', 'option');
+      it.setAttribute('aria-selected', String(String(o.value) === String(value)));
+      it.innerHTML = `<span>${escapeHtml(o.label)}</span><i class="tick"></i>`;
+      it.onclick = () => { this.closeMenus(); onPick(o.value); };
+      m.appendChild(it);
+    }
+    const r = anchor.getBoundingClientRect();
+    m.style.minWidth = Math.max(160, r.width) + 'px';
+    m.style.maxHeight = Math.max(140, Math.min(360, Math.max(innerHeight - r.bottom, r.top) - 20)) + 'px';
+    m.classList.add('open');
+    anchor.setAttribute('aria-expanded', 'true');
+    const w = m.offsetWidth, h = m.offsetHeight, below = innerHeight - r.bottom - 12 >= h || r.top < innerHeight - r.bottom;
+    m.style.left = clamp(r.left, 8, Math.max(8, innerWidth - w - 8)) + 'px';
+    m.style.top = clamp(below ? r.bottom + 6 : r.top - 6 - h, 8, Math.max(8, innerHeight - h - 8)) + 'px';
+    m.style.transformOrigin = `${Math.round(r.left + r.width / 2 - parseFloat(m.style.left))}px ${below ? -6 : h + 6}px`;
+    m.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** A slider in Whiteboard's look (a filled squircle bar): drag or tap along it; arrows step it. */
+  makeSlider(label) {
+    const el = document.createElement('div');
+    el.className = 'fslider wide'; el.tabIndex = 0;
+    el.setAttribute('role', 'slider'); el.setAttribute('aria-label', label);
+    el.innerHTML = '<div class="fslider-fill"></div><output></output>';
+    return el;
+  }
+  slider(el, { get, set, end, text }) {
+    let id = null;
+    const vert = () => !!el.closest('#bar-sim.vert');
+    const at = (e) => { const r = el.getBoundingClientRect(); return clamp(vert() ? (r.bottom - e.clientY) / r.height : (e.clientX - r.left) / r.width, 0, 1); };
+    const show = () => {
+      const t = clamp(get(), 0, 1);
+      el.style.setProperty('--t', t.toFixed(4));
+      el.setAttribute('aria-valuenow', String(Math.round(t * 100)));
+      const out = el.querySelector(':scope > output');
+      if (out && text) out.textContent = text();
+    };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault(); e.stopPropagation();
+      el.setPointerCapture(e.pointerId); id = e.pointerId;
+      el.classList.add('active');
+      set(at(e)); show();
+    });
+    el.addEventListener('pointermove', (e) => { if (e.pointerId === id) { set(at(e)); show(); } });
+    const up = (e) => { if (e.pointerId !== id) return; id = null; el.classList.remove('active'); end?.(); };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('click', (e) => e.preventDefault());
+    el.addEventListener('keydown', (e) => {
+      const d = { ArrowUp: 0.02, ArrowRight: 0.02, ArrowDown: -0.02, ArrowLeft: -0.02 }[e.key];
+      if (!d) return;
+      e.preventDefault(); e.stopPropagation();
+      set(clamp(get() + d, 0, 1)); show(); end?.();
+    });
+    el.refresh = show;
+    show();
+    return el;
+  }
+
+  /* Hover texts in the app's own look (never the browser's): every title="…" becomes one. A
+     trailing "(key)" shows as a key; "Name — description" puts the description under the name. */
+  initTips() {
+    const tip = document.createElement('div');
+    tip.id = 'tip'; tip.className = 'glass'; tip.setAttribute('role', 'tooltip');
+    document.body.appendChild(tip);
+    const take = (el) => { const t = el.getAttribute('title'); el.removeAttribute('title'); if (t) el.dataset.tip = t; else delete el.dataset.tip; if (el === target && tip.classList.contains('on')) show(el); };
+    const sweep = (node) => { if (node.nodeType !== 1) return; if (node.hasAttribute('title')) take(node); for (const el of node.querySelectorAll('[title]')) take(el); };
+    new MutationObserver((list) => {
+      for (const m of list) {
+        if (m.type === 'attributes') { if (m.target.hasAttribute('title')) take(m.target); }
+        else for (const n of m.addedNodes) sweep(n);
+      }
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
+    let target = null, timer = 0, lastHide = 0;
+    sweep(document.body);
+    const hide = () => { clearTimeout(timer); if (tip.classList.contains('on')) lastHide = performance.now(); tip.classList.remove('on'); };
+    const show = (el) => {
+      const raw = el.dataset.tip || '';
+      if (!raw || !el.isConnected) return;
+      const [head, ...rest] = raw.split(' — ');
+      const m = head.match(/^(.*?)\s*\(([^()]{1,18})\)$/);
+      tip.innerHTML = `<b>${escapeHtml(m ? m[1] : head)}</b>${m ? `<kbd>${escapeHtml(m[2])}</kbd>` : ''}${rest.length ? `<p>${escapeHtml(rest.join(' — '))}</p>` : ''}`;
+      tip.classList.toggle('long', !!rest.length);
+      const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, gap = 8;
+      const edge = el.closest('[data-edge]')?.dataset.edge;
+      let x = r.left + r.width / 2 - w / 2, y = r.bottom + gap;
+      if (edge === 'left') { x = r.right + gap; y = r.top + r.height / 2 - h / 2; }
+      else if (edge === 'right') { x = r.left - gap - w; y = r.top + r.height / 2 - h / 2; }
+      else if (edge === 'bottom' || y + h > innerHeight - 8) y = r.top - gap - h;
+      tip.style.left = clamp(x, 8, Math.max(8, innerWidth - w - 8)) + 'px';
+      tip.style.top = clamp(y, 8, Math.max(8, innerHeight - h - 8)) + 'px';
+      tip.classList.add('on');
+    };
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      const el = e.target.closest('[data-tip]');
+      if (el === target) return;
+      hide(); target = el;
+      if (!el || el.closest('.menu.open, .docked-drag') || document.body.classList.contains('dragging-part')) return;
+      timer = setTimeout(() => show(el), performance.now() - lastHide < 600 ? 80 : 600);   // the next one comes quickly
+    });
+    document.addEventListener('pointerdown', () => { hide(); target = null; }, true);
+    addEventListener('keydown', hide, true);
+    addEventListener('wheel', hide, { passive: true, capture: true });
+    addEventListener('blur', hide);
+  }
+
+
+  /** The board's free area, inside the docked panels (set by layoutPanels). */
+  insets() { return this.lay || { top: 70, left: 0, right: 0, bottom: 80 }; }
+
+  /* ================= the dock ================= */
+
+  buildDock() {
+    for (const b of document.querySelectorAll('#dock .tool')) b.addEventListener('click', () => this.setTool(b.dataset.tool));
+    // Text and net labels: like any part, tapped to place (again and again) or dragged out onto the board.
+    for (const b of document.querySelectorAll('#dock [data-place]')) this.bindPartDrag(b, b.dataset.place);
+    $('#btn-sticker').addEventListener('click', () => WB.stickers.open());
+    $('#btn-search').addEventListener('click', () => this.toggleSearch());
+    const host = $('#parts');
+    this.fillParts();
+    // A mouse wheel scrolls the parts sideways.
+    host.addEventListener('wheel', (e) => { if (!$('#dock').classList.contains('vert') && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { host.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+    const search = $('#search');
+    search.addEventListener('input', () => this.renderSearch());
+    search.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        const first = $('#search-results .part');
+        if (first) { this.closeMenus(); search.blur(); this.startPlacing(first.dataset.type, true); }
+      } else if (e.key === 'Escape') { this.closeMenus(); search.blur(); }
+    });
+    requestAnimationFrame(() => this.drawPaletteIcons());
+  }
+  /* The parts in the dock, by category (text, net labels and sheets have their own buttons at the
+     left); then your own parts; at the very end, More… opens the parts browser. */
+  fillParts() {
+    const host = $('#parts');
+    host.innerHTML = '';
+    let first = true;
+    const sep = (cat) => { if (!first) { const s = document.createElement('span'); s.className = 'psep'; s.title = cat; host.appendChild(s); } first = false; };
+    const inDock = (d) => d.type !== 'text' && d.type !== 'netlabel' && !d.dockTool && !d.hidden;
+    for (const cat of CATEGORIES) {
+      const types = Object.values(TYPES).filter((d) => d.cat === cat && inDock(d) && !d.custom);
+      if (!types.length) continue;
+      sep(cat);
+      for (const d of types) host.appendChild(this.partButton(d));
+    }
+    const mine = Object.values(TYPES).filter((d) => d.custom && inDock(d)).sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (mine.length) { sep('Your parts'); for (const d of mine) host.appendChild(this.partButton(d)); }
+    const more = document.createElement('button');
+    more.className = 'part more'; more.title = 'All parts — the parts browser: built-in parts and your own, to place, make, import or edit';
+    more.innerHTML = '<span>More…</span>';
+    more.onclick = () => this.openPartsBrowser();
+    sep('More');
+    host.appendChild(more);
+    requestAnimationFrame(() => this.drawPaletteIcons());
+  }
+
+  partButton(d) {
+    const it = document.createElement('button');
+    it.className = 'part';
+    it.dataset.type = d.type;
+    it.title = d.desc ? `${d.name} — ${d.desc}` : d.name;
+    it.setAttribute('aria-label', d.name);
+    it.setAttribute('aria-pressed', 'false');
+    it.innerHTML = `<canvas></canvas><span>${escapeHtml(d.name)}</span>`;
+    this.bindPartDrag(it, d.type);
+    return it;
+  }
+
+  drawPaletteIcons() {
+    const colors = { ...this.editor.colors };
+    for (const el of document.querySelectorAll('.part')) if (el.dataset.type && TYPES[el.dataset.type]) Editor.drawIcon(el.querySelector('canvas'), el.dataset.type, colors);
+  }
+  /* A part in the dock (or the search, or the parts browser): dragged out, it lands where it is let go
+     and that is all; tapped or clicked, it is put down at every tap or click until cancelled (a tap
+     on it again, the toast's Done, Esc, or a right click). With a finger, a drag across the dock
+     scrolls it; one away from the dock picks the part up. */
+  bindPartDrag(el, type) {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const sx = e.clientX, sy = e.clientY, touch = e.pointerType === 'touch';
+      const along = el.closest('#dock')?.classList.contains('vert') ? 'y' : 'x';
+      let dragging = false, gone = false;
+      const move = (ev) => {
+        if (gone) return;
+        const dx = ev.clientX - sx, dy = ev.clientY - sy, a = Math.abs(along === 'x' ? dx : dy), b = Math.abs(along === 'x' ? dy : dx);
+        if (!dragging) {
+          if (touch && el.closest('#parts, #search-results, #pb-grid') && a > 10 && a > b) { stop(); gone = true; return; }   // scrolling the list
+          if ((touch && Math.hypot(dx, dy) > 10) || (!touch && Math.hypot(dx, dy) > 6)) {
+            dragging = true;
+            try { el.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+            this.startPlacing(type, false);
+            this.closeMenus();
+            if (el.closest('#partsbrowser')) this.closeSheet('#partsbrowser');
+            document.body.classList.add('dragging-part');
+          }
+        }
+        if (dragging) { ev.preventDefault(); this.editor.ghostAt(ev.clientX, ev.clientY); }
+      };
+      const stop = () => {
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up);
+        document.body.classList.remove('dragging-part');
+      };
+      const up = (ev) => {
+        stop();
+        if (gone) return;
+        if (dragging) {
+          const over = document.elementFromPoint(ev.clientX, ev.clientY);
+          if (over === this.editor.cv && ev.type === 'pointerup') this.editor.dropAt(ev.clientX, ev.clientY);
+          else this.editor.cancelPlacing();
+        } else if (ev.type === 'pointerup') {
+          if (this.editor.placing?.type === type) { this.editor.cancelPlacing(); return; }
+          this.closeMenus();
+          if (el.closest('#partsbrowser')) this.closeSheet('#partsbrowser');
+          this.startPlacing(type, true);
+        }
+      };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    });
+  }
+  /** Start putting down parts of a type. sticky: one at every tap or click until cancelled. */
+  startPlacing(type, sticky) {
+    const d = TYPES[type];
+    if (!d) return;
+    if (d.single) sticky = false;                    // (one at a time: a hierarchical sheet asks for its paper when put down)
+    this.editor.startPlacing(type);
+    this.editor.placing.sticky = !!sticky;
+    this.placingChanged();
+    if (sticky) {
+      const touch = matchMedia('(pointer: coarse)').matches;
+      const tap = touch ? 'tap' : 'click';
+      this.toast(`A ${d.name.toLowerCase()} at every ${tap} on the board${touch ? '' : ' · R rotates · right-click or Esc stops'}`, 'Done', () => this.editor.cancelPlacing(), 600000);
+      this.placeToast = true;
+    } else if (d.single) this.toast(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} the board to put down the ${d.name.toLowerCase()}`);
+  }
+
+  toggleSearch() {
+    const m = $('#search-menu');
+    if (m.classList.contains('open')) { this.closeMenus(); return; }
+    this.closeMenus();
+    $('#search').value = '';
+    this.renderSearch();
+    m.classList.add('open');
+    this.besidePanel(m, $('#dock').getBoundingClientRect(), $('#dock').dataset.edge || 'bottom', 10);
+    $('#btn-search').setAttribute('aria-expanded', 'true');
+    if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('#search').focus(), 50);
+  }
+  renderSearch() {
+    const q = $('#search').value.trim().toLowerCase();
+    const host = $('#search-results');
+    host.innerHTML = '';
+    for (const d of Object.values(TYPES)) {
+      if (d.hidden) continue;
+      if (q && !(d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q))) continue;
+      host.appendChild(this.partButton(d));
+    }
+    requestAnimationFrame(() => { for (const el of host.querySelectorAll('.part')) Editor.drawIcon(el.querySelector('canvas'), el.dataset.type, this.editor.colors); });
+  }
+
+  /* ================= selection bar ================= */
+
+  buildSelBar() {
+    const set = (id, icon, label, fn) => { const b = $(id); b.innerHTML = ICONS[icon] + `<span>${label}</span>`; b.onclick = fn; };
+    const icon = (id, name, fn) => { const b = $(id); b.innerHTML = ICONS[name]; b.onclick = fn; };
+    icon('#sel-rotl', 'rotl', () => this.rotateSelection(-1));
+    icon('#sel-rotate', 'rotate', () => this.rotateSelection(1));
+    icon('#sel-flip', 'flip', () => this.flipSelection());
+    icon('#sel-flipv', 'flipv', () => this.flipSelection(true));
+    icon('#sel-ai', 'spark', () => { const { refs } = this.novaRefs(); this.openNova({ about: this.selectedItems().comps.map((c) => refs.get(c)) }); });
+    set('#sel-group', 'group', 'Group', () => this.groupSelection());
+    set('#sel-ungroup', 'ungroup', 'Ungroup', () => this.ungroupSelection());
+    set('#sel-open', 'enter', 'Open', () => { const { comps } = this.selectedItems(); if (comps.length === 1 && TYPES[comps[0].type].hasSheet) this.enterSheet(comps[0]); });
+    set('#sel-copy', 'copy', 'Copy', () => this.copy());
+    set('#sel-duplicate', 'copy', 'Duplicate', () => this.duplicate());
+    set('#sel-sticker', 'sticker', 'Save as sticker', () => this.saveSelectionAsSticker());
+    set('#sel-rename', 'rename', 'Rename', () => { const q = this.editor.pinSel; if (q) this.renameSheetPin(q.comp, q.id); });
+    $('#sel-delete').onclick = () => { const q = this.editor.pinSel; if (q) this.deleteSheetPin(q.comp, q.id); else this.deleteSelection(); };
+  }
+  updateSelBar() {
+    const { comps, wires, pics } = this.selectedItems();
+    const n = comps.length + wires.length + pics.length;
+    const show = n > 0 && !this.editor.placing;
+    $('#sel-bar').classList.toggle('on', show);
+    if (!show) return;
+    $('#sel-count').textContent = n === 1 ? (comps.length ? comps[0].name || TYPES[comps[0].type].name : wires.length ? '1 wire' : '1 picture') : `${n} selected`;
+    $('#sel-rotate').hidden = $('#sel-rotl').hidden = !comps.length && !wires.length;
+    $('#sel-flip').hidden = $('#sel-flipv').hidden = !comps.length && !wires.length;
+    $('#sel-sticker').hidden = !comps.length && !wires.length;
+    $('#sel-ai').hidden = !comps.length;
+    $('#sel-group').hidden = this.selectedUnits() < 2;
+    $('#sel-ungroup').hidden = !this.selectedGroups().size;
+    $('#sel-open').hidden = !(comps.length === 1 && !wires.length && !pics.length && TYPES[comps[0].type].hasSheet);
+    if (n > 1 && this.selectedUnits() === 1) $('#sel-count').textContent = 'Group';
+    // A sheet block's pin, selected on its own: what can be done with it.
+    const q = this.editor.pinSel, pin = q && q.comp.sheet && q.comp.sheet.pins.find((p) => p.id === q.id);
+    $('#sel-rename').hidden = !pin;
+    if (pin) {
+      $('#sel-count').textContent = `Pin ${pin.name}`;
+      for (const id of ['#sel-rotl', '#sel-rotate', '#sel-flip', '#sel-flipv', '#sel-ai', '#sel-group', '#sel-ungroup', '#sel-open', '#sel-copy', '#sel-duplicate', '#sel-sticker']) $(id).hidden = true;
+    } else $('#sel-copy').hidden = $('#sel-duplicate').hidden = false;
+    $('#sel-delete').title = pin ? 'Remove the pin (Del)' : 'Delete (Del)';
+    this.fitSelBar();
+  }
+
+  /* ================= the parameters panel ================= */
+
+  selectionChanged() {
+    this.refreshInspector();
+    this.updateSelBar();
+    this.editor.dirty = true;
+  }
+  hasSelection() { const { comps, wires } = this.selectedItems(); return comps.length + wires.length > 0; }
+  editComponent(c) {
+    this.editor.sel = new Set([c.id]);
+    this.selectionChanged();
+    if (!this.settings.inspector) this.togglePanel(true);
+    this.refreshInspector(true);
+    requestAnimationFrame(() => { const f = $('#insp input:not([type=checkbox]):not([type=range]), #insp select'); if (f && !matchMedia('(pointer: coarse)').matches) { f.focus(); f.select?.(); } });
+  }
+  refreshInspector(force = false) {
+    const host = $('#insp');
+    if (!host) return;
+    if (!force && host.contains(document.activeElement) && document.activeElement.matches('input[type=text], textarea') && this.inspectorKey === this.selKey()) return;
+    this.inspectorKey = this.selKey();
+    this.liveRows = null;
+    if (!this.settings.inspector) return;
+    const { comps, wires, pics } = this.selectedItems();
+    host.innerHTML = '';
+    if (comps.length === 1 && !wires.length && !pics.length) this.inspectComponent(host, comps[0]);
+    else if (pics.length === 1 && !comps.length && !wires.length) this.inspectPicture(host, pics[0]);
+    else if (comps.length + wires.length + pics.length > 1) this.inspectMulti(host, comps, wires, pics);
+    else if (wires.length === 1) this.inspectWire(host, wires[0]);
+    else this.inspectCircuit(host);
+  }
+  selKey() { return [...this.editor.sel].sort().join(','); }
+  section(host, title) {
+    const s = document.createElement('div');
+    s.className = 'isec';
+    if (title) s.innerHTML = `<h4>${escapeHtml(title)}</h4>`;
+    host.appendChild(s);
+    return s;
+  }
+  header(host, title, sub, type) {
+    const h = document.createElement('div');
+    h.className = 'ihead';
+    h.innerHTML = `${type ? '<canvas class="iicon"></canvas>' : ''}<div><div class="ititle">${escapeHtml(title)}</div>${sub ? `<div class="isub">${escapeHtml(sub)}</div>` : ''}</div><button class="iclose" title="Hide parameters (I)">${ICONS.close}</button>`;
+    h.querySelector('.iclose').onclick = () => this.togglePanel(false);
+    host.appendChild(h);
+    if (type) requestAnimationFrame(() => Editor.drawIcon(h.querySelector('canvas'), type, this.editor.colors));
+    return h;
+  }
+  row(sec, label, control) {
+    const r = document.createElement('label');
+    r.className = 'irow';
+    r.innerHTML = `<span class="ilabel">${escapeHtml(label)}</span>`;
+    r.appendChild(control);
+    sec.appendChild(r);
+    return r;
+  }
+
+  numberInput(value, unit, onSet, { min } = {}) {
+    const wrap = document.createElement('div');
+    wrap.className = 'inum';
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.inputMode = 'decimal'; inp.spellcheck = false;
+    inp.value = fmtEdit(value);
+    wrap.appendChild(inp);
+    if (unit) { const u = document.createElement('span'); u.className = 'unit'; u.textContent = unit; wrap.appendChild(u); }
+    const valid = () => { const v = parseSI(inp.value); return Number.isFinite(v) && (min === undefined || v >= min) ? v : null; };
+    inp.oninput = () => wrap.classList.toggle('invalid', valid() === null);
+    const apply = () => {
+      const v = valid();
+      if (v === null) { inp.value = fmtEdit(value); wrap.classList.remove('invalid'); wrap.classList.add('shake'); setTimeout(() => wrap.classList.remove('shake'), 400); return; }
+      if (v !== value) { value = v; onSet(v); }
+      inp.value = fmtEdit(v);
+    };
+    inp.onchange = apply;
+    inp.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { inp.blur(); }
+      else if (e.key === 'Escape') { inp.value = fmtEdit(value); inp.blur(); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const v = valid() ?? value;
+        const dec = Math.pow(10, Math.floor(Math.log10(Math.abs(v) || 1)));
+        const nv = +(v + (e.key === 'ArrowUp' ? 1 : -1) * dec * (e.shiftKey ? 1 : 0.1)).toPrecision(6);
+        if (min === undefined || nv >= min) { inp.value = fmtEdit(nv); apply(); }
+      }
+    };
+    return wrap;
+  }
+
+  /** A switch, as in Whiteboard's settings. */
+  toggle(value, onSet) {
+    const t = document.createElement('button');
+    t.className = 'switch'; t.setAttribute('role', 'switch'); t.setAttribute('aria-checked', String(!!value));
+    t.onclick = (e) => { e.preventDefault(); const v = t.getAttribute('aria-checked') !== 'true'; t.setAttribute('aria-checked', String(v)); onSet(v); };
+    return t;
+  }
+
+  propControl(c, p) {
+    const set = (v, live) => { c.props[p.key] = v; if (live) { this.live(true); this.editor.dirty = true; this.commit(); } else { this.commit(); } };
+    const v = c.props[p.key];
+    if (p.type === 'bool') return this.toggle(v, (x) => set(x, true));
+    if (p.type === 'select') {
+      const name = (o) => o[0].toUpperCase() + o.slice(1);
+      return this.dropdown(p.options.map((o) => ({ value: o, label: name(o) })), v, (x) => { set(x, true); this.refreshInspector(true); });
+    }
+    if (p.type === 'multiline') {
+      // Several lines: Enter starts a new line; Ctrl Enter (or leaving it) is done.
+      const t = document.createElement('textarea');
+      t.value = v ?? ''; t.spellcheck = false; t.rows = Math.min(8, Math.max(2, String(v ?? '').split('\n').length));
+      t.oninput = () => { c.props[p.key] = t.value; t.rows = Math.min(8, Math.max(2, t.value.split('\n').length)); this.live(); };
+      t.onchange = () => this.commit();
+      t.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) t.blur(); if (e.key === 'Escape') t.blur(); };
+      return t;
+    }
+    if (p.type === 'text') {
+      const i = document.createElement('input');
+      i.type = 'text'; i.value = v ?? ''; i.spellcheck = false;
+      i.oninput = () => { c.props[p.key] = i.value; this.live(); };
+      i.onchange = () => this.commit();
+      i.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') i.blur(); };
+      return i;
+    }
+    if (p.type === 'range') {
+      const fmt = (x) => (p.max <= 1 && p.min >= 0 && p.key !== 'k' ? `${Math.round(x * 100)}%` : `${+(+x).toPrecision(4)}`);
+      const snap = (t) => { const x = p.min + t * (p.max - p.min); return +(Math.round(x / p.step) * p.step).toFixed(6); };
+      return this.slider(this.makeSlider(p.label), {
+        get: () => (c.props[p.key] - p.min) / (p.max - p.min),
+        set: (t) => { c.props[p.key] = snap(t); this.live(); },
+        text: () => fmt(c.props[p.key]),
+        end: () => this.commit(),
+      });
+    }
+    return this.numberInput(v, p.unit, (x) => set(x), { min: p.min });
+  }
+
+  actions(host, list) {
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    for (const [icon, label, fn, cls] of list) {
+      const b = document.createElement('button');
+      b.className = `sel-btn ${cls || ''}`;
+      b.innerHTML = `${ICONS[icon]}<span>${label}</span>`;
+      b.onclick = fn;
+      acts.appendChild(b);
+    }
+    this.section(host).appendChild(acts);
+    return acts;
+  }
+
+  inspectComponent(host, c) {
+    const d = TYPES[c.type];
+    this.header(host, d.name, d.desc, c.type);
+    const s1 = this.section(host);
+    if (d.prefix) {
+      const i = document.createElement('input');
+      i.type = 'text'; i.value = c.name || ''; i.spellcheck = false;
+      i.onchange = () => { c.name = i.value.trim() || this.nextName(c.type); this.commit(); };
+      i.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') i.blur(); };
+      this.row(s1, 'Name', i);
+    }
+    for (const p of d.props) {
+      if (p.hidden || (p.when && !p.when(c.props))) continue;
+      const r = this.row(s1, p.label, this.propControl(c, p));
+      if (p.type === 'multiline') r.classList.add('col');
+    }
+    d.inspect?.(this, host, c);                      // a part's own extra controls (a hierarchical sheet's size and pins)
+    // Live values and the scope, for parts that have something to measure (not texts).
+    if (!d.readout || d.annotation) return;
+    const s2 = this.section(host, 'Live values');
+    const el = this.elOf(c);
+    const rows = el ? d.readout(el, this.sim) : [];
+    const list = document.createElement('div');
+    list.className = 'readouts';
+    s2.appendChild(list);
+    this.liveRows = { c, list };
+    this.renderReadouts(rows);
+    if (d.measure) {
+      this.actions(host, [
+        ['wave', this.scope.has(this.pid(c.id), 'v') ? 'Remove V' : 'Scope V', () => this.scopeToggle(c, 'v')],
+        ['wave', this.scope.has(this.pid(c.id), 'i') ? 'Remove I' : 'Scope I', () => this.scopeToggle(c, 'i')],
+      ]);
+    }
+  }
+  renderReadouts(rows) {
+    const list = this.liveRows?.list;
+    if (!list) return;
+    if (list.children.length !== rows.length) list.innerHTML = rows.map(() => '<div class="ro"><span></span><b></b></div>').join('');
+    rows.forEach(([k, v], i) => {
+      const r = list.children[i];
+      if (r.firstChild.textContent !== k) r.firstChild.textContent = k;
+      if (r.lastChild.textContent !== v) r.lastChild.textContent = v;
+    });
+  }
+  inspectWire(host, w) {
+    this.header(host, 'Wire', 'Drag to move · drag its ends to reshape');
+    const s = this.section(host, 'Live values');
+    const list = document.createElement('div');
+    list.className = 'readouts';
+    s.appendChild(list);
+    this.liveRows = { wire: w, list };
+    this.updateLive();
+  }
+  inspectPicture(host, p) {
+    this.header(host, 'Picture', 'Drag to move · drag its corner to resize (Shift: freely)');
+    const s = this.section(host);
+    this.row(s, 'Opacity', this.slider(this.makeSlider('Opacity'), {
+      get: () => ((p.opacity ?? 1) - 0.05) / 0.95,
+      set: (t) => { p.opacity = Math.round((0.05 + 0.95 * t) * 100) / 100; this.live(); },
+      text: () => `${Math.round((p.opacity ?? 1) * 100)}%`,
+      end: () => this.commit(),
+    }));
+    this.row(s, 'Width', this.numberInput(p.w * GRID_MM, 'mm', (v) => { const k = v / GRID_MM / p.w; p.w *= k; p.h *= k; this.commit(); this.refreshInspector(true); }, { min: 1 }));
+    this.row(s, 'Locked', this.toggle(p.locked, (v) => { p.locked = v; if (v) { this.editor.sel.delete(p.id); this.selectionChanged(); } this.commit(); }));
+    const tip = document.createElement('div');
+    tip.className = 'itip';
+    tip.textContent = 'A locked picture stays put beneath the circuit: handy for tracing a schematic. Press and hold it (or right-click) to unlock it.';
+    s.appendChild(tip);
+    const toFront = () => { const c = this.circuit; c.pictures = [...c.pictures.filter((q) => q !== p), p]; this.commit(); };
+    const toBack = () => { const c = this.circuit; c.pictures = [p, ...c.pictures.filter((q) => q !== p)]; this.commit(); };
+    this.actions(host, [['chevron', 'To front', toFront], ['back', 'To back', toBack]]);
+  }
+  inspectMulti(host, comps, wires, pics) {
+    const n = comps.length + wires.length + pics.length;
+    this.header(host, `${n} items selected`, [comps.length && `${comps.length} part${comps.length > 1 ? 's' : ''}`, wires.length && `${wires.length} wire${wires.length > 1 ? 's' : ''}`, pics.length && `${pics.length} picture${pics.length > 1 ? 's' : ''}`].filter(Boolean).join(' · '));
+  }
+
+  inspectCircuit(host) {
+    const cs = this.circuit.settings;
+    this.header(host, this.shownTitle(), `${this.circuit.components.length} parts · ${this.circuit.wires.length} wires · ${this.net ? this.net.nodeCount : 0} nodes`);
+    const s0 = this.section(host, 'Board');
+    const b = document.createElement('div');
+    b.className = 'actions';
+    const btn = document.createElement('button');
+    btn.className = 'sel-btn wide';
+    btn.textContent = boardLabel(this.circuit.board);
+    btn.title = 'Change the board size';
+    btn.onclick = () => this.openSheets('change');
+    b.appendChild(btn);
+    s0.appendChild(b);
+    const s1 = this.section(host, 'Simulation');
+    this.row(s1, 'Time step', this.numberInput(cs.dt, 's', (v) => { cs.dt = v; this.commit(); this.updateSpeedTitle(); }, { min: 1e-12 }));
+    this.row(s1, 'Integration', this.dropdown([{ value: 'trap', label: 'Trapezoidal' }, { value: 'be', label: 'Backward Euler' }], cs.method === 'be' ? 'be' : 'trap', (v) => { if (v === 'be') cs.method = 'be'; else delete cs.method; this.commit(); }));
+  }
+
+  updateLive() {
+    $('#clock').textContent = fmtTime(this.sim.t);
+    const lr = this.liveRows;
+    if (!lr || !lr.list || !this.settings.inspector) return;
+    if (lr.c) {
+      const el = this.elOf(lr.c);
+      if (el) this.renderReadouts(TYPES[lr.c.type].readout(el, this.sim));
+    } else if (lr.wire) {
+      const w = lr.wire;
+      const p = this.ptAt(w.x1, w.y1);
+      const e = this.net?.edges.find((q) => q.w === w);
+      this.renderReadouts([['Node voltage', p ? (p.node === 0 ? '0 V (ground)' : fmtSI(this.sim.V(p.node), 'V')) : '—'], ['Current', e ? fmtSI(Math.abs(e.I), 'A') : '—']]);
+    }
+  }
+
+  /* ================= scope ================= */
+
+  buildScope() {
+    const opts = [1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2];
+    const dd = this.dropdown(opts.map((o) => ({ value: o, label: `${fmtSI(o, 's')}/div` })), this.scope.timeDiv, (v) => { this.scope.timeDiv = +v; this.scope.clear(); this.autosave(); });
+    dd.id = 'scope-tdiv'; dd.title = 'Time per division';
+    $('#scope-tdiv').replaceWith(dd);
+    $('#scope-freeze').innerHTML = ICONS.pause;
+    $('#scope-freeze').onclick = () => {
+      this.scope.frozen = !this.scope.frozen;
+      $('#scope-freeze').classList.toggle('on', this.scope.frozen);
+      $('#scope-freeze').innerHTML = this.scope.frozen ? ICONS.play : ICONS.pause;
+    };
+    $('#scope-clear').innerHTML = ICONS.clear;
+    $('#scope-clear').onclick = () => this.scope.clear();
+    $('#scope-close').innerHTML = ICONS.close;
+    $('#scope-close').onclick = () => this.toggleScope(false);
+
+    // Resizable sheet: 1:1 drag with rubber-banding, spring settle with velocity hand-off
+    const sheet = $('#scope');
+    const spring = new Spring(this.settings.scopeH, { response: 0.35, damping: 0.85 });
+    const MIN = 150, MAX = () => Math.max(220, innerHeight - 260);
+    const apply = () => {
+      this.scopeH = Math.round(spring.value);
+      document.documentElement.style.setProperty('--scope-h', `${this.scopeH}px`);
+      if (this.settings.scope && this.lay) {          // the board's free area and the messages make room for it
+        const root = document.documentElement, base = parseFloat(root.style.getPropertyValue('--scope-b')) || 0;
+        this.lay.bottom = base + this.scopeH + 10;
+        root.style.setProperty('--toast-b', `${base + this.scopeH + 24}px`);
+      }
+      this.scope.dirty = true;
+    };
+    apply();
+    let drag = null;
+    this.scopeSheet = { step: (dt) => { if (!drag && spring.step(dt)) apply(); } };
+    const grab = $('#scope-grab');
+    grab.addEventListener('pointerdown', (e) => {
+      grab.setPointerCapture(e.pointerId);
+      drag = { y: e.clientY, h: spring.value, hist: [[e.clientY, e.timeStamp]] };
+      sheet.classList.add('resizing');
+    });
+    grab.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      let h = drag.h + (drag.y - e.clientY);
+      const mx = MAX();
+      if (h > mx) h = mx + rubberband(h - mx, 200);
+      if (h < MIN) h = MIN - rubberband(MIN - h, 200);
+      spring.set(h); apply();
+      drag.hist.push([e.clientY, e.timeStamp]);
+      if (drag.hist.length > 6) drag.hist.shift();
+    });
+    const end = (e) => {
+      if (!drag) return;
+      const h0 = drag.hist[0], h1 = drag.hist[drag.hist.length - 1];
+      const dt = (h1[1] - h0[1]) / 1000;
+      const v = dt > 0 && e.timeStamp - h1[1] < 80 ? -(h1[0] - h0[0]) / dt : 0;
+      drag = null;
+      sheet.classList.remove('resizing');
+      const projected = spring.value + (v / 1000) * 0.99 / (1 - 0.99);
+      if (projected < MIN - 70) { this.toggleScope(false); spring.set(MIN); apply(); return; }
+      const target = clamp(projected, MIN, MAX());
+      spring.to(target, v);
+      this.settings.scopeH = Math.round(target);
+      this.saveSettings();
+    };
+    grab.addEventListener('pointerup', end);
+    grab.addEventListener('pointercancel', end);
+  }
+  toggleScope(force) {
+    this.settings.scope = force ?? !this.settings.scope;
+    this.applyPanels();
+    this.saveSettings();
+    this.scope.dirty = true;
+    this.renderScopeChips();
+  }
+  scopeToggle(c, kind) {
+    const id = this.pid(c.id);
+    const i = this.scope.traces.findIndex((t) => t.id === id && t.kind === kind);
+    if (i >= 0) this.scope.remove(i);
+    else { this.scope.add(id, kind); if (!this.settings.scope) this.toggleScope(true); }
+    this.renderScopeChips();
+    this.refreshInspector(true);
+    this.autosave();
+  }
+  renderScopeChips() {
+    const host = $('#scope-traces');
+    host.innerHTML = '';
+    this.scope.traces.forEach((t, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.innerHTML = `<i style="background:${t.color}"></i>${escapeHtml(this.scope.labelOf(t))}<button title="Remove">${ICONS.close}</button>`;
+      chip.querySelector('button').onclick = () => { this.scope.remove(i); this.renderScopeChips(); this.refreshInspector(true); this.autosave(); };
+      host.appendChild(chip);
+    });
+    $('#scope-tdiv').setValue?.(this.scope.timeDiv);
+  }
+
+  /* ================= context menu ================= */
+
+  /** A menu at a point (a part's or the board's): items [{ label, key, sub, action, disabled, danger } | { sep }]. */
+  menu(anchor, items, at) {
+    const m = $('#ctx-menu');
+    this.closeMenus();
+    m.innerHTML = '';
+    for (const it of items) {
+      if (it.sep) { if (m.lastChild && m.lastChild.tagName !== 'HR') m.appendChild(document.createElement('hr')); continue; }
+      const b = document.createElement('button');
+      b.className = 'mi' + (it.danger ? ' danger' : '');
+      b.setAttribute('role', 'menuitem');
+      b.disabled = !!it.disabled;
+      b.innerHTML = `<span class="ml">${escapeHtml(it.label)}${it.sub ? `<small>${escapeHtml(it.sub)}</small>` : ''}</span>${it.key ? `<kbd>${it.key}</kbd>` : ''}`;
+      b.onclick = () => { this.closeMenus(); it.action(); };
+      m.appendChild(b);
+    }
+    if (m.lastChild && m.lastChild.tagName === 'HR') m.lastChild.remove();
+    let x, y;
+    if (anchor) { const r = anchor.getBoundingClientRect(); x = r.left; y = r.bottom + 6; } else [x, y] = at;
+    m.classList.add('open');
+    const w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = `${clamp(x, 8, innerWidth - w - 8)}px`;
+    m.style.top = `${clamp(y + h > innerHeight - 8 ? y - h : y, 8, Math.max(8, innerHeight - h - 8))}px`;
+  }
+
+  contextMenu(x, y, hit, at) {
+    const ed = this.editor;
+    let target = null;
+    if (hit?.kind === 'comp' || hit?.kind === 'term') target = hit.comp;
+    if (target && !ed.sel.has(target.id)) { ed.sel = new Set([target.id]); this.selectionChanged(); }
+    if (hit?.kind === 'wire' && !ed.sel.has(hit.wire.id)) { ed.sel = new Set([hit.wire.id]); this.selectionChanged(); }
+    if (hit?.kind === 'pic' && !hit.pic.locked && !ed.sel.has(hit.pic.id)) { ed.sel = new Set([hit.pic.id]); this.selectionChanged(); }
+    const where = at || (() => { const r = ed.cv.getBoundingClientRect(); return ed.toWorld(x - r.left, y - r.top); })();
+    const has = ed.sel.size > 0;
+    const items = [];
+    // On a sheet block's pin: that pin.
+    const sp = hitSheetPin(this.circuit.components, where[0], where[1], 0.5);
+    if (sp) {
+      ed.pinSel = { comp: sp.comp, id: sp.pin.id }; ed.sel = new Set([sp.comp.id]); this.selectionChanged();
+      this.menu(null, [
+        { label: `Rename pin ${sp.pin.name}…`, key: '↵', action: () => this.renameSheetPin(sp.comp, sp.pin.id) },
+        { label: 'Remove pin', key: 'Del', danger: true, action: () => this.deleteSheetPin(sp.comp, sp.pin.id) },
+      ], [x, y]);
+      return;
+    }
+    if (target && TYPES[target.type].readout && !TYPES[target.type].annotation) {
+      items.push({ label: this.scope.has(this.pid(target.id), 'v') ? 'Remove voltage from scope' : 'Scope voltage', action: () => this.scopeToggle(target, 'v') });
+      items.push({ label: this.scope.has(this.pid(target.id), 'i') ? 'Remove current from scope' : 'Scope current', action: () => this.scopeToggle(target, 'i') });
+      items.push({ sep: true });
+    }
+    if (target && TYPES[target.type].open) items.push({ label: 'Open sheet', key: '↵', action: () => TYPES[target.type].open(this, target) });
+    if (target && TYPES[target.type].props.some((p) => !p.hidden)) items.push({ label: 'Edit values…', action: () => this.editComponent(target) });
+    if (hit?.kind === 'pic') items.push({ label: hit.pic.locked ? 'Unlock picture' : 'Lock picture', action: () => { hit.pic.locked = !hit.pic.locked; if (hit.pic.locked) ed.sel.delete(hit.pic.id); this.commit(); this.selectionChanged(); } });
+    if (has) {
+      items.push(
+        { label: 'Rotate right', key: 'R', action: () => this.rotateSelection(1) },
+        { label: 'Rotate left', key: '⇧ R', action: () => this.rotateSelection(-1) },
+        { label: 'Mirror left to right', key: 'M', action: () => this.flipSelection() },
+        { label: 'Mirror upside down', key: '⇧ M', action: () => this.flipSelection(true) },
+        { sep: true },
+        { label: 'Cut', key: 'Ctrl X', action: () => this.copy(true) },
+        { label: 'Copy', key: 'Ctrl C', action: () => this.copy() },
+        { label: 'Duplicate', key: 'Ctrl D', action: () => this.duplicate() },
+        { label: 'Save as sticker', action: () => this.saveSelectionAsSticker() },
+        { sep: true },
+        ...(this.selectedUnits() > 1 ? [{ label: 'Group', key: 'G', action: () => this.groupSelection() }] : []),
+        ...(this.selectedGroups().size ? [{ label: 'Ungroup', key: '⇧ G', action: () => this.ungroupSelection() }] : []),
+        { sep: true },
+        { label: 'Delete', key: 'Del', danger: true, action: () => this.deleteSelection() },
+        { sep: true },
+      );
+    }
+    items.push(
+      { label: 'Paste here', key: 'Ctrl V', disabled: !this.canPaste(), action: () => this.paste({ at: where }) },
+      { label: 'Select all', key: 'Ctrl A', action: () => this.selectAll() },
+      { label: 'Import here…', action: () => { this.importAt = where; $('#import-input').click(); } },
+      { label: 'Fit to content', key: 'Ctrl 1', disabled: !!this.settings.zoomLock, action: () => ed.fit() },
+    );
+    this.menu(null, items, [x, y]);
+  }
+
+  /* ================= sheets ================= */
+
+  openSheet(sel, focus) {
+    this.closeMenus();
+    const el = $(sel);
+    el.classList.add('open');
+    this.sheetStack = (this.sheetStack || []).filter((s) => s !== sel).concat(sel);
+    if (focus) setTimeout(() => $(focus)?.focus(), 60);
+  }
+  closeSheet(sel) {
+    $(sel).classList.remove('open');
+    this.sheetStack = (this.sheetStack || []).filter((s) => s !== sel);
+    if (sel === '#confirm' && this.confirmDone) this.confirmDone(null);
+  }
+  closeSheets() { for (const s of document.querySelectorAll('.scrim.open')) this.closeSheet('#' + s.id); }
+  topSheet() { return (this.sheetStack || []).slice(-1)[0]; }
+  sheetOpen() { return !!document.querySelector('.scrim.open'); }
+
+  buildSheets() {
+    for (const scrim of document.querySelectorAll('.scrim')) {
+      scrim.addEventListener('pointerdown', (e) => { if (e.target === scrim) this.closeSheet('#' + scrim.id); });
+      for (const b of scrim.querySelectorAll('[data-close]')) b.addEventListener('click', () => this.closeSheet('#' + scrim.id));
+    }
+    // segmented controls: [data-seg] with [data-value] buttons
+    this.segs = {};
+    for (const seg of document.querySelectorAll('.seg[data-seg]')) {
+      for (const b of seg.querySelectorAll('button')) {
+        b.setAttribute('role', 'radio');
+        b.onclick = () => { const f = this.segs[seg.dataset.seg]; if (f) f(b.dataset.value); };
+      }
+    }
+    $('#file-input').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) this.openFile(f); };
+    $('#import-input').onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ''; const at = this.importAt; this.importAt = null; if (fs.length) await this.importFiles(fs, at); };
+    $('#confirm-ok').onclick = () => this.confirmDone?.(true);
+    $('#confirm-alt').onclick = () => this.confirmDone?.('alt');
+    $('#confirm-input').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') this.confirmDone?.(true); };
+    this.buildSheetSizes();
+    this.buildPartEditor();
+    this.buildNav();
+    this.buildNova();
+    this.buildExport();
+    this.buildShare();
+    this.buildSettings();
+  }
+  setSeg(name, value) {
+    const seg = document.querySelector(`.seg[data-seg="${name}"]`);
+    if (seg) for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.value === String(value)));
+  }
+  /** A question with OK / Cancel (and optionally a third choice, or a text field). */
+  ask(text, { ok = 'OK', alt = null, input = null, danger = false } = {}) {
+    return new Promise((res) => {
+      $('#confirm-text').textContent = text;
+      $('#confirm-ok').textContent = ok;
+      $('#confirm-ok').classList.toggle('danger', danger);
+      $('#confirm-alt').hidden = !alt;
+      if (alt) $('#confirm-alt').textContent = alt;
+      const inp = $('#confirm-input');
+      inp.hidden = input === null;
+      if (input !== null) inp.value = input;
+      this.confirmDone = (v) => {
+        this.confirmDone = null;
+        $('#confirm').classList.remove('open');
+        this.sheetStack = (this.sheetStack || []).filter((s) => s !== '#confirm');
+        res(v === true && input !== null ? inp.value.trim() : v);
+      };
+      this.openSheet('#confirm', input !== null ? '#confirm-input' : null);
+      if (input !== null) setTimeout(() => inp.select(), 80);
+    });
+  }
+  async confirm(text, ok) { return (await this.ask(text, { ok, danger: /delete/i.test(ok) })) === true; }
+  async prompt(text, value) { const v = await this.ask(text, { ok: 'Save', input: value || '' }); return typeof v === 'string' ? v : null; }
+
+  /* ---------- new board, new sheet, board size ---------- */
+
+  /** A new, empty circuit (as Whiteboard's "New board": Undo brings the old one back). */
+  newBoard(board = { kind: 'infinite' }, message) {
+    Live.stop();
+    this.setCircuit({ components: [], wires: [], board }, { fit: false, history: 'step', doc: { title: '', ref: null, fileHandle: null, saveTarget: 'gallery' } });
+    this.markSaved();
+    const ed = this.editor;
+    if (isSheet(board)) requestAnimationFrame(() => ed.fit(false, 'page'));
+    else { ed.scale = 24; ed.ox = innerWidth / 2; ed.oy = innerHeight / 2; ed.dirty = true; this.viewChanged(); }
+    this.toast(message || 'New circuit', 'Undo', () => this.undo(), 6000);
+  }
+
+  buildSheetSizes() {
+    this.segs.orient = (v) => { this.settings.orient = v; this.saveSettings(); this.setSeg('orient', v); this.renderSizes(); };
+    $('#sheet-off').onclick = () => { this.settings.offPage = !this.settings.offPage; this.saveSettings(); $('#sheet-off').setAttribute('aria-checked', String(this.settings.offPage)); };
+    $('#sheet-infinite').onclick = () => this.chooseBoard({ kind: 'infinite' });
+  }
+  /** mode 'new': a new circuit (an endless board or a sheet); 'change': the open circuit's board. The same window. */
+  openSheets(mode, block) {
+    this.sheetMode = mode;
+    this.sheetBlock = mode === 'subsheet' ? block : null;     // 'subsheet': the paper of a hierarchical sheet's own circuit
+    const b = mode === 'subsheet' ? block.sheet.board : this.circuit.board;
+    if (mode !== 'new' && isSheet(b)) { this.settings.orient = b.orient; this.settings.offPage = b.offPage; }
+    $('#sheets-title').textContent = mode === 'new' ? 'New circuit' : mode === 'subsheet' ? 'The sheet’s paper' : 'Board size';
+    $('#sheets-note').textContent = mode === 'new' ? 'An endless board, or a sheet of paper. Undo brings the current circuit back.'
+      : mode === 'subsheet' ? `What “${block.props.title || 'Sheet'}” is drawn on inside: an endless board, or a sheet of paper.` : `Now: ${boardLabel(b)}. The circuit stays where it is.`;
+    $('#sheet-infinite').textContent = 'Use';
+    this.setSeg('orient', this.settings.orient);
+    $('#sheet-off').setAttribute('aria-checked', String(!!this.settings.offPage));
+    this.renderSizes();
+    this.openSheet('#sheets');
+  }
+  renderSizes() {
+    const list = $('#sz-list'), land = this.settings.orient === 'landscape', cur = this.sheetMode === 'subsheet' && this.sheetBlock ? this.sheetBlock.sheet.board : this.circuit.board;
+    list.innerHTML = '';
+    for (const [cat, unit, sizes] of PAPER) {
+      const h3 = document.createElement('h3'); h3.textContent = cat; list.appendChild(h3);
+      const grid = document.createElement('div'); grid.className = 'sz-grid'; list.appendChild(grid);
+      for (const [name, a, b] of sizes) {
+        const w = land ? b : a, h = land ? a : b;
+        const btn = document.createElement('button'); btn.className = 'sz-tile';
+        if (this.sheetMode !== 'new' && isSheet(cur) && cur.name === name && cur.orient === (land ? 'landscape' : 'portrait')) btn.classList.add('on');
+        const shape = document.createElement('i'), k = 40 / Math.max(w, h);
+        shape.style.width = Math.round(w * k) + 'px'; shape.style.height = Math.round(h * k) + 'px';
+        shape.style.margin = `${Math.round((44 - h * k) / 2)}px 0 ${Math.round((44 - h * k) / 2) + 4}px`;   // centred in a 44 px box
+        const label = document.createElement('b'); label.textContent = name;
+        const dims = document.createElement('small'); dims.textContent = `${w} × ${h} ${unit}`;
+        btn.append(shape, label, dims);
+        btn.onclick = () => this.chooseBoard(makeSheet(name, land ? 'landscape' : 'portrait', this.settings.offPage));
+        grid.appendChild(btn);
+      }
+    }
+  }
+  chooseBoard(board) {
+    this.closeSheet('#sheets');
+    if (this.sheetMode === 'subsheet') {
+      const c = this.sheetBlock, sh = c && c.sheet;
+      if (!sh) return;
+      sh.board = normalizeBoard(board);
+      // Nothing drawn inside yet: its pins come to the new paper's edges.
+      if (sh.components.every((q) => q.type === 'sheetpin') && !sh.wires.length) { sh.components = []; syncSheetPorts(sh); }
+      this.commit();
+      this.refreshInspector(true);
+      this.toast(`${c.props.title || 'Sheet'}: ${boardLabel(sh.board)} · double-click it to open it`);
+      return;
+    }
+    if (this.sheetMode === 'new') { this.newBoard(board, isSheet(board) ? `New circuit on ${board.name}, ${board.orient}` : 'New circuit'); return; }
+    this.circuit.board = normalizeBoard(board);
+    this.commit();
+    this.refreshInspector(true);
+    this.editor.fit(true, isSheet(board) ? 'page' : 'circuit');
+    const p = pageOf(this.circuit.board), b = this.editor.contentBounds();
+    if (p && b && (b[0] < p.x || b[1] < p.y || b[2] > p.x + p.w || b[3] > p.y + p.h)) this.toast('Some of the circuit lies off the sheet', 'Undo', () => this.undo(), 6000);
+    else this.toast(boardLabel(this.circuit.board));
+  }
+  /* ---------- examples: a window like the gallery ---------- */
+
+  openExamples() {
+    const host = $('#ex-grid');
+    host.innerHTML = '';
+    for (const ex of EXAMPLES) {
+      const tile = document.createElement('div'); tile.className = 'g-tile';
+      const icon = document.createElement('button'); icon.className = 'g-icon'; icon.setAttribute('aria-label', 'Open: ' + ex.name);
+      icon.appendChild(this.previewCanvas(ex.build()));
+      const name = document.createElement('span'); name.className = 'g-name'; name.textContent = ex.name;
+      const desc = document.createElement('span'); desc.className = 'g-desc'; desc.textContent = ex.desc || '';
+      icon.onclick = () => { this.closeSheet('#examples'); this.loadExample(ex); };
+      tile.append(icon, name, desc);
+      host.appendChild(tile);
+    }
+    this.openSheet('#examples');
+  }
+  loadExample(ex) {
+    Live.stop();
+    this.setCircuit(ex.build(), { fit: false, history: 'step', doc: { title: ex.name, ref: null, fileHandle: null, saveTarget: 'gallery' } });
+    this.markSaved();
+    this.setRunning(true);
+    requestAnimationFrame(() => this.editor.fit(true));
+    this.toast(ex.name, 'Undo', () => this.undo(), 6000);
+  }
+
+  /* A preview of a circuit, drawn on the canvas colour (gallery tiles and examples). */
+  previewCanvas(d, images) {
+    const bg = this.canvasColor(), dark = isDarkColor(bg);
+    const ink = dark ? { fg: '#f5f5f7', muted: '#a1a1a6', wire: '#a1a1a6' } : { fg: '#1d1d1f', muted: '#6e6e73', wire: '#6e6e73' };
+    const c = Editor.thumbnail(d, { ...this.editor.colors, ...ink, bg, fill: bg }, 360, 270, images);
+    c.style.background = bg;
+    return c;
+  }
+  async previewOf(d) {
+    const imgs = new Map();
+    for (const p of d.pictures || []) {
+      const src = d.images && d.images[p.img];
+      if (src && !imgs.has(p.img)) { try { imgs.set(p.img, await IO.loadImage(src)); } catch { /* left out */ } }
+    }
+    return this.previewCanvas(d, (k) => imgs.get(k));
+  }
+
+  /* ---------- export ---------- */
+
+  buildExport() {
+    const x = this.settings.export;
+    const set = (k) => (v) => { x[k] = v; this.saveSettings(); this.renderExport(); };
+    for (const k of ['format', 'area', 'style', 'scale', 'bg']) this.segs[k] = set(k);
+    for (const b of document.querySelectorAll('[data-xswitch]')) b.onclick = () => { const k = b.dataset.xswitch; x[k] = !x[k]; this.saveSettings(); this.renderExport(); };
+    $('#btn-export').onclick = () => this.doExport();
+  }
+
+  openExport() { this.renderExport(); this.openSheet('#export'); }
+
+  renderExport() {
+    const x = this.settings.export;
+    const page = isSheet(this.circuit.board), hasSel = this.editor.sel.size > 0;
+    if (x.area === 'page' && !page) x.area = 'circuit';
+    if (x.area === 'selection' && !hasSel) x.area = page ? 'page' : 'circuit';
+    for (const k of ['format', 'area', 'style', 'scale', 'bg']) this.setSeg(k, x[k]);
+    document.querySelector('.seg[data-seg="area"] [data-value="page"]').disabled = !page;
+    document.querySelector('.seg[data-seg="area"] [data-value="selection"]').disabled = !hasSel;
+    const vector = x.format === 'svg' || x.format === 'pdf';
+    $('#scale-block').hidden = vector;
+    const opaque = x.format === 'jpeg' || x.format === 'bmp' || x.format === 'pdf';
+    document.querySelector('.seg[data-seg="bg"] [data-value="none"]').disabled = opaque;
+    if (opaque && x.bg === 'none') { x.bg = 'board'; this.setSeg('bg', 'board'); }
+    for (const b of document.querySelectorAll('[data-xswitch]')) b.setAttribute('aria-checked', String(!!x[b.dataset.xswitch]));
+    const embeds = true;                          // (every format carries the circuit now)
+    document.querySelector('[data-xswitch="embed"]').closest('.row').hidden = !embeds;
+    $('#format-note').textContent = {
+      png: 'Lossless picture, transparency allowed.', jpeg: 'Small photo-style picture, no transparency.', webp: 'Small modern picture format.',
+      bmp: 'Uncompressed bitmap, for older programs.', svg: 'Vector drawing: sharp at any size, editable in Inkscape or Illustrator.',
+      pdf: page ? `Vector PDF at the sheet’s real size (${this.circuit.board.name}).` : 'Vector PDF, 0.1 inch per grid step.',
+    }[x.format];
+    const r = this.exportRect();
+    $('#exp-size').textContent = r ? (vector ? `${Math.round(r.w * GRID_MM)} × ${Math.round(r.h * GRID_MM)} mm` : (() => { const k = this.rasterScale(r); return `${Math.round(r.w * k)} × ${Math.round(r.h * k)} pixels`; })()) : 'Nothing to export yet.';
+    $('#btn-export').disabled = !r;
+  }
+  exportRect() {
+    const x = this.settings.export, ed = this.editor;
+    if (x.area === 'page' && isSheet(this.circuit.board)) return pageOf(this.circuit.board);
+    if (x.area === 'view') return this.viewRect();
+    const items = x.area === 'selection' ? this.selectedItems() : { comps: this.circuit.components, wires: this.circuit.wires, pics: this.circuit.pictures };
+    const b = Editor.prototype.contentBounds.call({ app: { circuit: { components: items.comps, wires: items.wires, pictures: x.pictures ? items.pics : [] } } });
+    void ed;
+    if (!b) return null;
+    const m = 1.5;
+    return { x: b[0] - m, y: b[1] - m, w: b[2] - b[0] + 2 * m, h: b[3] - b[1] + 2 * m };
+  }
+  rasterScale(r) {
+    let k = 16 * +this.settings.export.scale;
+    const max = 16000;
+    k = Math.min(k, max / r.w, max / r.h, Math.sqrt(100e6 / (r.w * r.h)));
+    return k;
+  }
+  async doExport() {
+    const x = this.settings.export, r = this.exportRect();
+    if (!r) return;
+    const btn = $('#btn-export');
+    btn.disabled = true;
+    try {
+      const page = isSheet(this.circuit.board);
+      const boardBg = page ? this.editor.colors.paper : this.editor.colors.bg;
+      const bg = x.bg === 'none' && !['jpeg', 'bmp', 'pdf'].includes(x.format) ? null : x.bg === 'light' ? '#ffffff' : x.bg === 'dark' ? '#1c1c1e' : x.bg === 'none' ? '#ffffff' : boardBg;
+      const dark = bg ? isDarkColor(bg) : document.documentElement.dataset.theme === 'dark';
+      const opt = { x: r.x, y: r.y, w: r.w, h: r.h, style: x.style, bg, grid: x.grid, pictures: x.pictures, dark };
+      const payload = x.embed ? await IO.filePayload(this.fileText()) : null;     // the .crctlb itself, pictures and all
+      const name = this.safeName();
+      let blob;
+      if (x.format === 'svg' || x.format === 'pdf') {
+        const v = new IO.VectorCtx();
+        const k = 7.2;                          // points per grid step (0.1 in)
+        this.editor.renderExport(v, { ...opt, scale: k });
+        blob = x.format === 'svg'
+          ? new Blob([IO.toSVG(v.ops, r.w * k, r.h * k, { payload, mm: [r.w * GRID_MM, r.h * GRID_MM] })], { type: 'image/svg+xml' })
+          : await IO.toPDF(v.ops, r.w * k, r.h * k, { payload, title: this.shownTitle() });
+      } else {
+        const k = this.rasterScale(r);
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.ceil(r.w * k)); cv.height = Math.max(1, Math.ceil(r.h * k));
+        const ctx = cv.getContext('2d');
+        this.editor.renderExport(ctx, { ...opt, scale: k });
+        if (x.format === 'bmp') blob = IO.canvasToBMP(cv);
+        else blob = await IO.canvasToBlob(cv, `image/${x.format}`, 0.92);
+        if (payload) blob = await IO.embedPayload(blob, payload, cv.width, cv.height);
+      }
+      const ext = x.format === 'jpeg' ? 'jpg' : x.format;
+      this.closeSheet('#export');
+      if (await this.saveBlob(blob, `${name}.${ext}`, `${x.format.toUpperCase()} file`, ext)) this.toast(`Exported ${x.format.toUpperCase()}`);
+    } catch (e) {
+      console.error(e);
+      this.toast(`Export failed: ${e.message || e}`);
+    } finally { btn.disabled = false; }
+  }
+
+  /* ---------- share & live ---------- */
+
+  buildShare() {
+    $('#share-copy').onclick = async () => {
+      const t = $('#share-link').value;
+      try { await navigator.clipboard.writeText(t); }
+      catch { const i = $('#share-link'); i.focus(); i.select(); try { document.execCommand('copy'); } catch { return; } }
+      this.toast('Link copied');
+    };
+    $('#share-send').onclick = () => navigator.share?.({ title: this.shownTitle(), url: $('#share-link').value }).catch(() => {});
+    $('#share-link').addEventListener('focus', (e) => e.target.select());
+    $('#live-stop').onclick = () => { Live.stop(); this.toast('Live sharing stopped. The circuit stays here.'); this.renderShare(); };
+    $('#open-link-go').onclick = () => this.openLinkText($('#open-link-input').value);
+    $('#open-link-input').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') this.openLinkText(e.target.value); };
+  }
+  /* Sharing makes the circuit live (as in Whiteboard, where the browser can): the same link both
+     carries a copy of it and lets whoever opens it edit this one with you while it is open here. */
+  async openShare() {
+    if (WB.p2p?.supported && !Live.on()) this.startLive();
+    else if (!WB.p2p?.supported) this.toast('This browser can’t share circuits live. The link opens a copy.');
+    await this.renderShare();
+    this.openSheet('#share');
+  }
+  async renderShare() {
+    let code = '';
+    try { code = await Share.encode(this.serialize({ images: false })); } catch (e) { console.warn(e); }
+    const room = Live.code();
+    const url = Share.link(code, room);
+    $('#share-link').value = url;
+    $('#share-stats').textContent = `${url.length.toLocaleString()} characters`;
+    const warn = $('#share-warn');
+    warn.innerHTML = '';
+    const say = (t) => { const li = document.createElement('li'); li.textContent = t; warn.appendChild(li); };
+    if (url.length > 8000) say('A link this long may not fit in some chat apps; a file (Save as…) works too.');
+    if (this.circuit.pictures.length) say(room ? 'Pictures aren’t in the link itself; they reach the others over the live connection.' : 'Pictures aren’t included in links (they would make them far too long).');
+    warn.hidden = !warn.children.length;
+    $('#share-send').hidden = !navigator.share;
+    this.refreshLive();
+  }
+  /* The live box in the share window and the Live badge by the name (Whiteboard's refreshLive). */
+  refreshLive() {
+    const st = Live.status(), pill = $('#live-pill'), on = st.on;
+    pill.hidden = !on;
+    $('#live-box').hidden = !on;
+    if (!on) return;
+    const text = st.peers ? `Live: ${st.peers} more here` : st.failed ? 'Couldn’t connect directly. Try another network, add a TURN server in Settings, or the link still opens a copy.'
+      : st.connecting ? 'Connecting…' : !st.trackers ? 'Live: waiting for others to open the link' : 'Live: waiting for others to open the link';
+    $('#live-state').textContent = text;
+    pill.querySelector('span').textContent = st.peers ? String(st.peers + 1) : 'Live';
+    const room = st.code;
+    if (room && $('#live-code').textContent !== room) {
+      // For phones: the address with only the room in it (a whole circuit may not fit in a QR code).
+      const join = Share.link('', room);
+      $('#live-code').textContent = room;
+      try { $('#live-qr').innerHTML = /^https?:/.test(join) ? WB.qrSvg(join, 3) : ''; } catch { $('#live-qr').textContent = ''; }
+      $('#live-qr').hidden = !$('#live-qr').innerHTML;
+    }
+    pill.classList.toggle('alone', !st.peers);
+    $('#live-box').classList.toggle('alone', !st.peers);
+    pill.title = text;
+  }
+  startLive(roomCode, opt) {
+    if (!WB.p2p?.supported) { this.toast('This browser can’t share circuits live. The link opens a copy.'); return; }
+    const room = roomCode || WB.p2p.newRoom();
+    Live.start(room, opt).catch((e) => { console.warn(e); this.toast('Couldn’t start the live board'); });
+  }
+  liveStatus(st) {
+    this.refreshLive();
+    if ($('#share').classList.contains('open') && (st.code || '') !== this.sharedRoom) { this.sharedRoom = st.code || ''; this.renderShare(); }
+    this.editor.dirty = true;
+  }
+  async openLinkText(text) {
+    const p = Share.parseLink(text);
+    if (!p) { this.toast('That isn’t a circuit link or a session code'); return; }
+    this.closeSheet('#open-link');
+    await this.openLinkParts(p, true);
+  }
+
+  async openLinkParts(p) {
+    let data = null;
+    if (p.c) {
+      try { data = await Share.decode(p.c); }
+      catch { this.toast('That link could not be read'); if (!p.r) return; }
+    }
+    Live.stop();
+    if (data) this.setCircuit(data, { fit: true, history: 'step', doc: { title: data.title === 'Untitled' ? '' : data.title || '', ref: null, fileHandle: null, saveTarget: 'gallery' } });
+    else if (p.r) this.setCircuit({ components: [], wires: [] }, { fit: false, history: 'step', doc: { title: '', ref: null, fileHandle: null, saveTarget: 'gallery' } });
+    this.markSaved();
+    if (p.r && WB.p2p?.supported) {
+      const room = WB.p2p.roomOf(p.r);
+      if (room) {
+        this.startLive(room, { joining: !data });
+        this.toast(data ? 'Opened the shared circuit · joining its live board…' : 'Joining the live board…', null, null, 4000);
+      }
+    } else if (data) this.toast('Opened the shared circuit', 'Undo', () => this.undo(), 6000);
+  }
+
+  /* ---------- settings (laid out like Whiteboard's) ---------- */
+
+  buildSettings() {
+    const s = this.settings;
+    this.segs.theme = (v) => { s.theme = v; this.applyTheme(); this.saveSettings(); this.setSeg('theme', v); };
+    const cc = $('#canvas-color');
+    const mixCanvas = (toggle) => WB.picker[toggle ? 'toggle' : 'open']({ anchor: cc, color: s.canvasCustom,
+      onChange: (c) => { s.canvasCustom = c; cc.style.setProperty('--c', c); this.saveSettings(); this.applyTheme(); } });
+    this.segs.canvas = (v) => {
+      s.canvas = v; this.applyTheme(); this.saveSettings(); this.setSeg('canvas', v); $('#canvas-custom').hidden = v !== 'custom';
+      if (v === 'custom') mixCanvas(false); else WB.picker.close();     // straight to the colour mixer (as in Whiteboard)
+    };
+    cc.style.setProperty('--c', s.canvasCustom);
+    cc.addEventListener('click', () => mixCanvas(true));
+    $('#settings .sheet').addEventListener('scroll', () => { WB.picker.close(); this.closeAiModels(); }, { passive: true });
+    WB.picker.snapshot = () => {                 // what the pipette samples: the board as shown
+      const src = this.editor.cv, c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), bg = this.canvasColor();
+      c.width = src.width; c.height = src.height;
+      g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0);
+      return { canvas: c, dpr: this.editor.dpr, background: bg };
+    };
+    this.segs.grid = (v) => { s.gridStyle = v; this.saveSettings(); this.setSeg('grid', v); this.editor.dirty = true; };
+    // Symbols: used on the board, in the dock, in every preview and in exports.
+    const symbols = () => {
+      SYMBOLS.iec = !!s.iec; SYMBOLS.gates = s.gates === 'iec' ? 'iec' : 'ansi';
+      this.saveSettings(); this.drawPaletteIcons(); this.editor.dirty = true; this.refreshInspector(true);
+      if ($('#examples').classList.contains('open')) this.openExamples();
+      this.setSeg('resistor', s.iec ? 'iec' : 'zigzag'); this.setSeg('gates', SYMBOLS.gates);
+    };
+    this.segs.resistor = (v) => { s.iec = v === 'iec'; symbols(); };
+    this.segs.gates = (v) => { s.gates = v; symbols(); };
+    const sw = (host, label, key, note, after) => {
+      const r = document.createElement('div');
+      r.className = 'row';
+      r.innerHTML = `<div><span>${escapeHtml(label)}</span>${note ? `<p class="note">${escapeHtml(note)}</p>` : ''}</div>`;
+      r.appendChild(this.toggle(s[key], (v) => { s[key] = v; this.saveSettings(); this.editor.dirty = true; after?.(); }));
+      host.appendChild(r);
+    };
+    const disp = $('#set-display');
+    sw(disp, 'Voltage colours', 'voltColors', 'Wires turn green for positive voltages and red for negative ones.');
+    sw(disp, 'Current flow', 'showCurrents', 'Moving dots show conventional current.');
+    sw(disp, 'Values', 'showValues', 'Each part’s value beside it.');
+    sw(disp, 'Part names', 'showNames');
+    sw(disp, 'Readouts on hover', 'tooltips', 'With a mouse or a hovering pen.');
+    const out = $('#dot-speed-out');
+    this.slider($('#dot-speed'), {
+      get: () => Math.log10(s.currentSpeed) / 4,
+      set: (t) => { s.currentSpeed = Math.pow(10, Math.max(0.0001, t) * 4); out.textContent = `${Math.round(t * 100)}%`; },
+      end: () => this.saveSettings(),
+    });
+    out.textContent = `${Math.round((Math.log10(s.currentSpeed) / 4) * 100)}%`;
+    const field = (id, key) => { const i = $(id); i.value = s[key] || ''; i.oninput = () => { s[key] = i.value.trim(); this.saveSettings(); if (key === 'nick') Live.hello(); }; i.onkeydown = (e) => e.stopPropagation(); };
+    field('#nick', 'nick'); field('#turn-url', 'turnUrl'); field('#turn-user', 'turnUser'); field('#turn-pass', 'turnPass');
+    this.initAi();
+  }
+  openSettings() {
+    const s = this.settings;
+    this.setSeg('theme', s.theme); this.setSeg('canvas', s.canvas); this.setSeg('grid', s.gridStyle);
+    this.setSeg('resistor', s.iec ? 'iec' : 'zigzag'); this.setSeg('gates', s.gates === 'iec' ? 'iec' : 'ansi');
+    $('#canvas-custom').hidden = s.canvas !== 'custom';
+    $('#dot-speed').refresh?.();
+    this.syncAi?.();
+    this.openSheet('#settings');
+  }
+
+  /* Settings → AI (as in Whiteboard): provider, key, model (and the server for an OpenAI-compatible one).
+     The AI features themselves come later; js/ai.js keeps the key in this browser only. */
+  initAi() {
+    const ai = WB.ai, models = {};
+    const modelList = () => models[ai.get().provider];
+    const menu = $('#ai-model-menu'), input = $('#ai-model');
+    let at = 0;
+    const open = (filter) => {
+      const list = modelList() || [], cur = input.value.trim();
+      const q = (filter || '').toLowerCase(), shown = q && !list.includes(filter) ? list.filter((m) => m.toLowerCase().includes(q)) : list;
+      menu.textContent = '';
+      for (const m of shown) {
+        const b = document.createElement('button');
+        b.className = 'mi'; b.dataset.model = m; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(m === cur));
+        const t = document.createElement('span'); t.textContent = m; b.appendChild(t);
+        menu.appendChild(b);
+      }
+      if (!shown.length) return this.closeAiModels();
+      const r = input.getBoundingClientRect();
+      at = r.top;
+      menu.style.minWidth = menu.style.width = r.width + 'px';
+      menu.style.left = clamp(r.left, 8, Math.max(8, innerWidth - r.width - 8)) + 'px';
+      const below = innerHeight - r.bottom - 16, above = r.top - 16, room = below >= 180 || below >= above ? below : above;
+      menu.style.maxHeight = Math.max(120, Math.min(320, room)) + 'px';
+      menu.classList.add('open');
+      menu.style.top = (room === below ? r.bottom + 6 : r.top - 6 - menu.offsetHeight) + 'px';
+      input.setAttribute('aria-expanded', 'true');
+      menu.querySelector('.mi[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    };
+    this.closeAiModels = () => { if (menu.classList.contains('open')) { menu.classList.remove('open'); input.setAttribute('aria-expanded', 'false'); } };
+    const sync = this.syncAi = () => {
+      const c = ai.get(), p = c.provider, P = ai.PROVIDERS[p];
+      for (const b of document.querySelectorAll('#ai-provider [role="radio"]')) b.setAttribute('aria-checked', String(b.dataset.value === p));
+      $('#ai-key').value = c.keys[p] || '';
+      input.value = c.models[p] || '';
+      input.placeholder = P.model || 'model name';
+      $('#ai-base-row').hidden = p !== 'custom';
+      $('#ai-base').value = c.baseUrl;
+      const link = $('#ai-key-link');
+      if (P.keyUrl) link.href = P.keyUrl; else link.removeAttribute('href');
+      this.closeAiModels();
+    };
+    $('#ai-provider').addEventListener('click', (e) => { const b = e.target.closest('[data-value]'); if (b) { ai.set({ provider: b.dataset.value }); sync(); } });
+    for (const id of ['#ai-key', '#ai-model', '#ai-base']) $(id).addEventListener('keydown', (e) => e.stopPropagation(), true);
+    $('#ai-key').addEventListener('input', (e) => ai.setKey(ai.get().provider, e.target.value.trim()));
+    input.addEventListener('input', (e) => { ai.setModel(ai.get().provider, e.target.value.trim()); if (modelList()) open(e.target.value.trim()); });
+    input.addEventListener('focus', () => { if (modelList()) open(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' && menu.classList.contains('open')) { e.preventDefault(); menu.querySelector('.mi')?.focus(); }
+      else if (e.key === 'Escape' && menu.classList.contains('open')) { e.preventDefault(); this.closeAiModels(); }
+    });
+    menu.addEventListener('keydown', (e) => {
+      const items = [...menu.querySelectorAll('.mi')], i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const j = i + (e.key === 'ArrowDown' ? 1 : -1); if (j < 0) input.focus(); else items[j]?.focus(); }
+      else if (e.key === 'Escape') { e.stopPropagation(); this.closeAiModels(); input.focus(); }
+    });
+    menu.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-model]');
+      if (!b) return;
+      input.value = b.dataset.model; ai.setModel(ai.get().provider, b.dataset.model);
+      this.closeAiModels();
+    });
+    document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ai-model-menu, #ai-model, #ai-list')) this.closeAiModels(); }, true);
+    $('#ai-base').addEventListener('input', (e) => ai.set({ baseUrl: e.target.value.trim() }));
+    $('#ai-list').addEventListener('click', async () => {
+      if (menu.classList.contains('open')) return this.closeAiModels();
+      if (modelList()) return open();
+      const btn = $('#ai-list'), p = ai.get().provider;
+      btn.disabled = true; btn.textContent = '…';
+      try {
+        models[p] = await ai.listModels();
+        if (ai.get().provider === p) open();
+        if (!models[p].length) this.toast('0 models available');
+      } catch (e) { this.toast(`The provider said: ${e.message || e}`, null, null, 6000); }
+      finally { btn.disabled = false; btn.textContent = 'Show available'; }
+    });
+    $('#ai-forget').addEventListener('click', () => { ai.forget(); sync(); this.toast('API keys removed'); });
+    sync();
+  }
+
+  /* ================= keyboard (Whiteboard's keys, plus the circuit's own) ================= */
+
+  bindKeys() {
+    window.addEventListener('keydown', (e) => {
+      document.documentElement.classList.add('has-kbd');
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), ed = this.editor;
+      const typing = (e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT';
+      if (e.key === 'Escape') {
+        if (typing) { e.target.blur(); return; }
+        const top = this.topSheet();
+        if (top) { this.closeSheet(top); return; }
+        if (document.querySelector('.menu.open')) { this.closeMenus(); return; }
+        if (ed.placing) ed.cancelPlacing();
+        else if (ed.drag) ed.abandon();
+        else if (ed.pinSel) { ed.pinSel = null; ed.dirty = true; }
+        else if (ed.sel.size) { ed.sel.clear(); this.selectionChanged(); }
+        else if (ed.tool !== 'select') this.setTool('select');
+        else if (this.inSheet()) this.leaveSheet();
+        return;
+      }
+      if (typing) return;
+      const open = this.sheetOpen();
+      if (mod) {
+        if (k === 'a' && !open) { e.preventDefault(); this.selectAll(); return; }
+        if (k === 'd' && this.editor.sel.size && !open) { e.preventDefault(); this.duplicate(); return; }
+        if ((k === 'c' || k === 'x') && !e.shiftKey && this.editor.sel.size && !open && !String(window.getSelection())) { e.preventDefault(); this.copy(k === 'x'); return; }
+        if (k === 'v' && !open) { clearTimeout(this.keyPasteT); this.keyPasteT = setTimeout(() => this.paste(), 80); return; }   // (a picture in the clipboard cancels this: see 'paste')
+        const act = e.shiftKey && 'milp'.includes(k) ? null : {
+          z: e.shiftKey ? () => this.redo() : () => this.undo(), y: () => this.redo(), s: e.shiftKey ? () => this.saveAs() : () => this.saveDefault(), o: () => this.openFrom(),
+          g: this.ACTIONS.gallery, b: this.ACTIONS.nova, e: this.ACTIONS.export, m: this.ACTIONS.stickers, i: this.ACTIONS.import, l: this.ACTIONS.share, p: this.ACTIONS.settings,
+          0: this.ACTIONS['zoom-100'], 1: this.ACTIONS['zoom-fit'], '=': this.ACTIONS['zoom-in'], '+': this.ACTIONS['zoom-in'], '-': this.ACTIONS['zoom-out'],
+        }[k];
+        if (act) { e.preventDefault(); if (!open || k === 's') { this.closeMenus(); act(); } }
+        return;
+      }
+      // Alt N (Whiteboard's new sheet) or Shift N: a new circuit (by the key's place: on a Mac, Option N types a character).
+      if (e.altKey && !e.shiftKey && e.code === 'KeyN' && !open) { e.preventDefault(); this.closeMenus(); this.openSheets('new'); return; }
+      if (e.altKey || open) return;
+      if (e.shiftKey && (k === 'n' || k === 'l')) { e.preventDefault(); this.closeMenus(); if (k === 'n') this.openSheets('new'); else this.ACTIONS['open-link'](); return; }
+      if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) { ed.spaceDown = true; this.spaceUsed = false; ed.cv.classList.add('panning'); } return; }
+      switch (e.key) {
+        case 'Delete': case 'Backspace':
+          if (ed.pinSel) { e.preventDefault(); this.deleteSheetPin(ed.pinSel.comp, ed.pinSel.id); return; }
+          if (ed.sel.size) { e.preventDefault(); this.deleteSelection(); }
+          return;
+        case 'F2': if (ed.pinSel) { e.preventDefault(); this.renameSheetPin(ed.pinSel.comp, ed.pinSel.id); } return;
+        case 'ArrowLeft': e.preventDefault(); this.nudge(-1, 0); return;
+        case 'ArrowRight': e.preventDefault(); this.nudge(1, 0); return;
+        case 'ArrowUp': e.preventDefault(); this.nudge(0, -1); return;
+        case 'ArrowDown': e.preventDefault(); this.nudge(0, 1); return;
+        case '+': case '=': this.ACTIONS['zoom-in'](); return;
+        case '-': case '_': this.ACTIONS['zoom-out'](); return;
+        case '/': e.preventDefault(); this.toggleSearch(); return;
+        case 'Enter': {
+          if (ed.pinSel) { e.preventDefault(); this.renameSheetPin(ed.pinSel.comp, ed.pinSel.id); return; } const { comps } = this.selectedItems(); if (comps.length === 1 && TYPES[comps[0].type].open) { e.preventDefault(); TYPES[comps[0].type].open(this, comps[0]); } return; }
+        case '.': this.stepOnce(); return;
+      }
+      const place = (type) => this.startPlacing(type, true);
+      switch (k) {
+        case 'v': this.setTool('select'); break;
+        case 'w': this.setTool(ed.tool === 'wire' ? 'select' : 'wire'); break;
+        case 'h': this.setTool(ed.tool === 'hand' ? 'select' : 'hand'); break;
+        case 'l': this.setTool(ed.tool === 'laser' ? 'select' : 'laser'); break;
+        case 't': e.preventDefault(); place('text'); break;
+        case 'n': place('netlabel'); break;
+        case 's': e.preventDefault(); this.closeMenus(); WB.stickers.open(); break;
+        case 'r': this.rotateSelection(e.shiftKey ? -1 : 1); break;
+        case 'g': if (e.shiftKey) this.ungroupSelection(); else this.groupSelection(); break;
+        case 'm': this.flipSelection(e.shiftKey); break;
+        case 'f': if (!this.settings.zoomLock) ed.fit(true, 'circuit'); break;
+        case 'i': this.togglePanel(); break;
+        case 'o': this.toggleScope(); break;
+        default: return;
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code !== 'Space') return;
+      const ed = this.editor;
+      if (!ed.spaceDown) return;
+      ed.spaceDown = false;
+      ed.cv.classList.remove('panning');
+      if (!this.spaceUsed && !this.sheetOpen()) this.setRunning(!this.running);   // a tap of Space runs or pauses; held, it moves the board
+    });
+    window.addEventListener('blur', () => { this.editor.spaceDown = false; this.editor.cv.classList.remove('panning'); });
+    // Pasting: a picture from the clipboard goes onto the board; anything else is Circuit Lab's own clipboard.
+    document.addEventListener('paste', (e) => {
+      const tag = e.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const files = [...(e.clipboardData?.files || [])].filter((f) => /^image\//.test(f.type));
+      if (files.length) { clearTimeout(this.keyPasteT); e.preventDefault(); this.importFiles(files); }
+    });
+  }
+
+  /* ================= files (as in Whiteboard: Save to gallery, Save as…, Open from…) ================= */
+
+  bindDrop() {
+    const zone = $('#drop-zone');
+    let depth = 0;
+    const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; depth++; zone.classList.add('on'); e.preventDefault(); });
+    window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) zone.classList.remove('on'); });
+    window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener('drop', async (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0; zone.classList.remove('on');
+      const files = [...e.dataTransfer.files];
+      const r = this.editor.cv.getBoundingClientRect();
+      const at = this.editor.toWorld(e.clientX - r.left, e.clientY - r.top);
+      const rest = [];
+      for (const f of files) {
+        if (/\.(json|circuit)$/i.test(f.name) || f.type === 'application/json') { await this.openFile(f); continue; }
+        const payload = (await IO.extractFile(f).catch(() => null)) || (await IO.payloadOf(f).catch(() => null));
+        if (payload) { await this.openFile(f); continue; }
+        rest.push(f);
+      }
+      if (rest.length) this.importFiles(rest, at);
+    });
+  }
+
+  safeName() { return String(this.shownTitle()).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Untitled'; }
+  fileText() { return WB.serialize(this.serialize()); }
+
+  /** Ctrl S: back into the device file it came from, or into the gallery, whichever was used last. */
+  saveDefault() { return this.fileHandle && this.saveTarget === 'file' ? this.saveFile() : WB.gallery.save(); }
+
+  async writeFileHandle(h) {
+    const text = this.fileText();
+    if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await h.requestPermission({ mode: 'readwrite' })) !== 'granted') {
+      throw Object.assign(new Error('the browser did not allow changing the file'), { name: 'NotAllowedError' });
+    }
+    const w = await h.createWritable({ keepExistingData: false });
+    await w.write(new Blob([text], { type: 'application/json' }));
+    await w.close();
+    const back = await (await h.getFile()).text();
+    if (back !== text) throw new Error('the file on disk still holds different content');
+  }
+  fileSaved(h) {
+    this.fileHandle = h; this.saveTarget = 'file'; this.markSaved();
+    this.toast(`Saved “${h.name}”`);
+  }
+  async saveFile() {
+    if (!this.fileHandle) return this.saveAs();
+    try { await this.writeFileHandle(this.fileHandle); this.fileSaved(this.fileHandle); }
+    catch (e) {
+      if (e.name === 'AbortError' || e.name === 'NotAllowedError') return this.toast(`Couldn’t save into “${this.fileHandle.name}”`, 'Save as…', () => this.saveAs(), 9000);
+      this.report('Could not save the file', e);
+    }
+  }
+  /** "Save as…": the browser's save dialog, a .crctlb file (readable JSON). */
+  async saveAs() {
+    const name = this.safeName() + WB.EXT;
+    if (!window.showSaveFilePicker || location.protocol === 'file:') {       // no save dialog here
+      IO.download(new Blob([this.fileText()], { type: 'application/json' }), name);
+      return this.toast('Saved to Downloads');
+    }
+    let h;
+    try {
+      const opts = { id: 'circuitlab-file', suggestedName: this.fileHandle ? this.fileHandle.name : name, types: CIRCUIT_TYPES };
+      if (this.fileHandle) opts.startIn = this.fileHandle;
+      h = await window.showSaveFilePicker(opts);
+    } catch (e) {
+      if (e.name !== 'AbortError') this.report('Could not save the file', e);
+      return;
+    }
+    if (!this.title) { this.title = h.name.replace(/\.crctlb$/i, '') || ''; this.showTitle(); this.autosave(); }
+    try { await this.writeFileHandle(h); this.fileSaved(h); }
+    catch (e) { this.report('Could not save the file', e); }
+  }
+  /** "Open from…": the browser's open dialog (so Ctrl S can save back into the file), or the plain file chooser. */
+  async openFrom() {
+    if (!window.showOpenFilePicker || location.protocol === 'file:') return $('#file-input').click();
+    let h;
+    try { [h] = await window.showOpenFilePicker({ id: 'circuitlab-file', types: OPEN_TYPES, excludeAcceptAllOption: false }); }
+    catch (e) { if (e.name !== 'AbortError') $('#file-input').click(); return; }
+    this.openFile(await h.getFile(), /\.(crctlb|json)$/i.test(h.name) ? h : null);
+  }
+  /** Save a finished export: the save dialog where there is one, else Downloads. */
+  async saveBlob(blob, name, description, ext) {
+    if (window.showSaveFilePicker && location.protocol !== 'file:' && !IOS && !/Android/.test(navigator.userAgent)) {
+      let h;
+      try { h = await window.showSaveFilePicker({ id: 'circuitlab-export', suggestedName: name, types: [{ description, accept: { [blob.type || 'application/octet-stream']: ['.' + ext] } }] }); }
+      catch (e) { if (e.name === 'AbortError') return false; h = null; }
+      if (h) { const w = await h.createWritable(); await w.write(blob); await w.close(); return true; }
+    }
+    IO.download(blob, name);
+    return true;
+  }
+
+  async openFile(file, handle = null) {
+    try {
+      let data = null;
+      if (/\.(crctlb|json)$/i.test(file.name) || file.type === 'application/json') {
+        const text = await file.text();
+        const raw = safeJSON(text);
+        if (raw && /GALLERY|STICKERS/.test(raw.format || '')) { this.toast('That’s a gallery backup: use Restore… in the gallery'); return; }
+        data = WB.parse(text);
+      } else {
+        const inside = await IO.extractFile(file).catch(() => null);     // an export: the circuit file it carries
+        const payload = inside ? null : await IO.payloadOf(file);
+        if (inside) data = WB.parse(inside);
+        else if (payload) data = await Share.decode(payload);
+        else {
+          if (await this.confirm(`“${file.name}” has no circuit inside. Put it on the board as a picture?`, 'Import')) this.importFiles([file]);
+          return;
+        }
+      }
+      Live.stop();
+      const title = data.title && data.title !== 'Untitled' ? data.title : file.name.replace(/\.[^.]+$/, '');
+      this.setCircuit(data, { history: 'step', doc: { title, ref: null, fileHandle: handle, saveTarget: handle ? 'file' : 'gallery' } });
+      this.markSaved();
+      this.toast(`Opened “${this.shownTitle()}”`, 'Undo', () => this.undo(), 6000);
+    } catch (e) { console.warn(e); this.toast(e.message === 'eNewer' ? WB.t('eNewer') : 'That file isn’t a circuit this app can read'); }
+  }
+
+  /* ================= persistence ================= */
+
+  saveSettings() { try { localStorage.setItem(LS_SETTINGS, JSON.stringify(this.settings)); } catch { /* ignore */ } }
+
+  autosave() {
+    clearTimeout(this.saveT);
+    this.saveT = setTimeout(() => {
+      Store.kv.set('autosave', { file: this.serialize(), refPath: WB.gallery.refPath ? WB.gallery.refPath() : null, unsaved: this.unsaved });
+    }, 400);
+  }
+
+  async load() {
+    const p = Share.parseHash(location.hash);
+    if (p.c || p.r) {
+      history.replaceState(null, '', location.pathname + location.search);
+      await this.openLinkParts(p);
+      this.history = []; this.hIndex = -1; this.updateUndo();
+      return;
+    }
+    let data = null, refPath = null;
+    const saved = await Store.kv.get('autosave');
+    if (saved && saved.file && Array.isArray(saved.file.components)) { data = saved.file; refPath = saved.refPath || null; this.unsaved = !!saved.unsaved; }
+    if (!data) { data = EXAMPLES[0].build(); data.title = EXAMPLES[0].name; }
+    this.setCircuit(data, { fit: false });
+    if (refPath && WB.gallery.restoreRef) await WB.gallery.restoreRef(refPath);
+    this.showTitle();
+    requestAnimationFrame(() => this.editor.fit(false));
+  }
+
+  initModules() {
+    Live.init({
+      circuit: () => this.root,
+      plain: (k, o) => this.plain(k, o),
+      meta: () => ({ settings: this.root.settings, board: this.serialize({ images: false, scope: false }).board, title: this.title }),
+      imageSrc: (k) => this.images.get(k)?.src || null,
+      addImage: (k, src) => this.addImage(src, k),
+      accept: (k, r) => this.accept(k, r),
+      applyRemote: (changes) => this.applyRemote(changes),
+      applyMeta: (m) => this.applyMeta(m),
+      status: (st) => this.liveStatus(st),
+      nickname: () => this.settings.nick || '',
+      turn: () => ({ url: this.settings.turnUrl, user: this.settings.turnUser, pass: this.settings.turnPass }),
+      redraw: () => { this.editor.dirty = true; },
+      joined: () => { this.editor.fit(true); this.toast('Joined: you’re editing together'); },
+    });
+    const toast = (t, a, f, ms) => this.toast(t, a, f, ms);
+    const report = (what, step, e) => this.report(what, e, step);
+    // The gallery and the sticker gallery (js/gallery.js, Whiteboard's).
+    WB.gallery.init({
+      serialize: () => this.fileText(),
+      title: () => this.shownTitle(),
+      load: (text, gref) => this.loadGalleryText(text, gref),
+      retitle: (label) => { this.title = label; this.showTitle(); this.autosave(); Live.changed(); },
+      commit: () => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); },
+      placeSticker: (text, opt) => this.placeSticker(text, opt),
+      saved: () => { this.saveTarget = 'gallery'; this.markSaved(); },
+      filesCopy: () => false,
+      canvasColor: () => this.canvasColor(),
+      preview: (d) => this.previewOf(d),
+      // the parts browser (the parts collection)
+      partsChanged: () => this.partsChanged(),
+      partPreview: (text) => this.partPreview(text),
+      builtinPartPreview: (type) => this.builtinPartPreview(type),
+      placePart: (text, type) => this.placePart(text, type),
+      editPart: (text, ref) => this.editPart(text, ref),
+      editBuiltinCopy: (type) => this.editBuiltinCopy(type),
+      newPart: () => this.newPart(),
+      importPart: () => this.importPart(),
+      downloadPart: (text, name) => this.saveBlob(new Blob([text], { type: 'text/markdown' }), name, 'Circuit Lab part', 'crctlbpart'),
+      emptyFile: () => WB.serialize({ title: 'Untitled', components: [], wires: [], board: { kind: 'infinite' } }),
+      toast, report, openSheet: (s) => this.openSheet(s), closeSheets: () => this.closeSheets(),
+    });
+    // Cloud sync (js/sync.js, Whiteboard's): a circuit arriving from another device, for the one on screen.
+    WB.sync.init({
+      toast, report,
+      reloadBoard: (text, gref) => {
+        if (this.unsaved || Live.on()) return false;
+        let d;
+        try { d = WB.parse(text); } catch { return false; }
+        this.setCircuit(d, { fit: false, history: 'step', doc: { title: d.title === 'Untitled' ? '' : d.title, ref: gref, fileHandle: null, saveTarget: 'gallery' } });
+        this.markSaved();
+        this.toast(WB.t('syncBoardUpdated'));
+        return true;
+      },
+      loadBoard: (text, gref) => this.loadGalleryText(text, gref),
+      unsaved: () => this.unsaved,
+      offGallery: () => !!this.fileHandle && this.saveTarget === 'file',
+      beforeSync: async () => { if (this.unsaved && WB.gallery.ref && this.saveTarget === 'gallery' && !this.editor.drag) await this.quietSave(); },
+    });
+  }
+  /** A circuit opened from the gallery. */
+  loadGalleryText(text, gref) {
+    let d;
+    try { d = WB.parse(text); } catch (e) { this.toast(e.message === 'eNewer' ? WB.t('eNewer') : e.message); return; }
+    Live.stop();
+    this.setCircuit(d, { history: 'step', doc: { title: d.title === 'Untitled' ? '' : d.title, ref: gref || null, fileHandle: null, saveTarget: 'gallery' } });
+    this.markSaved();
+    this.toast(`Opened “${this.shownTitle()}”`, 'Undo', () => this.undo(), 6000);
+  }
+
+  /** Changes from others in a live session. */
+  applyRemote(changes) {
+    // Someone else's change: applied to the whole circuit, with any open sheet opened again after it.
+    const path = this.stack.map((e) => e.comp.id);
+    if (path.length) this.leaveTo(0, { quiet: true });
+    try { this.applyRemoteHere(changes); } finally { this.reopenPath(path); }
+  }
+  reopenPath(path) {
+    let circ = this.root;
+    for (const id of path) {
+      const c = circ.components.find((q) => q.id === id && q.sheet);
+      if (!c) break;
+      this.enterSheet(c, { quiet: true });
+      circ = c.sheet;
+    }
+  }
+  applyRemoteHere(changes) {
+    const c = this.circuit;
+    for (const ch of changes) {
+      if (ch.dead) { this.removeObject(ch.id); this.editor.sel.delete(ch.id); this.snap.delete(ch.id); continue; }
+      const list = ch.k === 'c' ? c.components : ch.k === 'w' ? c.wires : c.pictures;
+      const i = list.findIndex((o) => o.id === ch.id);
+      if (i >= 0) list[i] = ch.o; else list.push(ch.o);
+      if (ch.k === 'c' && !ch.o.name) ch.o.name = this.nextName(ch.o.type);
+      this.snap.set(ch.id, JSON.stringify({ k: ch.k, o: this.plain(ch.k, ch.o) }));
+    }
+    // something being dragged here that someone else changed: let go of it
+    if (this.editor.drag?.kind === 'move' && changes.some((ch) => this.editor.moving?.comps.has(ch.id) || this.editor.moving?.wires.has(ch.id))) this.editor.abandon();
+    this.recompile();
+    this.refreshInspector();
+    this.updateSelBar();
+    this.autosave();
+  }
+  applyMeta(m) {
+    const c = this.root;
+    if (m.settings && typeof m.settings === 'object') {
+      const s = m.settings;
+      c.settings = { dt: Number.isFinite(s.dt) && s.dt > 0 ? s.dt : c.settings.dt, speed: Number.isFinite(s.speed) && s.speed >= 1 ? s.speed : c.settings.speed, ...(s.method === 'be' ? { method: 'be' } : {}) };
+    }
+    if (m.board) c.board = normalizeBoard(m.board);
+    if (typeof m.title === 'string' && document.activeElement !== $('#doc-title')) { this.title = m.title === 'Untitled' ? '' : m.title.slice(0, 80); this.showTitle(); }
+    this.snap.set('_meta', JSON.stringify({ settings: c.settings, board: c.board }));
+    this.updateSpeedTitle();
+    this.recompile();
+    this.refreshInspector();
+    this.autosave();
+  }
+  livePointer(at) { if (Live.on()) Live.pointer(at); }
+  peers() { return Live.on() ? Live.people() : []; }
+  peersMoving() { return false; }
+
+  /* ================= feedback ================= */
+
+  hideToast() { clearTimeout(this.toastT); $('#toast').classList.remove('on'); }
+  toast(msg, action, fn, ms = 2800) {
+    const t = $('#toast');
+    this.placeToast = false;
+    $('#toast-text').textContent = msg;
+    t.classList.toggle('long', msg.length > 60);
+    const a = $('#toast-action');
+    a.hidden = !action;
+    if (action) { a.textContent = action; a.onclick = (e) => { e.stopPropagation(); t.classList.remove('on'); fn(); }; }
+    t.classList.add('on');
+    clearTimeout(this.toastT);
+    this.toastT = setTimeout(() => t.classList.remove('on'), ms);
+    t.onclick = (e) => { if (e.target !== a) t.classList.remove('on'); };
+  }
+  /** Something went wrong: say what, and at which step, in the browser's own words. */
+  report(what, e, step) {
+    console.error(what, step || '', e);
+    this.toast(`${what}${step ? ` (${step})` : ''}: ${e && e.message ? e.message : e}`, null, null, 8000);
+  }
+
+  showBanner(msg) {
+    const b = $('#banner');
+    b.innerHTML = `<span>${escapeHtml(msg)}</span><button id="banner-reset">Reset simulation</button>`;
+    b.hidden = false;
+    $('#banner-reset').onclick = () => { this.resetSim(); this.recompile(); this.setRunning(true); };
+  }
+  hideBanner() { const b = $('#banner'); if (b) b.hidden = true; }
+}
+
+function safeJSON(s) { try { return s ? JSON.parse(s) : null; } catch { return null; } }
+function isDarkColor(c) {
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.fillStyle = c;
+  const v = ctx.fillStyle;
+  if (v[0] !== '#') return false;
+  const n = parseInt(v.slice(1), 16);
+  return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) < 128;
+}
+
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(SheetMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(NovaMixin));
+if (typeof PartsMixin !== 'undefined') Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PartsMixin));
+window.app = new App();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});        // offline support (not while developing locally)
+}
+void xf; void termPos; void reducedMotion;

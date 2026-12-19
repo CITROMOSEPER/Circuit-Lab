@@ -1,0 +1,203 @@
+'use strict';
+// Multi-trace oscilloscope. Voltage traces share the left axis, current traces the right.
+
+
+const PALETTE = ['#ff9f0a', '#0a84ff', '#30d158', '#ff375f', '#bf5af2', '#64d2ff', '#ffd60a', '#ac8e68'];
+const SCOPE_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+
+class Scope {
+  constructor(canvas, app) {
+    this.cv = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.app = app;
+    this.traces = [];
+    this.timeDiv = 0.01;  // seconds per division
+    this.frozen = false;
+    this.cap = 2400;
+    this.t = new Float64Array(this.cap);
+    this.n = 0; this.head = 0;
+    this.lastT = -Infinity;
+    this.cursor = null;
+    new ResizeObserver(() => { this.dirty = true; }).observe(canvas);
+    canvas.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); this.cursor = e.clientX - r.left; this.dirty = true; });
+    canvas.addEventListener('pointerleave', () => { this.cursor = null; this.dirty = true; });
+  }
+
+  has(id, kind) { return this.traces.some((t) => t.id === id && t.kind === kind); }
+
+  add(id, kind) {
+    if (this.has(id, kind)) return false;
+    const used = new Set(this.traces.map((t) => t.color));
+    const color = PALETTE.find((c) => !used.has(c)) || PALETTE[this.traces.length % PALETTE.length];
+    this.traces.push({ id, kind, color, data: new Float64Array(this.cap) });
+    this.clear();
+    return true;
+  }
+  remove(i) { this.traces.splice(i, 1); this.dirty = true; }
+  clear() { this.n = 0; this.head = 0; this.lastT = -Infinity; for (const t of this.traces) t.data.fill(0); this.dirty = true; }
+
+  serialize() { return { timeDiv: this.timeDiv, traces: this.traces.map((t) => ({ id: t.id, kind: t.kind })) }; }
+  load(s) {
+    this.traces = [];
+    if (!s) return;
+    if (s.timeDiv) this.timeDiv = s.timeDiv;
+    for (const t of s.traces || []) this.add(t.id, t.kind);
+  }
+
+  /** prune traces of deleted parts */
+  sync() {
+    const ids = new Set((this.app.net?.elements || []).map((e) => e.id));     // (ids of parts inside sheets carry their path)
+    const before = this.traces.length;
+    this.traces = this.traces.filter((t) => ids.has(t.id));
+    if (this.traces.length !== before) { this.dirty = true; return true; }
+    return false;
+  }
+
+  sample(time) {
+    if (this.frozen || !this.traces.length) return;
+    const minDt = (this.timeDiv * 10) / (this.cap * 0.45);
+    if (time - this.lastT < minDt) return;
+    this.lastT = time;
+    const app = this.app;
+    const i = this.head;
+    this.t[i] = time;
+    for (const tr of this.traces) {
+      const el = app.elById.get(tr.id);
+      let v = 0;
+      if (el) { const m = el.def.measure(el, app.sim); v = tr.kind === 'v' ? m.v : m.i; }
+      tr.data[i] = v;
+    }
+    this.head = (i + 1) % this.cap;
+    if (this.n < this.cap) this.n++;
+    this.dirty = true;
+  }
+
+  labelOf(tr) {
+    const c = this.app.elById.get(tr.id)?.c;
+    if (!c) return '?';
+    return `${c.name || TYPES[c.type].name} ${tr.kind === 'v' ? 'V' : 'I'}`;
+  }
+
+  render() {
+    const cv = this.cv, ctx = this.ctx;
+    const dpr = window.devicePixelRatio || 1;
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const css = getComputedStyle(document.documentElement);
+    const grid = css.getPropertyValue('--scope-grid').trim();
+    const ink = css.getPropertyValue('--ink-2').trim();
+    const ink1 = css.getPropertyValue('--ink').trim();
+
+    const L = 58, R = 58, T = 8, B = 20;
+    const pw = W - L - R, ph = H - T - B;
+    if (pw < 40 || ph < 20) return;
+
+    const span = this.timeDiv * 10;
+    const now = this.n ? this.t[(this.head - 1 + this.cap) % this.cap] : this.app.sim.t;
+    const t0 = Math.max(0, now - span);
+    const tEnd = t0 + span;
+
+    // grid
+    ctx.strokeStyle = grid; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i <= 10; i++) { const x = Math.round(L + (pw * i) / 10) + 0.5; ctx.moveTo(x, T); ctx.lineTo(x, T + ph); }
+    for (let i = 0; i <= 8; i++) { const y = Math.round(T + (ph * i) / 8) + 0.5; ctx.moveTo(L, y); ctx.lineTo(L + pw, y); }
+    ctx.stroke();
+
+    ctx.font = `500 10.5px ${SCOPE_FONT}`;
+    ctx.fillStyle = ink;
+    ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+    ctx.fillText(fmtSI(t0, 's'), L, T + ph + 5);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${fmtSI(this.timeDiv, 's')}/div`, L + pw, T + ph + 5);
+
+    if (!this.traces.length) {
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `500 13px ${SCOPE_FONT}`;
+      ctx.fillText('Select a part and choose “Scope voltage” or “Scope current”', L + pw / 2, T + ph / 2);
+      return;
+    }
+
+    // ranges per axis
+    const idx = [];
+    for (let k = 0; k < this.n; k++) {
+      const i = (this.head - this.n + k + this.cap) % this.cap;
+      if (this.t[i] >= t0 - 1e-15) idx.push(i);
+    }
+    const range = (kind) => {
+      let lo = Infinity, hi = -Infinity;
+      for (const tr of this.traces) {
+        if (tr.kind !== kind) continue;
+        for (const i of idx) { const v = tr.data[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      }
+      if (!Number.isFinite(lo)) return null;
+      if (lo > 0) lo = 0; if (hi < 0) hi = 0;
+      const m = Math.max(Math.abs(lo), Math.abs(hi));
+      const nice = niceCeil(m || (kind === 'v' ? 1 : 1e-3));
+      const sym = lo < -1e-3 * nice;
+      return sym ? [-nice, nice] : [0, nice];
+    };
+    const rv = range('v'), ri = range('i');
+
+    const axis = (r, x, align, unit) => {
+      if (!r) return;
+      ctx.textAlign = align; ctx.textBaseline = 'middle';
+      for (let i = 0; i <= 4; i++) {
+        const v = r[1] - ((r[1] - r[0]) * i) / 4;
+        ctx.fillText(fmtSI(v, unit, 3), x, T + (ph * i) / 4);
+      }
+    };
+    ctx.fillStyle = ink;
+    axis(rv, L - 6, 'right', 'V');
+    axis(ri, L + pw + 6, 'left', 'A');
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
+    ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+    for (const tr of this.traces) {
+      const r = tr.kind === 'v' ? rv : ri;
+      if (!r) continue;
+      ctx.strokeStyle = tr.color;
+      ctx.beginPath();
+      let first = true;
+      for (const i of idx) {
+        const x = L + ((this.t[i] - t0) / span) * pw;
+        const y = T + ph - ((tr.data[i] - r[0]) / (r[1] - r[0])) * ph;
+        if (first) { ctx.moveTo(x, y); first = false; } else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // cursor readout
+    if (this.cursor !== null && this.cursor >= L && this.cursor <= L + pw && idx.length) {
+      const tc = t0 + ((this.cursor - L) / pw) * span;
+      let best = idx[0], bd = Infinity;
+      for (const i of idx) { const d = Math.abs(this.t[i] - tc); if (d < bd) { bd = d; best = i; } }
+      const x = L + ((this.t[best] - t0) / span) * pw;
+      ctx.strokeStyle = ink; ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.moveTo(x + 0.5, T); ctx.lineTo(x + 0.5, T + ph); ctx.stroke();
+      ctx.globalAlpha = 1;
+      const lines = [[fmtSI(this.t[best], 's'), ink1]];
+      for (const tr of this.traces) lines.push([`${this.labelOf(tr)}: ${fmtSI(tr.data[best], tr.kind === 'v' ? 'V' : 'A')}`, tr.color]);
+      ctx.font = `500 11px ${SCOPE_FONT}`;
+      const w = Math.max(...lines.map((l) => ctx.measureText(l[0]).width)) + 14;
+      const bx = x + w + 12 > L + pw ? x - w - 8 : x + 8;
+      ctx.fillStyle = css.getPropertyValue('--tip').trim();
+      ctx.beginPath(); ctx.roundRect(bx, T + 4, w, lines.length * 15 + 8, 7); ctx.fill();
+      ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      lines.forEach(([s, c], i) => { ctx.fillStyle = c; ctx.fillText(s, bx + 7, T + 9 + i * 15); });
+    }
+    void tEnd;
+  }
+}
+
+function niceCeil(v) {
+  const e = Math.pow(10, Math.floor(Math.log10(v)));
+  const m = v / e;
+  const n = m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10;
+  return n * e;
+}
