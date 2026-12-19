@@ -633,7 +633,7 @@ function partFromBuiltin(type) {
   });
   const seen = new Map();
   names.forEach((n, k) => { if (seen.has(n)) names[k] = n + (k + 1); seen.set(names[k], 1); });
-  const numeric = d.props.filter((p) => !p.type || p.type === 'range');
+  const numeric = d.props.filter((p) => !p.hidden && typeof p.def === 'number' && (!p.type || p.type === 'range'));
   const lines = ['---', `id: ${newPartId()}`, `name: ${d.name} copy`, 'category: My parts', `prefix: ${d.prefix || 'U'}`, `description: ${d.desc || 'A copy of the built-in ' + d.name.toLowerCase() + '.'}`];
   if (numeric.length) lines.push(`label: {${numeric[0].key}}`);
   lines.push('---', '', `# ${d.name} copy`, '', `Made from the built-in ${d.name.toLowerCase()}: change its drawing, pins or behaviour below.`, '');

@@ -245,9 +245,12 @@ def('capacitor', {
     g.line(0.25, -0.9, 0.25, 0.9, g.sel ? g.fg : g.tc(1));
   },
   init(el) { el.st.v = 0; el.st.i = 0; },
+  /* For the frequency analysis: its admittance, jωC (c: the parts proportional to ω). */
+  acStamp(el, c) { c.G(el.n[0], el.n[1], el.c.props.c); },
   stamp(el, S) {
     const C = el.c.props.c, st = el.st;
     let geq, ih;
+    if (S.mode !== 'tran') { el.geq = 0; el.ih = 0; return; }       // (open at DC)
     if (S.trap) { geq = (2 * C) / S.dt; ih = -geq * st.v - st.i; }
     else { geq = C / S.dt; ih = -geq * st.v; }
     el.geq = geq; el.ih = ih;
@@ -271,9 +274,12 @@ def('inductor', {
     g.shape((x) => { for (let i = 0; i < 4; i++) { x.moveTo(-1.2 + i * 0.6, 0); x.arc(-0.9 + i * 0.6, 0, 0.3, Math.PI, 0); } }, col);
   },
   init(el) { el.st.v = 0; el.st.i = 0; },
+  /* For the frequency analysis: 1/(jωL) (l: the parts proportional to 1/ω). */
+  acStamp(el, c, l) { l.G(el.n[0], el.n[1], 1 / el.c.props.l); },
   stamp(el, S) {
     const L = el.c.props.l, st = el.st;
     let geq, ih;
+    if (S.mode !== 'tran') { el.geq = S.mode === 'dc' ? 1e6 : 0; el.ih = 0; if (S.mode === 'dc') S.G(el.n[0], el.n[1], 1e6); return; }   // (a short at DC)
     if (S.trap) { geq = S.dt / (2 * L); ih = st.i + geq * st.v; }
     else { geq = S.dt / L; ih = st.i; }
     el.geq = geq; el.ih = ih;
@@ -309,7 +315,21 @@ def('transformer', {
     g.circle(-1.05, -1.35, 0.12, f, f); g.circle(1.05, -1.35, 0.12, f, f);
   },
   init(el) { Object.assign(el.st, { i1: 0, i2: 0, v1: 0, v2: 0 }); },
+  /* For the frequency analysis: the windings' admittance, Γ/(jω), Γ the inverse of the inductance matrix. */
+  acStamp(el, c, lg) {
+    const { l, ratio, k } = el.c.props;
+    const L1 = l, L2 = l * ratio * ratio, M = k * Math.sqrt(L1 * L2), det = L1 * L2 - M * M;
+    const [p1, p2, s1, s2] = el.n;
+    lg.G(p1, p2, L2 / det); lg.G(s1, s2, L1 / det);
+    lg.VCCS(p1, p2, s1, s2, -M / det); lg.VCCS(s1, s2, p1, p2, -M / det);
+  },
   stamp(el, S) {
+    if (S.mode !== 'tran') {                                        // (each winding a short at DC, nothing passed across)
+      const g = S.mode === 'dc' ? 1e6 : 0;
+      el.m = { g11: g, g12: 0, g22: g, ih1: 0, ih2: 0 };
+      if (g) { S.G(el.n[0], el.n[1], g); S.G(el.n[2], el.n[3], g); }
+      return;
+    }
     const { l, ratio, k } = el.c.props;
     const L1 = l, L2 = l * ratio * ratio, M = k * Math.sqrt(L1 * L2);
     const det = L1 * L2 - M * M;
@@ -404,8 +424,9 @@ def('ac', {
     g.poly(pts, f);
   },
   value(c, t) { const p = c.props; return p.offset + p.amp * wave(p.wave, t, p.f, p.phase, p.duty ?? 0.5); },
-  stamp(el, S) { S.VS(el.vrow, el.n[0], el.n[1], this.value(el.c, S.t)); },
+  stamp(el, S) { S.VS(el.vrow, el.n[0], el.n[1], S.mode === 'tran' ? this.value(el.c, S.t) : el.c.props.offset + S.acx); },
   accept(el, S) { const i = S.I(el.vrow); el.ti = [i, -i]; },
+  acSource: true,
   ...TWO_TERM,
 });
 

@@ -36,17 +36,41 @@ class Scope {
   remove(i) { this.traces.splice(i, 1); this.dirty = true; }
   clear() { this.n = 0; this.head = 0; this.lastT = -Infinity; for (const t of this.traces) t.data.fill(0); this.dirty = true; }
 
-  serialize() { return { timeDiv: this.timeDiv, traces: this.traces.map((t) => ({ id: t.id, kind: t.kind })) }; }
+  serialize() { return { timeDiv: this.timeDiv, ...(this.split ? { split: true } : {}), traces: this.traces.map((t) => ({ id: t.id, kind: t.kind })) }; }
   load(s) {
     this.traces = [];
     if (!s) return;
     if (s.timeDiv) this.timeDiv = s.timeDiv;
+    this.split = !!s.split;
+    this.app.showScopeSplit?.();
+    const dd = document.getElementById('scope-tdiv');
+    if (dd && dd.setValue) dd.setValue(this.timeDiv);
     for (const t of s.traces || []) this.add(t.id, t.kind);
+  }
+
+  /* A wire's trace: its id is "w:" and the wire's (with its sheet's path). Its voltage is its node's;
+     its current, the current through it (towards its second end, as reconstructed from the parts'). */
+  wireOf(id) {
+    const net = this.app.net;
+    if (!net) return null;
+    if (this.wnet !== net) {
+      this.wnet = net; this.wmap = new Map();
+      for (const e of net.edges) { const k = 'w:' + e.scope + e.w.id; if (!this.wmap.has(k)) this.wmap.set(k, e); }
+    }
+    return this.wmap.get(id) || null;
+  }
+  wireValue(id, kind) {
+    const e = this.wireOf(id);
+    if (!e) return 0;
+    if (kind === 'v') return this.app.sim.V(e.a.node);
+    const w = e.w;
+    return e.a.x === w.x1 && e.a.y === w.y1 ? e.I : -e.I;
   }
 
   /** prune traces of deleted parts */
   sync() {
     const ids = new Set((this.app.net?.elements || []).map((e) => e.id));     // (ids of parts inside sheets carry their path)
+    for (const e of this.app.net?.edges || []) ids.add('w:' + e.scope + e.w.id);
     const before = this.traces.length;
     this.traces = this.traces.filter((t) => ids.has(t.id));
     if (this.traces.length !== before) { this.dirty = true; return true; }
@@ -61,9 +85,11 @@ class Scope {
     const app = this.app;
     const i = this.head;
     this.t[i] = time;
+    if (this.traces.some((t) => t.kind === 'i' && t.id.startsWith('w:'))) app.sim.wireCurrents();   // (wire currents, fresh for this moment)
     for (const tr of this.traces) {
-      const el = app.elById.get(tr.id);
       let v = 0;
+      if (tr.id.startsWith('w:')) { tr.data[i] = this.wireValue(tr.id, tr.kind); continue; }
+      const el = app.elById.get(tr.id);
       if (el) { const m = el.def.measure(el, app.sim); v = tr.kind === 'v' ? m.v : m.i; }
       tr.data[i] = v;
     }
@@ -73,6 +99,13 @@ class Scope {
   }
 
   labelOf(tr) {
+    if (tr.id.startsWith('w:')) {
+      const e = this.wireOf(tr.id), net = this.app.net;
+      if (!e) return '?';
+      const lab = net.elements.find((x) => x.type === 'netlabel' && x.n[0] === e.a.node && e.a.node);
+      const name = e.a.node === 0 ? 'GND' : lab ? String(lab.c.props.name) : `N${e.a.node}`;
+      return `Wire ${name} ${tr.kind === 'v' ? 'V' : 'I'}`;
+    }
     const c = this.app.elById.get(tr.id)?.c;
     if (!c) return '?';
     return `${c.name || TYPES[c.type].name} ${tr.kind === 'v' ? 'V' : 'I'}`;
@@ -141,6 +174,7 @@ class Scope {
       return sym ? [-nice, nice] : [0, nice];
     };
     const rv = range('v'), ri = range('i');
+    if (this.split && this.traces.length > 1) { this.renderSplit(ctx, { L, T, pw, ph, t0, span, idx, ink, ink1, grid, css }); return; }
 
     const axis = (r, x, align, unit) => {
       if (!r) return;
@@ -194,6 +228,50 @@ class Scope {
     void tEnd;
   }
 }
+
+/* Separate channels: each trace in a band of its own, with its own scale at the left. */
+Scope.prototype.renderSplit = function (ctx, o) {
+  const { L, T, pw, ph, t0, span, idx, ink, ink1, grid, css } = o, n = this.traces.length, bh = ph / n;
+  ctx.save();
+  this.traces.forEach((tr, k) => {
+    const y0 = T + k * bh;
+    let lo = Infinity, hi = -Infinity;
+    for (const i of idx) { const v = tr.data[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (!Number.isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-12) { const m = Math.abs(hi) || (tr.kind === 'v' ? 1 : 1e-3); lo -= m * 0.5; hi += m * 0.5; }
+    const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+    const unit = tr.kind === 'v' ? 'V' : 'A', Y = (v) => y0 + bh - ((v - lo) / (hi - lo)) * bh;
+    // the band's frame, its middle, and its scale
+    ctx.strokeStyle = grid; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(L, Math.round(y0 + bh) + 0.5); ctx.lineTo(L + pw, Math.round(y0 + bh) + 0.5); ctx.stroke();
+    ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(L, Math.round(y0 + bh / 2) + 0.5); ctx.lineTo(L + pw, Math.round(y0 + bh / 2) + 0.5); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = ink; ctx.font = `500 10px ${SCOPE_FONT}`; ctx.textAlign = 'right';
+    ctx.textBaseline = 'top'; ctx.fillText(fmtSI(hi, unit, 3), L - 6, y0 + 2);
+    ctx.textBaseline = 'bottom'; ctx.fillText(fmtSI(lo, unit, 3), L - 6, y0 + bh - 2);
+    ctx.fillStyle = tr.color; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = `600 10.5px ${SCOPE_FONT}`;
+    ctx.fillText(this.labelOf(tr), L + pw + 6, y0 + 3);
+    ctx.save(); ctx.beginPath(); ctx.rect(L, y0, pw, bh); ctx.clip();
+    ctx.strokeStyle = tr.color; ctx.lineWidth = 1.6; ctx.lineJoin = 'round'; ctx.beginPath();
+    let first = true;
+    for (const i of idx) { const x = L + ((this.t[i] - t0) / span) * pw, y = Y(tr.data[i]); if (first) { ctx.moveTo(x, y); first = false; } else ctx.lineTo(x, y); }
+    ctx.stroke(); ctx.restore();
+  });
+  // the cursor's readout, as when the traces share the screen
+  if (this.cursor !== null && this.cursor >= L && this.cursor <= L + pw && idx.length) {
+    const tc = t0 + ((this.cursor - L) / pw) * span;
+    let best = idx[0], bd = Infinity;
+    for (const i of idx) { const d = Math.abs(this.t[i] - tc); if (d < bd) { bd = d; best = i; } }
+    const x = L + ((this.t[best] - t0) / span) * pw;
+    ctx.strokeStyle = ink; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.moveTo(x + 0.5, T); ctx.lineTo(x + 0.5, T + ph); ctx.stroke(); ctx.globalAlpha = 1;
+    const lines = [[fmtSI(this.t[best], 's'), ink1], ...this.traces.map((tr) => [`${this.labelOf(tr)}: ${fmtSI(tr.data[best], tr.kind === 'v' ? 'V' : 'A')}`, tr.color])];
+    ctx.font = `500 11px ${SCOPE_FONT}`;
+    const w = Math.max(...lines.map((l) => ctx.measureText(l[0]).width)) + 14, bx = x + w + 12 > L + pw ? x - w - 8 : x + 8;
+    ctx.fillStyle = css.getPropertyValue('--tip').trim(); ctx.beginPath(); ctx.roundRect(bx, T + 4, w, lines.length * 15 + 8, 7); ctx.fill();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    lines.forEach(([s, c], i) => { ctx.fillStyle = c; ctx.fillText(s, bx + 7, T + 9 + i * 15); });
+  }
+  ctx.restore();
+};
 
 function niceCeil(v) {
   const e = Math.pow(10, Math.floor(Math.log10(v)));

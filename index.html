@@ -27,7 +27,11 @@
 <!-- Classic scripts (not modules) so the page also works when opened straight from disk. Order matters. -->
 <script defer src="js/util.js"></script>
 <script defer src="js/i18n.js"></script>
+<script defer src="js/lang-data.js"></script>
+<script defer src="js/lang.js"></script>
 <script defer src="js/components.js"></script>
+<script defer src="js/instruments.js"></script>
+<script defer src="js/analysis.js"></script>
 <script defer src="js/files.js"></script>
 <script defer src="js/sim.js"></script>
 <script defer src="js/board.js"></script>
@@ -71,6 +75,7 @@
 <!-- Top middle: running the simulation -->
 <div class="glass bar" id="bar-sim">
   <button class="ibtn run" id="btn-run" aria-pressed="true"></button>
+  <button class="ibtn chev" id="btn-mode" title="Analysis — time domain, DC operating point, DC sweep, AC sweep" aria-label="Analysis" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
   <button class="ibtn" id="btn-step" title="Single step (.)" aria-label="Single step"></button>
   <button class="ibtn" id="btn-reset" title="Reset simulation" aria-label="Reset simulation"></button>
   <div class="fslider" id="speed" role="slider" tabindex="0" aria-label="Simulation speed" aria-valuemin="0" aria-valuemax="100"><div class="fslider-fill"></div><span class="fslider-icon" id="speed-icon"></span><output id="speed-label"></output></div>
@@ -202,6 +207,7 @@
     <div id="scope-traces" class="chips"></div>
     <div class="flex"></div>
     <button class="dd" id="scope-tdiv" title="Time per division" aria-haspopup="listbox"></button>
+    <button class="ibtn sm" id="scope-split" title="Separate channels — each trace in a band of its own" aria-pressed="false"></button>
     <button class="ibtn sm" id="scope-freeze" title="Freeze display"></button>
     <button class="ibtn sm" id="scope-clear" title="Clear"></button>
     <button class="ibtn sm" id="scope-close" title="Close"></button>
@@ -245,6 +251,20 @@
   <hr>
   <button class="mi" role="menuitemcheckbox" data-act="zoom-lock" aria-checked="false"><span>Lock zoom</span><i class="tick"></i></button>
 </div>
+
+<!-- Who is on a live circuit (the Live badge by the name opens it, as in Whiteboard): tap your own name to set it -->
+<div class="glass menu" id="people-menu" role="dialog" aria-labelledby="people-title">
+  <p id="people-title">On this circuit</p>
+  <ul id="people-list"></ul>
+  <hr>
+  <button class="mi" id="people-share"><span>Share link…</span></button>
+</div>
+
+<!-- The interface's language (Settings), each named in itself and in English -->
+<div class="glass menu" id="lang-menu" role="menu" data-l10n="off"></div>
+
+<!-- What the play button does: the kind of analysis (js/analysis.js) -->
+<div class="glass menu" id="mode-menu" role="menu" aria-label="Analysis"></div>
 
 <!-- A choice from a list (the app's own dropdowns: filled in by js/app.js) -->
 <div class="glass menu" id="pick-menu" role="listbox"></div>
@@ -295,6 +315,14 @@
       </div>
     </div>
 
+    <h3 id="lang-title" data-l10n="off">Language</h3>
+    <div class="group" data-l10n="off">
+      <div class="row">
+        <span id="lbl-lang">Language</span>
+        <button class="pill-btn quiet" id="lang-btn" aria-haspopup="menu" aria-labelledby="lbl-lang lang-btn">English</button>
+      </div>
+    </div>
+
     <h3>Symbols</h3>
     <div class="group">
       <div class="row col">
@@ -316,6 +344,12 @@
 
     <h3>Circuit</h3>
     <div class="group" id="set-display"></div>
+    <div class="group" id="set-wire">
+      <div class="row">
+        <div><label for="dwell">Wire corner after a pause</label><p class="note">Click a part’s connection point to start a wire, click to put corners down, and click a connection to finish. Holding still this long while drawing a wire puts a corner down too: handy with a finger. 0: off.</p></div>
+        <span class="num"><input type="number" id="dwell" min="0" max="10" step="0.1" value="0.7" inputmode="decimal"><i>s</i></span>
+      </div>
+    </div>
     <div class="group" id="set-speed">
       <div class="row col">
         <div class="row-top"><span id="lbl-dot-speed">Current dot speed</span><output id="dot-speed-out"></output></div>
@@ -366,7 +400,7 @@
     <div class="group">
       <div class="row col">
         <label for="nick">Your name, shown to the others</label>
-        <input class="field" id="nick" type="text" maxlength="32" spellcheck="false" autocomplete="off">
+        <input class="field" id="nick" type="text" maxlength="24" spellcheck="false" autocomplete="off" placeholder="Your name">
       </div>
       <div class="row col">
         <label for="turn-url">TURN server (optional)</label>
@@ -386,7 +420,7 @@
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.19.03.</p>
+      <p id="app-version">version: 2026.12.20.01.</p>
     </footer>
   </div>
 </div>
@@ -424,6 +458,17 @@
       <div class="g-head-actions"><button class="pill-btn" data-close>Done</button></div>
     </div>
     <div id="ex-grid" class="g-grid"></div>
+  </div>
+</div>
+
+<!-- An analysis's settings and results (js/analysis.js): a window like the gallery's -->
+<div class="scrim" id="analysis" role="dialog" aria-modal="true" aria-labelledby="an-title">
+  <div class="sheet wide an-sheet">
+    <div class="sheet-head">
+      <div class="g-title"><span class="an-icon" aria-hidden="true"></span><div class="an-head"><h2 id="an-title">Analysis</h2><span>Analysis</span></div></div>
+      <div class="g-head-actions"><span class="instr-tools"></span><button class="pill-btn" data-close>Done</button></div>
+    </div>
+    <div class="instr-body"></div>
   </div>
 </div>
 

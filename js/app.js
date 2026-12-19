@@ -14,6 +14,9 @@ const DEFAULT_SETTINGS = {
   voltColors: true, showCurrents: true, showValues: true, showNames: true, gridStyle: 'dots',
   iec: false, gates: 'ansi', tooltips: true, currentSpeed: 300, theme: 'system', canvas: 'theme', canvasCustom: '#f4f1e8',
   inspector: true, scope: false, scopeH: 230,
+  wireDwell: 700,
+  analysis: null,
+  lang: '',                             // the interface's language ('' : as the device prefers; js/lang.js)                       // the play button's analysis and its settings (js/analysis.js)                       // ms holding still while drawing a wire puts a corner down (0: never)
   orient: 'landscape', offPage: false, zoomLock: false, hLock: false,
   dockEdge: 'bottom', simEdge: 'top', inspEdge: 'left',      // where the dock, the simulation bar and the parameters are docked
   nick: '', turnUrl: '', turnUser: '', turnPass: '',
@@ -29,6 +32,7 @@ class App {
     if (this.settings.theme === 'auto') this.settings.theme = 'system';
     if (saved.grid === false && !saved.gridStyle) this.settings.gridStyle = 'none';
     this.settings.export = { ...DEFAULT_SETTINGS.export, ...(saved.export || {}) };
+    WB.l10n?.set(this.settings.lang || WB.systemLang());
     if (NARROW()) this.settings.inspector = false;
     delete this.settings.multiTap;
     if (!saved.orient2) { this.settings.orient = 'landscape'; this.settings.orient2 = true; }   // (landscape is the default now, also for settings saved before)
@@ -51,6 +55,7 @@ class App {
     this.applyTheme();
     this.editor = new Editor($('#canvas'), this);
     this.scope = new Scope($('#scope-canvas'), this);
+    $('#scope-canvas').__l10n = true;                       // (its texts are the app's: translated, js/lang.js)
     this.buildBars();
     this.buildMenus();
     this.buildDock();
@@ -347,6 +352,9 @@ class App {
     const t = this.editor.placing?.type;
     if (!this.editor.placing && this.placeToast) { this.placeToast = false; this.hideToast(); }
     for (const el of document.querySelectorAll('.part, [data-place]')) el.setAttribute('aria-pressed', String(!!t && (el.dataset.type || el.dataset.place) === t));
+    // Putting something down (a net label, a sheet, a part…) is the one thing going on: no tool is lit meanwhile.
+    const tool = this.editor.placing ? null : this.editor.tool;
+    for (const b of document.querySelectorAll('#dock .tool')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
     this.updateSelBar();
   }
 
@@ -701,6 +709,7 @@ class App {
     this.editor.frame(dt);
     if (this.settings.scope && this.scope.dirty) { this.scope.render(); this.scope.dirty = false; }
     this.scopeSheet?.step(dt);
+    if (Instruments.panels.size) Instruments.update();         // the instruments' front panels
     if (ts - (this.lastUi || 0) > 120) { this.lastUi = ts; this.updateLive(); }
     requestAnimationFrame((t) => this.loop(t));
   }
@@ -720,7 +729,45 @@ class App {
     this.showBanner(this.sim.error || 'Simulation error');
   }
 
+  /** The analysis the play button runs, and its settings (remembered). */
+  analysisCfg() {
+    const a = this.settings.analysis && typeof this.settings.analysis === 'object' ? this.settings.analysis : (this.settings.analysis = {});
+    if (!ANALYSES.some((x) => x.v === a.mode)) a.mode = 'tran';
+    return a;
+  }
+  setAnalysis(mode) {
+    const a = this.analysisCfg();
+    a.mode = mode; this.saveSettings();
+    document.body.classList.toggle('an-mode', mode !== 'tran');
+    if (mode !== 'tran') { this.setRunning(false); this.openAnalysis(); }
+    else { Instruments.panels.get('__analysis')?.close(); this.setRunning(this.running); }
+    this.renderModeMenu();
+    this.layoutPanels?.();
+  }
+  /** The play button: run or pause in time; any other analysis, work it out (in its window). */
+  runPressed() {
+    if (this.analysisCfg().mode === 'tran') this.setRunning(!this.running);
+    else { const pn = this.openAnalysis(); pn.run(); }
+  }
+  openAnalysis() {
+    let pn = Instruments.panels.get('__analysis');
+    if (!pn) { pn = new AnalysisPanel(this); Instruments.panels.set('__analysis', pn); }
+    this.openSheet('#analysis');
+    return pn;
+  }
+  renderModeMenu() {
+    const m = $('#mode-menu'), cur = this.analysisCfg().mode;
+    m.innerHTML = '';
+    for (const a of ANALYSES) {
+      const b = document.createElement('button');
+      b.className = 'mi'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(a.v === cur));
+      b.innerHTML = `<span class="mi-ic">${ANALYSIS_ICONS[a.v]}</span><span class="mi-t"><b>${escapeHtml(a.label)}</b><small>${escapeHtml(a.sub)}</small></span><i class="tick"></i>`;
+      b.onclick = () => { this.closeMenus(); this.setAnalysis(a.v); };
+      m.appendChild(b);
+    }
+  }
   setRunning(on) {
+    if (this.analysisCfg().mode !== 'tran') on = false;          // (another analysis is chosen: nothing runs in time)
     this.running = on;
     if (on && this.sim.error) this.recompile();
     const b = $('#btn-run');
@@ -728,6 +775,11 @@ class App {
     b.title = on ? 'Pause (Space)' : 'Run (Space)';
     b.setAttribute('aria-label', on ? 'Pause' : 'Run');
     b.setAttribute('aria-pressed', String(on));
+    const mode = this.analysisCfg().mode;
+    if (mode !== 'tran') {                                          // the analysis's own button
+      const an = ANALYSES.find((x) => x.v === mode);
+      b.innerHTML = ANALYSIS_ICONS[mode]; b.title = `${an.label}: work it out (Space)`; b.setAttribute('aria-label', an.label);
+    }
     this.editor.dirty = true;
   }
 
@@ -757,7 +809,19 @@ class App {
     ic('#btn-scope', 'scope').onclick = () => this.toggleScope();
     ic('#btn-inspector', 'inspector').onclick = () => this.togglePanel();
     $('#speed-icon').innerHTML = ICONS.gauge;
-    $('#btn-run').onclick = () => this.setRunning(!this.running);
+    $('#btn-run').onclick = () => this.runPressed();
+    this.renderModeMenu();
+    document.body.classList.toggle('an-mode', this.analysisCfg().mode !== 'tran');
+    $('#btn-mode').addEventListener('click', () => {
+      const m = $('#mode-menu'), open = !m.classList.contains('open');
+      this.closeMenus();
+      if (!open) return;
+      this.renderModeMenu();
+      m.classList.add('open');
+      $('#btn-mode').setAttribute('aria-expanded', 'true');
+      const r = $('#bar-sim').getBoundingClientRect();
+      this.besidePanel(m, r, this.edgeOf ? this.edgeOf(this.PANELS[1]) : 'top', 8);
+    });
     this.setRunning(true);
     // The speed: steps per frame, 1 to 2000 on a logarithmic slider.
     this.slider($('#speed'), {
@@ -772,7 +836,6 @@ class App {
     title.addEventListener('blur', () => { title.value = this.shownTitle(); });
     title.addEventListener('focus', () => title.select());
     title.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') title.blur(); e.stopPropagation(); });
-    $('#live-pill').onclick = () => this.openShare();
     window.addEventListener('resize', () => { this.closeMenus(); this.applyPanels(); });
   }
 
@@ -818,8 +881,10 @@ class App {
     for (const b of document.querySelectorAll('#menu .mi, #zoom-menu .mi')) b.addEventListener('click', () => { this.closeMenus(); this.ACTIONS[b.dataset.act](); });
     $('#btn-menu').addEventListener('click', () => this.toggleMenu('#menu', '#btn-menu'));
     $('#btn-zoom').addEventListener('click', () => this.toggleMenu('#zoom-menu', '#btn-zoom'));
+    $('#live-pill').addEventListener('click', () => { this.toggleMenu('#people-menu', '#live-pill'); if ($('#people-menu').classList.contains('open')) this.renderPeople(); });
+    $('#people-share').addEventListener('click', () => { this.closeMenus(); this.openShare(); });
     document.addEventListener('pointerdown', (e) => {
-      if (!e.target.closest('.menu, #btn-menu, #btn-zoom, #btn-search, #nav-path, .dd')) this.closeMenus();
+      if (!e.target.closest('.menu, #btn-menu, #btn-zoom, #btn-search, #nav-path, #live-pill, #btn-mode, #lang-btn, .dd')) this.closeMenus();
     }, true);
   }
   toggleMenu(sel, btn) {
@@ -847,7 +912,7 @@ class App {
   }
   closeMenus() {
     for (const m of document.querySelectorAll('.menu.open')) if (m.id !== 'g-menu') m.classList.remove('open');
-    for (const b of document.querySelectorAll('#btn-menu, #btn-zoom, #btn-search, #nav-path, .dd')) b.setAttribute('aria-expanded', 'false');
+    for (const b of document.querySelectorAll('#btn-menu, #btn-zoom, #btn-search, #nav-path, #live-pill, #btn-mode, #lang-btn, .dd')) b.setAttribute('aria-expanded', 'false');
   }
   /* Zoom lock (the zoom menu, as in Whiteboard): the zoom stays where it is. Pinching only moves the
      board, and zoom in, zoom out, actual size and fit are off until it is unlocked. */
@@ -879,11 +944,24 @@ class App {
     b.setAttribute('aria-pressed', String(this.hLocked()));
   }
 
+  /** An example circuit, its notes, labels and name in the interface's language (they are the app's words). */
+  exampleData(ex) {
+    const d = ex.build(), t = (s) => (WB.l10n ? WB.l10n.t(s) : s);
+    for (const c of d.components || []) {
+      if (!c.props) continue;
+      if (c.type === 'text' && typeof c.props.text === 'string') c.props.text = t(c.props.text);
+      if (typeof c.props.label === 'string' && c.props.label) c.props.label = t(c.props.label);
+    }
+    d.title = t(ex.name);
+    return d;
+  }
+  setCursor() { const t = this.editor.tool; this.editor.cv.style.cursor = t === 'wire' ? 'crosshair' : t === 'hand' ? 'grab' : t === 'laser' ? 'none' : 'default'; }
   setTool(t) {
     this.editor.tool = t;
     if (this.editor.placing) this.editor.cancelPlacing();
+    if (this.editor.route) this.editor.endRoute();
     for (const b of document.querySelectorAll('#dock .tool')) b.setAttribute('aria-pressed', String(b.dataset.tool === t));
-    this.editor.cv.style.cursor = t === 'wire' ? 'crosshair' : t === 'hand' ? 'grab' : t === 'laser' ? 'none' : 'default';
+    this.setCursor();
     this.editor.cv.classList.toggle('t-laser', t === 'laser');
     if (t !== 'laser') this.editor.laserOff();
   }
@@ -914,6 +992,23 @@ class App {
     if (this.settings.inspector) this.refreshInspector(true);
   }
 
+  /* The oscilloscope runs across the free width above whatever lies at the bottom. A panel at the side
+     makes it move over only if it reaches down into the oscilloscope's height: a short parameters
+     panel leaves the oscilloscope its full width. */
+  fitScopeSides() {
+    const R = this.scopeRoom;
+    if (!R) return;
+    const root = document.documentElement, h = Math.round(this.scopeH || this.settings.scopeH) + 10;
+    const top = R.off.bottom - h;
+    let l = R.U.l, r = R.U.r;
+    for (const { el, edge } of R.sides) {
+      const b = el.getBoundingClientRect();
+      if (!b.width || b.bottom + R.GAP <= top) continue;
+      if (edge === 'left') l = Math.max(l, b.right + R.GAP); else r = Math.min(r, b.left - R.GAP);
+    }
+    root.style.setProperty('--scope-l', Math.round(l) + 'px');
+    root.style.setProperty('--scope-r', Math.round(innerWidth - r) + 'px');
+  }
   applyPanels() {
     document.body.classList.toggle('no-inspector', !this.settings.inspector);
     document.body.classList.toggle('scope-open', !!this.settings.scope);
@@ -1025,6 +1120,7 @@ class App {
       row: { l: f.right + GAP * 2, r: (navRow ? n.left : v.left) - GAP * 2, mid: (Math.min(f.top, v.top) + Math.max(f.bottom, v.bottom)) / 2 } };
     const off = { left: U.l, right: U.r, top: U.below, bottom: U.b };
     let rowFree = true, inRow = false;
+    const sides = [];                                         // upright panels at the sides, for the oscilloscope
     const insp = $('#inspector'), overlay = NARROW();          // (on a phone the parameters lie over the board)
     // Flat panels first (they set the room top and bottom), then the upright ones between them.
     const flat = this.PANELS.filter((p) => !UPRIGHT(this.edgeOf(p))), up = this.PANELS.filter((p) => UPRIGHT(this.edgeOf(p)));
@@ -1052,6 +1148,7 @@ class App {
         y = el === insp ? off.top : clamp((U.t + U.b) / 2 - h / 2, off.top, Math.max(off.top, off.bottom - h));
         x = edge === 'left' ? off.left : off.right - w;
         if (shown && !(el === insp && overlay)) { if (edge === 'left') off.left += w + GAP; else off.right -= w + GAP; }
+        if (shown && !(el === insp && overlay)) sides.push({ el, edge });
       } else if (p === rowOwner) {
         // In the row of the top bars, level with them: centred on the screen if it fits there, else between the bars.
         inRow = true;
@@ -1074,14 +1171,14 @@ class App {
       nv.style.left = Math.round(narrow ? 8 : off.right - w) + 'px';
       nv.style.top = Math.round(off.top) + 'px';
       nv.style.height = Math.max(200, Math.round(off.bottom - off.top)) + 'px';
-      if (!narrow) off.right -= w + GAP;
+      if (!narrow) { off.right -= w + GAP; sides.push({ el: nv, edge: 'right' }); }
     }
     // With Nova open, the selection bar centres in the room left of it.
     if (this.novaOpen && innerWidth > 640) root.style.setProperty('--selbar-x', Math.round((U.l + off.right) / 2) + 'px');
     else root.style.removeProperty('--selbar-x');
     // The oscilloscope: across the free width, above whatever lies at the bottom.
-    root.style.setProperty('--scope-l', Math.round(off.left) + 'px');
-    root.style.setProperty('--scope-r', Math.round(innerWidth - off.right) + 'px');
+    this.scopeRoom = { U, off, sides, GAP };
+    this.fitScopeSides();
     root.style.setProperty('--scope-b', Math.round(innerHeight - off.bottom) + 'px');
     const scope = this.settings.scope ? Math.round(this.scopeH || this.settings.scopeH) + 10 : 0;
     root.style.setProperty('--toast-b', Math.round(innerHeight - off.bottom + scope + 14) + 'px');
@@ -1392,6 +1489,7 @@ class App {
     this.editor.startPlacing(type);
     this.editor.placing.sticky = !!sticky;
     this.placingChanged();
+    if (d.dockTool || type === 'netlabel') return;         // (the dock's own tools say nothing: their button is lit)
     if (sticky) {
       const touch = matchMedia('(pointer: coarse)').matches;
       const tap = touch ? 'tap' : 'click';
@@ -1668,7 +1766,14 @@ class App {
     s.appendChild(list);
     this.liveRows = { wire: w, list };
     this.updateLive();
+    const id = 'w:' + this.pid(w.id);
+    this.actions(host, [
+      ['wave', this.scope.has(id, 'v') ? 'Remove V' : 'Scope V', () => this.scopeToggleWire(w, 'v')],
+      ['wave', this.scope.has(id, 'i') ? 'Remove I' : 'Scope I', () => this.scopeToggleWire(w, 'i')],
+    ]);
   }
+  /** A wire's voltage (its node's) or current on the oscilloscope. */
+  scopeToggleWire(w, kind) { this.scopeToggle({ id: w.id }, kind, 'w:'); }
   inspectPicture(host, p) {
     this.header(host, 'Picture', 'Drag to move · drag its corner to resize (Shift: freely)');
     const s = this.section(host);
@@ -1733,6 +1838,26 @@ class App {
     const dd = this.dropdown(opts.map((o) => ({ value: o, label: `${fmtSI(o, 's')}/div` })), this.scope.timeDiv, (v) => { this.scope.timeDiv = +v; this.scope.clear(); this.autosave(); });
     dd.id = 'scope-tdiv'; dd.title = 'Time per division';
     $('#scope-tdiv').replaceWith(dd);
+    // Scrolling over the screen steps the time per division (down: more time on screen).
+    let wheelAcc = 0;
+    $('#scope-canvas').addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const dy = e.deltaMode ? e.deltaY * 16 : e.deltaY, coarse = e.deltaMode !== 0 || Math.abs(dy) >= 50;
+      wheelAcc = coarse ? Math.sign(dy) : wheelAcc + dy / 60;
+      if (Math.abs(wheelAcc) < 1) return;
+      const step = Math.sign(wheelAcc); wheelAcc = 0;
+      const i = opts.reduce((b, o, k) => (Math.abs(Math.log(o / this.scope.timeDiv)) < Math.abs(Math.log(opts[b] / this.scope.timeDiv)) ? k : b), 0);
+      const v = opts[clamp(i + step, 0, opts.length - 1)];
+      if (v === this.scope.timeDiv) return;
+      this.scope.timeDiv = v; dd.setValue(v); this.scope.dirty = true; this.autosave();
+    }, { passive: false });
+    // Each trace in a band of its own, so they don't overlap.
+    const split = $('#scope-split');
+    split.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 7.5c2-3 4-3 6 0s4 3 6 0 4-3 6 0M3 16.5c2-3 4-3 6 0s4 3 6 0 4-3 6 0"/><path d="M3 12h18" stroke-dasharray="2 2.5"/></svg>';
+    const showSplit = () => split.setAttribute('aria-pressed', String(!!this.scope.split));
+    split.onclick = () => { this.scope.split = !this.scope.split; showSplit(); this.scope.dirty = true; this.autosave(); };
+    this.showScopeSplit = showSplit;
+    showSplit();
     $('#scope-freeze').innerHTML = ICONS.pause;
     $('#scope-freeze').onclick = () => {
       this.scope.frozen = !this.scope.frozen;
@@ -1751,6 +1876,7 @@ class App {
     const apply = () => {
       this.scopeH = Math.round(spring.value);
       document.documentElement.style.setProperty('--scope-h', `${this.scopeH}px`);
+      this.fitScopeSides();
       if (this.settings.scope && this.lay) {          // the board's free area and the messages make room for it
         const root = document.documentElement, base = parseFloat(root.style.getPropertyValue('--scope-b')) || 0;
         this.lay.bottom = base + this.scopeH + 10;
@@ -1801,8 +1927,8 @@ class App {
     this.scope.dirty = true;
     this.renderScopeChips();
   }
-  scopeToggle(c, kind) {
-    const id = this.pid(c.id);
+  scopeToggle(c, kind, pre = '') {
+    const id = pre + this.pid(c.id);
     const i = this.scope.traces.findIndex((t) => t.id === id && t.kind === kind);
     if (i >= 0) this.scope.remove(i);
     else { this.scope.add(id, kind); if (!this.settings.scope) this.toggleScope(true); }
@@ -1874,7 +2000,13 @@ class App {
       items.push({ label: this.scope.has(this.pid(target.id), 'i') ? 'Remove current from scope' : 'Scope current', action: () => this.scopeToggle(target, 'i') });
       items.push({ sep: true });
     }
-    if (target && TYPES[target.type].open) items.push({ label: 'Open sheet', key: '↵', action: () => TYPES[target.type].open(this, target) });
+    if (hit?.kind === 'wire') {
+      const wid = 'w:' + this.pid(hit.wire.id);
+      items.push({ label: this.scope.has(wid, 'v') ? 'Remove voltage from scope' : 'Scope voltage', action: () => this.scopeToggleWire(hit.wire, 'v') });
+      items.push({ label: this.scope.has(wid, 'i') ? 'Remove current from scope' : 'Scope current', action: () => this.scopeToggleWire(hit.wire, 'i') });
+      items.push({ sep: true });
+    }
+    if (target && TYPES[target.type].open) items.push({ label: TYPES[target.type].openLabel || 'Open sheet', key: '↵', action: () => TYPES[target.type].open(this, target) });
     if (target && TYPES[target.type].props.some((p) => !p.hidden)) items.push({ label: 'Edit values…', action: () => this.editComponent(target) });
     if (hit?.kind === 'pic') items.push({ label: hit.pic.locked ? 'Unlock picture' : 'Lock picture', action: () => { hit.pic.locked = !hit.pic.locked; if (hit.pic.locked) ed.sel.delete(hit.pic.id); this.commit(); this.selectionChanged(); } });
     if (has) {
@@ -1916,6 +2048,7 @@ class App {
   }
   closeSheet(sel) {
     $(sel).classList.remove('open');
+    if (sel === '#analysis') Instruments.panels.get('__analysis')?.close();
     this.sheetStack = (this.sheetStack || []).filter((s) => s !== sel);
     if (sel === '#confirm' && this.confirmDone) this.confirmDone(null);
   }
@@ -2061,7 +2194,7 @@ class App {
     for (const ex of EXAMPLES) {
       const tile = document.createElement('div'); tile.className = 'g-tile';
       const icon = document.createElement('button'); icon.className = 'g-icon'; icon.setAttribute('aria-label', 'Open: ' + ex.name);
-      icon.appendChild(this.previewCanvas(ex.build()));
+      icon.appendChild(this.previewCanvas(this.exampleData(ex)));
       const name = document.createElement('span'); name.className = 'g-name'; name.textContent = ex.name;
       const desc = document.createElement('span'); desc.className = 'g-desc'; desc.textContent = ex.desc || '';
       icon.onclick = () => { this.closeSheet('#examples'); this.loadExample(ex); };
@@ -2072,7 +2205,7 @@ class App {
   }
   loadExample(ex) {
     Live.stop();
-    this.setCircuit(ex.build(), { fit: false, history: 'step', doc: { title: ex.name, ref: null, fileHandle: null, saveTarget: 'gallery' } });
+    this.setCircuit(this.exampleData(ex), { fit: false, history: 'step', doc: { title: WB.l10n ? WB.l10n.t(ex.name) : ex.name, ref: null, fileHandle: null, saveTarget: 'gallery' } });
     this.markSaved();
     this.setRunning(true);
     requestAnimationFrame(() => this.editor.fit(true));
@@ -2208,7 +2341,7 @@ class App {
   /* Sharing makes the circuit live (as in Whiteboard, where the browser can): the same link both
      carries a copy of it and lets whoever opens it edit this one with you while it is open here. */
   async openShare() {
-    if (WB.p2p?.supported && !Live.on()) this.startLive();
+    if (WB.p2p?.supported && !Live.on()) this.startLive(null, { color: 0 });       // the one who starts it points in red
     else if (!WB.p2p?.supported) this.toast('This browser can’t share circuits live. The link opens a copy.');
     await this.renderShare();
     this.openSheet('#share');
@@ -2250,6 +2383,54 @@ class App {
     pill.classList.toggle('alone', !st.peers);
     $('#live-box').classList.toggle('alone', !st.peers);
     pill.title = text;
+  }
+  /* ---- Who is here (Whiteboard's people list) ----
+     The Live badge by the circuit's name opens a list of everyone on it, each with their pointer
+     colour and name. Tapping your own name lets you type a nickname, which the others see in the
+     list and by your laser pointer. It is kept on this device (Settings → Live boards shows it too). */
+  renderPeople() {
+    const list = $('#people-list');
+    list.textContent = '';
+    for (const p of Live.people()) {
+      const li = document.createElement('li');
+      const dot = document.createElement('i'); dot.style.background = p.color;
+      const name = document.createElement(p.me ? 'button' : 'span');
+      name.className = 'pp-name';
+      name.textContent = p.name || `Guest ${p.index + 1}`;
+      li.append(dot, name);
+      if (p.me) {
+        const you = document.createElement('small'); you.textContent = 'you' + (p.name ? '' : ' · tap to set your name');
+        li.append(you);
+        li.classList.add('me');
+        name.title = 'Set your name';
+        name.addEventListener('click', () => this.editNickname(name));
+      }
+      list.appendChild(li);
+    }
+  }
+  editNickname(name) {
+    const input = document.createElement('input');
+    input.className = 'field pp-edit'; input.maxLength = 24; input.value = Live.myName(); input.placeholder = 'Your name';
+    input.spellcheck = false; input.autocomplete = 'off';
+    name.replaceWith(input);
+    input.focus();
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      if (save) this.setNickname(input.value);
+      this.renderPeople();
+    };
+    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); });
+    input.addEventListener('blur', () => finish(true));
+  }
+  /** My name on live circuits: set from the people list or in Settings; both show the same one. */
+  setNickname(v) {
+    const name = String(v).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24);
+    this.settings.nick = name; this.saveSettings();
+    Live.setName(name);
+    const f = $('#nick');
+    if (f && document.activeElement !== f) f.value = name;
   }
   startLive(roomCode, opt) {
     if (!WB.p2p?.supported) { this.toast('This browser can’t share circuits live. The link opens a copy.'); return; }
@@ -2338,9 +2519,59 @@ class App {
       end: () => this.saveSettings(),
     });
     out.textContent = `${Math.round((Math.log10(s.currentSpeed) / 4) * 100)}%`;
-    const field = (id, key) => { const i = $(id); i.value = s[key] || ''; i.oninput = () => { s[key] = i.value.trim(); this.saveSettings(); if (key === 'nick') Live.hello(); }; i.onkeydown = (e) => e.stopPropagation(); };
-    field('#nick', 'nick'); field('#turn-url', 'turnUrl'); field('#turn-user', 'turnUser'); field('#turn-pass', 'turnPass');
+    // Drawing wires: holding still this long puts a corner down (all the way left: never).
+    const dw = $('#dwell');
+    dw.value = String((s.wireDwell || 0) / 1000);
+    dw.onchange = () => { const v = parseFloat(String(dw.value).replace(',', '.')); s.wireDwell = Number.isFinite(v) ? Math.round(clamp(v, 0, 10) * 1000) : 700; dw.value = String(s.wireDwell / 1000); this.saveSettings(); };
+    dw.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') dw.blur(); };
+    const field = (id, key) => { const i = $(id); i.value = s[key] || ''; i.oninput = () => { s[key] = i.value.trim(); this.saveSettings(); }; i.onkeydown = (e) => e.stopPropagation(); };
+    field('#turn-url', 'turnUrl'); field('#turn-user', 'turnUser'); field('#turn-pass', 'turnPass');
+    const nick = $('#nick');
+    nick.value = s.nick || '';
+    nick.onchange = () => this.setNickname(nick.value);
+    nick.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') nick.blur(); };
     this.initAi();
+    this.initLang();
+  }
+  /* Settings → Language (Whiteboard's): fourteen, each named in itself and in English; everything
+     about language shown in the language chosen and in English. */
+  initLang() {
+    const menu = $('#lang-menu'), btn = $('#lang-btn');
+    for (const [code, own, english] of WB.LANGS) {
+      const b = document.createElement('button');
+      b.className = 'mi'; b.dataset.lang = code; b.lang = code; b.setAttribute('role', 'menuitemradio');
+      const name = document.createElement('span');
+      name.textContent = own;
+      if (code !== 'en') { const e = document.createElement('i'); e.lang = 'en'; e.textContent = english; name.appendChild(e); }
+      b.appendChild(name);
+      menu.appendChild(b);
+    }
+    menu.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-lang]');
+      if (!b) return;
+      this.settings.lang = b.dataset.lang; this.saveSettings();
+      this.closeMenus();
+      this.applyLang();
+    });
+    btn.addEventListener('click', () => {
+      const open = !menu.classList.contains('open'), r = btn.getBoundingClientRect();
+      this.closeMenus();
+      if (!open) return;
+      menu.classList.add('open');
+      btn.setAttribute('aria-expanded', 'true');
+      menu.style.left = clamp(r.right - menu.offsetWidth, 8, Math.max(8, innerWidth - menu.offsetWidth - 8)) + 'px';
+      menu.style.top = clamp(r.bottom + 8, 8, Math.max(8, innerHeight - menu.offsetHeight - 12)) + 'px';
+    });
+    this.applyLang();
+  }
+  applyLang() {
+    const code = WB.l10n.set(this.settings.lang || WB.systemLang()), cur = WB.LANGS.find((l) => l[0] === code) || WB.LANGS[2], en = code === 'en';
+    const word = WB.l10n.t('Language');
+    $('#lang-title').textContent = $('#lbl-lang').textContent = en ? 'Language' : `${word} · Language`;
+    $('#lang-btn').textContent = en ? 'English' : `${cur[1]} · ${cur[2]}`;
+    for (const b of document.querySelectorAll('#lang-menu .mi')) b.setAttribute('aria-checked', String(b.dataset.lang === code));
+    if (this.editor) { this.drawPaletteIcons?.(); this.editor.dirty = true; }
+    if (this.scope) this.scope.dirty = true;
   }
   openSettings() {
     const s = this.settings;
@@ -2445,6 +2676,7 @@ class App {
         if (top) { this.closeSheet(top); return; }
         if (document.querySelector('.menu.open')) { this.closeMenus(); return; }
         if (ed.placing) ed.cancelPlacing();
+        else if (ed.route) ed.endRoute();
         else if (ed.drag) ed.abandon();
         else if (ed.pinSel) { ed.pinSel = null; ed.dirty = true; }
         else if (ed.sel.size) { ed.sel.clear(); this.selectionChanged(); }
@@ -2513,7 +2745,7 @@ class App {
       if (!ed.spaceDown) return;
       ed.spaceDown = false;
       ed.cv.classList.remove('panning');
-      if (!this.spaceUsed && !this.sheetOpen()) this.setRunning(!this.running);   // a tap of Space runs or pauses; held, it moves the board
+      if (!this.spaceUsed && !this.sheetOpen()) this.runPressed();   // a tap of Space runs or pauses; held, it moves the board
     });
     window.addEventListener('blur', () => { this.editor.spaceDown = false; this.editor.cv.classList.remove('panning'); });
     // Pasting: a picture from the clipboard goes onto the board; anything else is Circuit Lab's own clipboard.
@@ -2669,7 +2901,7 @@ class App {
     let data = null, refPath = null;
     const saved = await Store.kv.get('autosave');
     if (saved && saved.file && Array.isArray(saved.file.components)) { data = saved.file; refPath = saved.refPath || null; this.unsaved = !!saved.unsaved; }
-    if (!data) { data = EXAMPLES[0].build(); data.title = EXAMPLES[0].name; }
+    if (!data) data = this.exampleData(EXAMPLES[0]);
     this.setCircuit(data, { fit: false });
     if (refPath && WB.gallery.restoreRef) await WB.gallery.restoreRef(refPath);
     this.showTitle();
@@ -2690,6 +2922,16 @@ class App {
       nickname: () => this.settings.nick || '',
       turn: () => ({ url: this.settings.turnUrl, user: this.settings.turnUser, pass: this.settings.turnPass }),
       redraw: () => { this.editor.dirty = true; },
+      pointer: (id, p) => this.editor.remotePointer(id, p),
+      peopleChanged: () => { this.refreshLive(); if ($('#people-menu').classList.contains('open')) this.renderPeople(); },
+      /* Someone else took hold of these: they can't stay selected here. */
+      unselect: (ids) => {
+        let n = 0;
+        for (const id of ids) if (this.editor.sel.delete(id)) n++;
+        if (n) { this.selectionChanged(); this.refreshInspector(); }
+      },
+      /* Someone else got hold of what I was working on at the same moment: they keep it. */
+      yieldHold: () => { this.editor.yieldHold(); this.toast('Someone else is working on that'); },
       joined: () => { this.editor.fit(true); this.toast('Joined: you’re editing together'); },
     });
     const toast = (t, a, f, ms) => this.toast(t, a, f, ms);
@@ -2794,9 +3036,10 @@ class App {
     this.refreshInspector();
     this.autosave();
   }
-  livePointer(at) { if (Live.on()) Live.pointer(at); }
-  peers() { return Live.on() ? Live.people() : []; }
-  peersMoving() { return false; }
+  /** My laser pointer on a live circuit (in grid units on the sheet shown here; null: put away). */
+  livePointer(at) { if (Live.on()) Live.pointer(at && { x: at[0], y: at[1], sheet: this.sheetPath() }); }
+  /** The sheet shown here, as a path of block ids ('' at the top). */
+  sheetPath() { return this.stack.map((e) => e.comp.id).join('/'); }
 
   /* ================= feedback ================= */
 

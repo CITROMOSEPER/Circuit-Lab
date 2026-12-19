@@ -173,6 +173,7 @@ class Editor {
     const comps = this.app.circuit.components;
     let best = null, bd = r;
     for (let i = comps.length - 1; i >= 0; i--) {
+      if (Live.heldByOther(comps[i].id)) continue;      // (someone else is working on it)
       const tp = termPos(comps[i]);
       for (let k = 0; k < tp.length; k++) {
         const d = Math.hypot(tp[k][0] - wx, tp[k][1] - wy);
@@ -186,6 +187,7 @@ class Editor {
     const pad = touch ? Math.max(0.25, 6 / this.scale) : 0.25;
     for (let i = comps.length - 1; i >= 0; i--) {
       const c = comps[i];
+      if (Live.heldByOther(c.id)) continue;
       const [lx, ly] = toLocal(c, wx, wy);
       const b = boxOf(c);
       if (lx >= b[0] - pad && lx <= b[2] + pad && ly >= b[1] - pad && ly <= b[3] + pad) return c;
@@ -197,7 +199,7 @@ class Editor {
     const ws = this.app.circuit.wires;
     for (let i = ws.length - 1; i >= 0; i--) {
       const w = ws[i];
-      if (distToSeg(wx, wy, w.x1, w.y1, w.x2, w.y2) < r) return w;
+      if (!Live.heldByOther(w.id) && distToSeg(wx, wy, w.x1, w.y1, w.x2, w.y2) < r) return w;
     }
     return null;
   }
@@ -206,6 +208,7 @@ class Editor {
     const ws = this.app.circuit.wires;
     for (let i = ws.length - 1; i >= 0; i--) {
       const w = ws[i];
+      if (Live.heldByOther(w.id)) continue;
       if (Math.hypot(w.x1 - wx, w.y1 - wy) < r) return { w, end: 1, x: w.x1, y: w.y1 };
       if (Math.hypot(w.x2 - wx, w.y2 - wy) < r) return { w, end: 2, x: w.x2, y: w.y2 };
     }
@@ -215,7 +218,7 @@ class Editor {
     const ps = this.app.circuit.pictures || [];
     for (let i = ps.length - 1; i >= 0; i--) {
       const p = ps[i];
-      if ((withLocked || !p.locked) && wx >= p.x && wx <= p.x + p.w && wy >= p.y && wy <= p.y + p.h) return p;
+      if ((withLocked || !p.locked) && !Live.heldByOther(p.id) && wx >= p.x && wx <= p.x + p.w && wy >= p.y && wy <= p.y + p.h) return p;
     }
     return null;
   }
@@ -257,7 +260,6 @@ class Editor {
       if (e.pointerType === 'touch') return;
       this.mouse.inside = false; this.hover = null; this.dirty = true;
       this.laserOff();
-      this.app.livePointer?.(null);
     });
     cv.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') this.mouse.inside = true; });
     cv.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
@@ -277,7 +279,7 @@ class Editor {
 
     if (e.pointerType === 'touch') {
       if (this.penDown || now - this.lastPen < 400) return;   // the hand resting while a stylus writes
-      this.touches.set(e.pointerId, { x: sx, y: sy, sx, sy });
+      this.touches.set(e.pointerId, { x: sx, y: sy, sx, sy, t: now });
       const n = this.touches.size;
       const down = { x: sx, y: sy, t: now, size: Math.max(e.width || 0, e.height || 0) };
       if (n === 1) {
@@ -290,6 +292,10 @@ class Editor {
       // A second finger tapping while the first drags parts: rotate them.
       if (n === 2 && d && d.kind === 'move' && d.moved && d.touch) { d.rotTap = { id: e.pointerId, t: now, x: sx, y: sy }; if (this.tap) this.tap.moved = true; return; }
       if (d && d.kind === 'pinch') return;                      // a third finger: the first two keep the pinch
+      // A finger resting still while another taps: that tap toggles what it lands on (like Ctrl and a click).
+      const first = [...this.touches].find(([id]) => id !== e.pointerId);
+      this.fingerTap = n === 2 && first && now - first[1].t > TAP_TOGETHER && Math.hypot(first[1].x - first[1].sx, first[1].y - first[1].sy) < 12 && this.tool === 'select' && !this.placing && !this.route
+        ? { id: e.pointerId, t: now, sx, sy, anchor: first[0], ax: first[1].x, ay: first[1].y } : null;
       this.abandon();
       this.beginPinch();
       return;
@@ -299,6 +305,7 @@ class Editor {
     if (e.pointerType === 'pen') { this.penDown = true; this.lastPen = now; }
     if (this.drag) return;
     if (e.button === 2 && this.placing) { this.cancelPlacing(); return; }      // a right click stops putting parts down
+    if (e.button === 2 && this.route) { this.endRoute(); return; }            // …and a wire under way
     if (e.button === 1 || e.button === 2 || this.spaceDown || this.tool === 'hand') {
       if (this.spaceDown) this.app.spaceUsed = true;
       this.drag = { kind: 'pan', id: e.pointerId, sx, sy, ox: this.ox, oy: this.oy, hist: [[sx, sy, e.timeStamp]], moved: false, button: e.button };
@@ -317,11 +324,24 @@ class Editor {
     const base = { id: e.pointerId, sx, sy, wx, wy, moved: false, shift: e.shiftKey, touch, ptype, t0: performance.now() };
 
     if (this.placing) {
-      if (touch) { this.drag = { ...base, kind: 'place' }; this.mouse.inside = true; this.ghostTo(wx, wy); return; }
+      if (touch || ptype === 'pen') {
+        this.drag = { ...base, kind: 'place' }; this.mouse.inside = true; this.ghostTo(wx, wy);
+        // pressing and holding still: stop putting parts down (as a right click does)
+        clearTimeout(this.holdT);
+        this.holdT = setTimeout(() => {
+          const d = this.drag;
+          if (!d || d.id !== base.id || d.kind !== 'place' || d.moved) return;
+          try { navigator.vibrate?.(12); } catch { /* ignore */ }
+          this.drag = null;
+          this.cancelPlacing();
+        }, LONG_PRESS);
+        return;
+      }
       this.ghostTo(wx, wy);
       this.app.placeFromGhost(e.shiftKey);
       return;
     }
+    if (this.route) { this.routeClick(base, wx, wy, touch); return; }
     if (this.pinSel) { this.pinSel = null; this.dirty = true; }      // (a press anywhere else lets go of a selected pin)
     if (this.tool === 'laser') { this.drag = { ...base, kind: 'laser' }; this.laserAt(e.clientX, e.clientY); return; }   // the laser only points
     if (this.tool === 'hand' && touch) { this.startPan(base, true); return; }
@@ -363,8 +383,8 @@ class Editor {
     if (comp) {
       const def = TYPES[comp.type];
       const wasSel = this.sel.has(comp.id), ids = this.app.withGroups(new Set([comp.id]));
-      if (e.shiftKey || e.ctrlKey || e.metaKey) { for (const id of ids) wasSel ? this.sel.delete(id) : this.sel.add(id); }
-      else if (!wasSel) this.sel = new Set(ids);
+      if (e.shiftKey || e.ctrlKey || e.metaKey) { this.toggleAt(sx, sy); return; }      // with Ctrl (or Shift): only in or out of the selection
+      if (!wasSel) this.sel = new Set(ids);
       this.app.selectionChanged();
       if (def.interactive && def.interact(comp, 'down')) this.app.live(true);
       this.drag = { ...base, kind: 'move', target: comp, wasSel };
@@ -380,16 +400,16 @@ class Editor {
     const item = wire || pic;
     if (item) {
       const wasSel = this.sel.has(item.id), ids = this.app.withGroups(new Set([item.id]));
-      if (e.shiftKey || e.ctrlKey || e.metaKey) { for (const id of ids) wasSel ? this.sel.delete(id) : this.sel.add(id); }
-      else if (!wasSel) this.sel = new Set(ids);
+      if (e.shiftKey || e.ctrlKey || e.metaKey) { this.toggleAt(sx, sy); return; }
+      if (!wasSel) this.sel = new Set(ids);
       this.app.selectionChanged();
       this.drag = { ...base, kind: 'move', target: item, wasSel };
       if (touch) this.armHold(base, wire ? { kind: 'wire', wire } : { kind: 'pic', pic });
       return;
     }
-    if (touch) { this.startPan(base, true); this.armHold(base, null); return; }
     if (!(e.shiftKey || e.ctrlKey || e.metaKey) && this.sel.size) { this.sel.clear(); this.app.selectionChanged(); }
     this.drag = { ...base, kind: 'box', x1: wx, y1: wy, x2: wx, y2: wy, base: new Set(this.sel) };
+    if (touch || ptype === 'pen') this.armHold(base, null);        // a finger drags a selection box, as the mouse does; held still, the board's menu
   }
 
   startPan(base, tapClear) {
@@ -412,10 +432,11 @@ class Editor {
           return;
         }
         if (d.kind === 'wire') { d.held = true; return; }  // hold on a terminal: still a wire, but its menu if it never moves
-      } else if (d.kind === 'pan') {
-        this.cv.classList.remove('panning');
-        this.drag = { ...base, kind: 'box', x1: base.wx, y1: base.wy, x2: base.wx, y2: base.wy, base: new Set(this.sel), held: true, moved: false };
+      } else if (d.kind === 'box') {
+        this.drag = null;
         this.dirty = true;
+        const r = this.cv.getBoundingClientRect();
+        this.app.contextMenu(base.sx + r.left, base.sy + r.top, null, [base.wx, base.wy]);
       }
     }, LONG_PRESS);
   }
@@ -427,6 +448,7 @@ class Editor {
     if (d.kind === 'move' && d.moved) { this.res.x.set(0); this.res.y.set(0); this.app.commit(); }
     if (d.kind === 'endpoint') { this.app.cleanupWires(); this.app.commit(); }
     if (d.kind === 'resize') this.app.commit();
+    if (d.holding) Live.release();
     this.drag = null;
     this.cv.classList.remove('panning');
     this.dirty = true;
@@ -478,13 +500,13 @@ class Editor {
       this.mouse.sx = sx; this.mouse.sy = sy; this.mouse.inside = true;
     }
     const [wx, wy] = this.toWorld(sx, sy);
-    if (e.isPrimary) this.app.livePointer?.([wx, wy]);
     const d = this.drag;
     this.dirty = true;
 
     if (!d) {
       if (e.pointerType === 'touch') return;
       if (this.tool === 'laser') { this.laserAt(e.clientX, e.clientY); return; }
+      if (this.route) { this.aimWire(this.route, wx, wy, false); this.armDwell(sx, sy); this.updateHover(wx, wy, e.pointerType === 'pen'); return; }
       if (this.placing) this.ghostTo(wx, wy);
       this.updateHover(wx, wy, e.pointerType === 'pen');
       return;
@@ -495,6 +517,8 @@ class Editor {
       d.moved = true;
       clearTimeout(this.holdT);
       if (d.kind === 'move') this.beginMove(d);
+      else if (!this.holdFor(d)) return;
+      if (!this.drag) return;                    // (someone else is working on it)
     }
 
     switch (d.kind) {
@@ -522,11 +546,8 @@ class Editor {
         break;
       }
       case 'wire': {
-        const t = this.hitTerminal(wx, wy, d.touch);
-        const [x1, y1] = t ? [t.x, t.y] : clampPoint(this.app.circuit.board, Math.round(wx), Math.round(wy));
-        d.x1 = x1; d.y1 = y1;
-        if (x1 === d.x0 && y1 === d.y0) d.dir = null;
-        else if (!d.dir) d.dir = Math.abs(wx - d.x0) >= Math.abs(wy - d.y0) ? 'h' : 'v';
+        this.aimWire(d, wx, wy, d.touch);
+        if (d.moved) this.armDwell(sx, sy);
         break;
       }
       case 'endpoint': {
@@ -549,6 +570,7 @@ class Editor {
         // 1:1 tracking: the residual sub-grid offset follows the pointer exactly
         const cl = confined(this.app.circuit.board);
         this.res.x.set(cl ? 0 : clamp(rx - dx, -0.5, 0.5)); this.res.y.set(cl ? 0 : clamp(ry - dy, -0.5, 0.5));
+        Live.moveHeld(dx + this.res.x.value, dy + this.res.y.value);     // (the others see it glide along)
         break;
       }
       case 'sheetsize': {
@@ -579,8 +601,20 @@ class Editor {
     const now = performance.now();
     if (e.pointerType === 'pen') { this.penDown = false; this.lastPen = now; }
     if (e.pointerType === 'touch') {
+      const tt = this.touches.get(e.pointerId);
       if (!this.touches.delete(e.pointerId)) return;
       if (this.tap) this.tap.ups.push(now);
+      const ft = this.fingerTap;
+      if (ft && ft.id === e.pointerId) {
+        this.fingerTap = null;
+        const a = this.touches.get(ft.anchor);
+        if (!cancelled && a && now - ft.t < 450 && Math.hypot(tt.x - ft.sx, tt.y - ft.sy) < 12 && Math.hypot(a.x - ft.ax, a.y - ft.ay) < 12) {
+          if (this.tap) this.tap.dirty = true;                    // (not a two-finger tap: no undo)
+          this.toggleAt(ft.sx, ft.sy, true);
+          this.drag = { kind: 'anchor', id: ft.anchor, touch: true };   // the resting finger: more taps toggle more
+          return;
+        }
+      }
       const d = this.drag;
       if (d?.rotTap && d.rotTap.id === e.pointerId) {
         if (!cancelled && now - d.rotTap.t < 400) this.rotateDuring(d);
@@ -604,6 +638,10 @@ class Editor {
   }
 
   endDrag(e, cancelled) {
+    const d = this.drag;
+    try { this.endDragHere(e, cancelled); } finally { if (d && d.holding) Live.release(); }
+  }
+  endDragHere(e, cancelled) {
     clearTimeout(this.holdT);
     const d = this.drag;
     this.drag = null;
@@ -613,6 +651,9 @@ class Editor {
     const tapped = !cancelled && !d.moved && Math.hypot(ux - d.sx, uy - d.sy) < (d.touch ? 10 : 4);
 
     switch (d.kind) {
+      case 'anchor':
+      case 'swallow':
+        return;
       case 'laser':
         if (d.touch) this.laserOff();
         return;
@@ -652,7 +693,14 @@ class Editor {
         return;
       }
       case 'wire': {
-        if (d.dir && !cancelled) { this.app.addWires(this.wireSegs(d)); return; }
+        clearTimeout(this.dwellT);
+        if (d.dir && !cancelled) {
+          const joint = this.isJoint(d.x1, d.y1);
+          this.app.addWires(this.wireSegs(d));
+          if (d.route && !joint) this.startRoute(d.x1, d.y1, d.touch);        // pulled on while routing: it goes on from there
+          return;
+        }
+        if (d.route && !cancelled) { this.startRoute(d.x0, d.y0, d.touch); return; }        // let go where it was pressed (or at its last corner): it follows the pointer from there
         if (tapped && d.held) {
           const [wx, wy] = this.toWorld(d.sx, d.sy);
           this.app.contextMenu(e.clientX, e.clientY, this.hitAt(wx, wy, true));
@@ -662,21 +710,10 @@ class Editor {
           // a tap on a terminal: select its part (and allow a double tap to edit it)
           const [wx, wy] = this.toWorld(d.sx, d.sy);
           const t = this.hitTerminal(wx, wy, d.touch);
-          if (t && this.tool !== 'wire' && t.comp.sheet) {          // a sheet block's pin end: that pin, on its own
-            const pin = t.comp.sheet.pins[t.k];
-            if (pin) {
-              if (this.pinSel && this.pinSel.comp === t.comp && this.pinSel.id === pin.id && this.secondTap(d)) { this.app.renameSheetPin(t.comp, pin.id); return; }
-              this.secondTap(d);
-              this.pinSel = { comp: t.comp, id: pin.id };
-              if (!this.sel.has(t.comp.id)) this.sel = this.app.withGroups(new Set([t.comp.id]));
-              this.app.selectionChanged();
-              return;
-            }
-          }
-          if (t && this.tool !== 'wire') {
-            if (this.doubleTap(d, wx, wy, t.comp)) return;
-            if (!this.sel.has(t.comp.id)) { this.sel = this.app.withGroups(new Set([t.comp.id])); this.app.selectionChanged(); }
-          }
+          // A click on a connection point (or anywhere, with the wire tool): a wire starts there. It follows
+          // the pointer; each click puts a corner down and it goes on from there, until it reaches a
+          // connection (or the same spot is clicked twice, or Esc, or a right click).
+          if (t || this.tool === 'wire') this.startRoute(d.x0, d.y0, d.touch);
         }
         return;
       }
@@ -817,6 +854,7 @@ class Editor {
   /* ---------------- placing (parts and stickers) ---------------- */
 
   startPlacing(type) {
+    if (this.route) this.endRoute();
     const d = TYPES[type];
     this.app.setTool('select');
     this.placing = { type, x: 0, y: 0, rot: d.defRot || 0, flip: false, props: defaultProps(type) };
@@ -867,6 +905,72 @@ class Editor {
 
   /* ---------------- edit operations ---------------- */
 
+  /* ---------------- drawing wires by clicks ---------------- */
+  /** Where a wire being drawn goes now: to the terminal under the pointer, or the nearest grid point. */
+  aimWire(w, wx, wy, touch) {
+    const t = this.hitTerminal(wx, wy, touch);
+    const [x1, y1] = t ? [t.x, t.y] : clampPoint(this.app.circuit.board, Math.round(wx), Math.round(wy));
+    w.x1 = x1; w.y1 = y1;
+    if (x1 === w.x0 && y1 === w.y0) w.dir = null;
+    else if (!w.dir) w.dir = Math.abs(wx - w.x0) >= Math.abs(wy - w.y0) ? 'h' : 'v';
+    this.dirty = true;
+  }
+  startRoute(x, y, touch) {
+    this.route = { x0: x, y0: y, x1: x, y1: y, dir: null, touch: !!touch };
+    this.cv.style.cursor = 'crosshair';
+    this.dirty = true;
+    if (!this.app.routeTold) {
+      this.app.routeTold = true;
+      this.app.toast(touch ? 'Tap to put a corner down · tap a connection to finish · hold still for a corner' : 'Click to put a corner down · click a connection or the same spot again to finish · Esc stops', null, null, 4500);
+    }
+  }
+  endRoute() { this.route = null; clearTimeout(this.dwellT); this.dirty = true; this.app.setCursor?.(); }
+  /** Is there something to connect to at this grid point (a terminal, a wire's end or a wire running through)? */
+  isJoint(x, y) {
+    const c = this.app.circuit;
+    for (const comp of c.components) for (const [tx, ty] of termPos(comp)) if (tx === x && ty === y) return true;
+    for (const w of c.wires) if ((w.x1 === x && w.y1 === y) || (w.x2 === x && w.y2 === y) || distToSeg(x, y, w.x1, w.y1, w.x2, w.y2) < 1e-9) return true;
+    return false;
+  }
+  /** A press while a wire is under way: it goes to here (and on, unless here is a connection). */
+  routeClick(base, wx, wy, touch) {
+    const r = this.route, t = this.hitTerminal(wx, wy, touch);
+    const [x, y] = t ? [t.x, t.y] : clampPoint(this.app.circuit.board, Math.round(wx), Math.round(wy));
+    clearTimeout(this.dwellT);
+    if (x === r.x0 && y === r.y0) { this.endRoute(); this.drag = { ...base, kind: 'swallow' }; return; }   // the same spot again: done
+    this.aimWire(r, wx, wy, touch);
+    r.x1 = x; r.y1 = y;
+    if (!r.dir) r.dir = Math.abs(x - r.x0) >= Math.abs(y - r.y0) ? 'h' : 'v';
+    const joint = this.isJoint(x, y);
+    this.app.addWires(this.wireSegs(r));
+    this.route = null;
+    if (joint) { this.drag = { ...base, kind: 'swallow' }; this.dirty = true; this.app.setCursor?.(); return; }
+    // still held: the press may pull the wire on from here; let go without moving: it follows the pointer from here
+    this.drag = { ...base, kind: 'wire', x0: x, y0: y, x1: x, y1: y, dir: null, route: true };
+  }
+  /* Holding still for a moment while drawing a wire (Settings: Wire corner after a pause) puts a corner
+     down there, and the wire goes on from it: no need to click or lift the finger. */
+  armDwell(sx, sy) {
+    const ms = this.app.settings.wireDwell;
+    const a = this.dwellAt;
+    if (a && Math.hypot(sx - a.x, sy - a.y) < 5) return;
+    this.dwellAt = { x: sx, y: sy };
+    clearTimeout(this.dwellT);
+    if (ms > 0) this.dwellT = setTimeout(() => this.dwellCorner(), ms);
+  }
+  dwellCorner() {
+    this.dwellAt = null;
+    const d = this.drag?.kind === 'wire' ? this.drag : this.route;
+    if (!d || !d.dir) return;
+    const joint = this.isJoint(d.x1, d.y1);
+    this.app.addWires(this.wireSegs(d));
+    try { navigator.vibrate?.(10); } catch { /* ignore */ }
+    this.cornerPulse = { x: d.x1, y: d.y1, t: performance.now() };
+    if (d === this.route && joint) { this.endRoute(); return; }
+    d.x0 = d.x1; d.y0 = d.y1; d.dir = null; d.dwelt = true;
+    this.dirty = true;
+  }
+
   wireSegs(d) {
     const { x0, y0, x1, y1 } = d;
     const mid = d.dir === 'h' ? [x1, y0] : [x0, y1];
@@ -898,6 +1002,13 @@ class Editor {
     d.dx = 0; d.dy = 0;
     d.snap = !comps.length && !wires.length ? 0.25 : 1;
     d.box = this.boundsOfMove(d);
+    // On a live circuit what moves is mine until I let go: nobody else can take it meanwhile.
+    if (!Live.holdMove([...comps, ...wires, ...pics].map((o) => o.id), ends.map((o) => o.w.id))) {
+      this.drag = null;
+      this.app.toast('Someone else is working on that');
+      return;
+    }
+    d.holding = true;
     this.moving = { comps: new Set(comps.map((c) => c.id)), wires: new Set(wires.map((w) => w.id)), pics: new Set(pics.map((p) => p.id)), ends: new Map(ends.map((o) => [o.w.id, o])) };
   }
 
@@ -919,19 +1030,53 @@ class Editor {
     }
   }
 
+  /* A gesture that changes one thing (a wire's end, a picture's or a sheet's size, a sheet pin):
+     that thing is mine while it lasts. False (and the gesture ends) if someone else has it. */
+  holdFor(d) {
+    const id = d.kind === 'endpoint' ? d.w.id : d.kind === 'resize' ? d.pic.id : d.kind === 'pin' || d.kind === 'sheetsize' ? d.comp.id : null;
+    if (!id) return true;
+    if (!Live.hold([id])) { this.drag = null; this.app.toast('Someone else is working on that'); return false; }
+    d.holding = true;
+    return true;
+  }
+  /* Someone else took what I was moving at the same moment: they keep it, and it goes back. */
+  yieldHold() {
+    const d = this.drag;
+    if (!d) return;
+    if (d.kind === 'move' && d.comps) { this.applyMove(d, 0, 0); this.res.x.set(0); this.res.y.set(0); this.moving = null; }
+    this.drag = null;
+    this.app.recompile();
+    this.dirty = true;
+  }
+
+  /** Toggle what lies at a screen point in or out of the selection (Ctrl or Shift and a click; a tap while another finger rests). */
+  toggleAt(sx, sy, touch) {
+    const [wx, wy] = this.toWorld(sx, sy);
+    const c = this.hitComp(wx, wy, touch), w = !c && this.hitWire(wx, wy, touch), p = !c && !w && this.hitPicture(wx, wy);
+    const o = c || w || p;
+    if (!o) return;
+    const ids = this.app.withGroups(new Set([o.id])), on = this.sel.has(o.id);
+    for (const id of ids) on ? this.sel.delete(id) : this.sel.add(id);
+    try { if (touch) navigator.vibrate?.(8); } catch { /* ignore */ }
+    this.app.selectionChanged();
+    this.dirty = true;
+  }
+
   boxSelect(d) {
     const x1 = Math.min(d.x1, d.x2), x2 = Math.max(d.x1, d.x2), y1 = Math.min(d.y1, d.y2), y2 = Math.max(d.y1, d.y2);
     const inside = (x, y) => x >= x1 && x <= x2 && y >= y1 && y <= y2;
     this.sel = new Set(d.base);
     for (const c of this.app.circuit.components) {
+      if (Live.heldByOther(c.id)) continue;
       const b = worldBox(c);
       if (b[0] <= x2 && b[2] >= x1 && b[1] <= y2 && b[3] >= y1) this.sel.add(c.id);
     }
     for (const w of this.app.circuit.wires) {
+      if (Live.heldByOther(w.id)) continue;
       if (inside(w.x1, w.y1) || inside(w.x2, w.y2) || inside((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2)) this.sel.add(w.id);
     }
     for (const p of this.app.circuit.pictures || []) {
-      if (!p.locked && p.x >= x1 && p.x + p.w <= x2 && p.y >= y1 && p.y + p.h <= y2) this.sel.add(p.id);
+      if (!p.locked && !Live.heldByOther(p.id) && p.x >= x1 && p.x + p.w <= x2 && p.y >= y1 && p.y + p.h <= y2) this.sel.add(p.id);
     }
     this.sel = this.app.withGroups(this.sel);
   }
@@ -1091,15 +1236,80 @@ class Editor {
       if (a || b) anim = true;
       else if (this.moving && !this.drag) this.moving = null;
     }
-    if (this.laser.trail.length) anim = true;
-    if (anim || this.app.running || this.dirty || this.app.peersMoving?.()) this.render(dt);
+    if (this.laser.trail.length || this.pointersBusy) anim = true;
+    if (anim || this.app.running || this.dirty) this.render(dt);
     this.dirty = false;
   }
 
   render(dt) {
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.renderScene(this.ctx, { dpr: this.dpr, W: this.W, H: this.H, dt, running: this.app.running, live: true });
-    if (this.laser.trail.length) this.drawLaser(performance.now());
+    const back = this.shiftPeerMoves();
+    try { this.renderScene(this.ctx, { dpr: this.dpr, W: this.W, H: this.H, dt, running: this.app.running, live: true }); }
+    finally { for (const [o, was] of back) Object.assign(o, was); }
+    const now = performance.now();
+    if (this.laser.trail.length) this.drawLaser(now);
+    this.drawPointers(now);
+  }
+
+  /* What others are moving on a live circuit is shown where their move has got to (it glides, see
+     js/live.js), only for this frame: the circuit itself changes when they let go. Wires whose ends
+     sit on what moves stretch along, as they do for the one moving it. Returns what to put back. */
+  shiftPeerMoves() {
+    const back = [];
+    if (!Live.on()) return back;
+    const c = this.app.circuit;
+    for (const h of Live.held()) {
+      if (!h.dx && !h.dy) continue;
+      const comps = c.components.filter((o) => h.ids.has(o.id) && !h.ends.has(o.id));
+      const wires = c.wires.filter((o) => h.ids.has(o.id) && !h.ends.has(o.id));
+      const pics = (c.pictures || []).filter((o) => h.ids.has(o.id));
+      const pts = new Set();
+      for (const o of comps) for (const [x, y] of termPos(o)) pts.add(x + ',' + y);
+      for (const w of wires) { pts.add(w.x1 + ',' + w.y1); pts.add(w.x2 + ',' + w.y2); }
+      for (const w of c.wires) {
+        if (!h.ends.has(w.id)) continue;
+        const a = pts.has(w.x1 + ',' + w.y1), b = pts.has(w.x2 + ',' + w.y2);
+        if (!a && !b) continue;
+        back.push([w, { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }]);
+        if (a) { w.x1 += h.dx; w.y1 += h.dy; }
+        if (b) { w.x2 += h.dx; w.y2 += h.dy; }
+      }
+      for (const o of comps) { back.push([o, { x: o.x, y: o.y }]); o.x += h.dx; o.y += h.dy; }
+      for (const w of wires) { back.push([w, { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }]); w.x1 += h.dx; w.y1 += h.dy; w.x2 += h.dx; w.y2 += h.dy; }
+      for (const o of pics) { back.push([o, { x: o.x, y: o.y }]); o.x += h.dx; o.y += h.dy; }
+    }
+    return back;
+  }
+  /* What others are working on (moving, reshaping, resizing): a dashed frame in their colour, with their name. */
+  drawHeld(ctx) {
+    if (!Live.on()) return;
+    const c = this.app.circuit, s = this.scale, held = Live.held();
+    if (!held.length) return;
+    ctx.save();
+    ctx.setTransform(this.dpr * s, 0, 0, this.dpr * s, this.dpr * this.ox, this.dpr * this.oy);
+    for (const h of held) {
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      const grow = (b) => { x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); };
+      for (const o of c.components) if (h.ids.has(o.id)) grow(worldBox(o));
+      for (const w of c.wires) if (h.ids.has(w.id) && !h.ends.has(w.id)) grow([Math.min(w.x1, w.x2), Math.min(w.y1, w.y2), Math.max(w.x1, w.x2), Math.max(w.y1, w.y2)]);
+      for (const p of c.pictures || []) if (h.ids.has(p.id)) grow([p.x, p.y, p.x + p.w, p.y + p.h]);
+      if (!Number.isFinite(x1)) continue;
+      const pad = 0.45;
+      ctx.save();
+      ctx.setLineDash([7 / s, 5 / s]); ctx.strokeStyle = h.color; ctx.lineWidth = 2 / s;
+      ctx.beginPath(); ctx.roundRect(x1 - pad, y1 - pad, x2 - x1 + 2 * pad, y2 - y1 + 2 * pad, 6 / s); ctx.stroke();
+      if (h.name) {
+        ctx.setLineDash([]);
+        ctx.font = `600 ${12 / s}px ${FONT}`;
+        const w = ctx.measureText(h.name).width + 14 / s, hh = 20 / s, bx = x1 - pad, by = y1 - pad - hh - 4 / s;
+        ctx.fillStyle = h.color;
+        ctx.beginPath(); ctx.roundRect(bx, by, w, hh, 7 / s); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(h.name, bx + 7 / s, by + hh / 2);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   /* ---------------- laser pointer (Whiteboard's) ----------------
@@ -1109,17 +1319,20 @@ class Editor {
     const el = this.laser.el;
     el.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
     el.classList.add('on');
+    if (Live.on()) el.style.setProperty('--lc', Live.myColor()); else el.style.removeProperty('--lc');
     const r = this.cv.getBoundingClientRect(), x = cx - r.left, y = cy - r.top, t = performance.now(), l = this.laser.trail[this.laser.trail.length - 1];
     if (!l || l.x !== x || l.y !== y) this.laser.trail.push({ x, y, t });
+    this.app.livePointer?.(this.toWorld(x, y));
     this.dirty = true;
   }
-  laserOff() { this.laser.el.classList.remove('on'); }
+  laserOff() { this.laser.el.classList.remove('on'); this.app.livePointer?.(null); }
+  myLaserColor() { return Live.on() ? Live.myColor() : '#ff2a2a'; }
   /* The streak: one tapered ribbon, narrow and old at the tail, widest at the dot. */
-  drawLaser(now, T = 175) {
-    const tr = this.laser.trail;
+  drawLaser(now) { this.drawTrail(this.laser.trail, this.myLaserColor(), now, null); }
+  drawTrail(tr, color, now, toScreen, T = 175) {
     while (tr.length && now - tr[0].t > T) tr.shift();
     const P = [];
-    for (const p of tr) { const l = P[P.length - 1]; if (!l || Math.hypot(p.x - l.x, p.y - l.y) > 0.75) P.push(p); }
+    for (const p0 of tr) { const p = toScreen ? toScreen(p0) : p0, l = P[P.length - 1]; if (p && (!l || Math.hypot(p.x - l.x, p.y - l.y) > 0.75)) P.push(p); }
     if (P.length < 2) return;
     const n = P.length, L = [], R = [], ctx = this.ctx;
     for (let i = 0; i < n; i++) {
@@ -1130,7 +1343,8 @@ class Editor {
     }
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.globalAlpha = 0.7; ctx.shadowColor = 'rgba(255, 42, 42, 0.75)'; ctx.shadowBlur = 6; ctx.fillStyle = '#ff2a2a';
+    const c = parseInt(color.slice(1), 16);
+    ctx.globalAlpha = 0.7; ctx.shadowColor = `rgba(${c >> 16}, ${(c >> 8) & 255}, ${c & 255}, 0.75)`; ctx.shadowBlur = 6; ctx.fillStyle = color;
     ctx.beginPath(); ctx.moveTo(L[0], L[1]);
     for (let i = 2; i < L.length; i += 2) ctx.lineTo(L[i], L[i + 1]);
     for (let i = R.length - 2; i >= 0; i -= 2) ctx.lineTo(R[i], R[i + 1]);
@@ -1314,15 +1528,22 @@ class Editor {
         ctx.beginPath(); ctx.arc(h.x, h.y, 0.38, 0, Math.PI * 2);
         ctx.strokeStyle = C.accent; ctx.lineWidth = 0.08; ctx.stroke();
       }
-      // wire being drawn
-      if (d?.kind === 'wire' && d.dir) {
+      // wire being drawn (dragged, or by clicks)
+      const wd = d?.kind === 'wire' ? d : this.route;
+      if (wd && wd.dir) {
         ctx.beginPath();
-        for (const [a, b, c2, e] of this.wireSegs(d)) { ctx.moveTo(a, b); ctx.lineTo(c2, e); }
+        for (const [a, b, c2, e] of this.wireSegs(wd)) { ctx.moveTo(a, b); ctx.lineTo(c2, e); }
         ctx.strokeStyle = C.accent; ctx.lineWidth = 0.12; ctx.stroke();
-        ctx.beginPath(); ctx.arc(d.x1, d.y1, 0.2, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
+        ctx.beginPath(); ctx.arc(wd.x1, wd.y1, 0.2, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
       }
-      if (d?.kind === 'wire') {
-        ctx.beginPath(); ctx.arc(d.x0, d.y0, d.touch ? 0.3 : 0.2, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
+      if (wd) {
+        ctx.beginPath(); ctx.arc(wd.x0, wd.y0, wd.touch ? 0.3 : 0.2, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
+      }
+      const cp = this.cornerPulse;                      // a corner just put down by holding still
+      if (cp) {
+        const k = (performance.now() - cp.t) / 380;
+        if (k >= 1) this.cornerPulse = null;
+        else { ctx.beginPath(); ctx.arc(cp.x, cp.y, 0.25 + k * 0.9, 0, Math.PI * 2); ctx.strokeStyle = C.accent; ctx.globalAlpha = 1 - k; ctx.lineWidth = 0.08; ctx.stroke(); ctx.globalAlpha = 1; this.dirty = true; }
       }
       // placement ghost
       if (this.placing && this.mouse.inside) this.drawGhost(g);
@@ -1339,7 +1560,7 @@ class Editor {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (settings.showValues && (s >= 9 || !live)) this.drawLabels(ctx, live);
     if (live) {
-      this.drawPeers(ctx);
+      this.drawHeld(ctx);
       if (h && !d && !this.placing && settings.tooltips) this.drawTooltip(ctx, h);
     }
   }
@@ -1360,27 +1581,78 @@ class Editor {
     for (const c of p.data.components || []) if (TYPES[c.type]) this.drawComponent(g, { ...c, id: '_ghost', x: c.x + dx, y: c.y + dy }, null, 0.55);
   }
 
-  drawPeers(ctx) {
-    const peers = this.app.peers?.() || [];
-    for (const p of peers) {
-      if (!p.at) continue;
-      const [x, y] = this.toScreen(p.at[0], p.at[1]);
-      if (x < -40 || y < -40 || x > this.W + 40 || y > this.H + 40) continue;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 16); ctx.lineTo(4.5, 12); ctx.lineTo(8, 19); ctx.lineTo(10.5, 18); ctx.lineTo(7.2, 11.2); ctx.lineTo(12.5, 11); ctx.closePath();
-      ctx.fillStyle = p.color; ctx.fill();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
-      if (p.name) {
-        ctx.font = `600 11.5px ${FONT}`;
-        const w = ctx.measureText(p.name).width + 12;
-        ctx.beginPath(); ctx.roundRect(12, 18, w, 19, 7);
-        ctx.fillStyle = p.color; ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(p.name, 18, 28);
-      }
-      ctx.restore();
+  /* ---------------- others' laser pointers (Whiteboard's) ----------------
+     A dot each, in their colour with their name, and its streak: only while their laser is out,
+     and only on the sheet they point at. They are kept in grid units, so they stay on the right
+     spot while the board is moved or zoomed. Their moves come ~30 times a second and the network
+     delivers them unevenly (some late, some bunched up), so each is put on its own timeline, by when
+     it was sent, and played back a little behind, along a smooth curve through them. */
+  remotePointer(id, p) {
+    const ps = this.pointers || (this.pointers = new Map());
+    let q = ps.get(id);
+    if (!p) { if (q) { q.el.remove(); ps.delete(id); this.dirty = true; } return; }
+    if (!q) {
+      q = { el: document.createElement('div'), trail: [] };
+      q.el.className = 'laser'; q.el.setAttribute('aria-hidden', 'true');
+      this.laser.el.after(q.el);
+      ps.set(id, q);
     }
+    if (q.sheet !== p.sheet) { q.trail = []; q.buf = []; }      // onto another sheet: its coordinates change
+    q.sheet = p.sheet; q.color = p.color;
+    q.el.style.setProperty('--lc', p.color);
+    if (p.name) q.el.dataset.name = p.name; else delete q.el.dataset.name;
+    const now = performance.now();
+    // When it was sent, on my clock: the sender's time plus the smallest difference seen lately.
+    let t = now;
+    if (p.t != null) {
+      const off = now - p.t;
+      q.off = q.off == null || off < q.off ? off : q.off + Math.min(off - q.off, (now - q.got) * 0.02);
+      t = p.t + q.off;
+      q.late = Math.max(off - q.off, (q.late || 0) * 0.97);
+    }
+    q.got = now;
+    const buf = q.buf || (q.buf = []), last = buf[buf.length - 1];
+    if (!last) { q.x = p.x; q.y = p.y; }
+    else if (t - last.t > 250) buf.push({ x: last.x, y: last.y, t: Math.max(last.t, t - 33) });   // it was resting: it sets off now
+    if (buf.length && t <= buf[buf.length - 1].t) t = buf[buf.length - 1].t + 1;
+    buf.push({ x: p.x, y: p.y, t });
+    if (buf.length > 60) buf.splice(0, buf.length - 60);
+    this.pointersBusy = true;
+  }
+  playPointer(q, now) {
+    const b = q.buf, ph = now - (q.late == null ? 110 : Math.min(300, 45 + q.late));
+    if (!b || !b.length) return false;
+    while (b.length > 3 && b[2].t <= ph) b.shift();
+    let i = 0;
+    while (i < b.length - 1 && b[i + 1].t <= ph) i++;
+    let x, y;
+    if (i >= b.length - 1 || ph <= b[0].t) { const e = ph <= b[0].t ? b[0] : b[b.length - 1]; x = e.x; y = e.y; }
+    else {
+      const p0 = b[Math.max(0, i - 1)], p1 = b[i], p2 = b[i + 1], p3 = b[Math.min(b.length - 1, i + 2)];
+      const u = (ph - p1.t) / (p2.t - p1.t), u2 = u * u, u3 = u2 * u;
+      const cr = (a, c, d, e) => 0.5 * (2 * c + (d - a) * u + (2 * a - 5 * c + 4 * d - e) * u2 + (3 * c - a - 3 * d + e) * u3);
+      x = cr(p0.x, p1.x, p2.x, p3.x); y = cr(p0.y, p1.y, p2.y, p3.y);
+    }
+    q.x = x; q.y = y;
+    const l = q.trail[q.trail.length - 1];
+    if (!l || l.x !== x || l.y !== y) q.trail.push({ x, y, t: now });
+    return ph < b[b.length - 1].t;
+  }
+  drawPointers(now) {
+    let busy = false;
+    if (!this.pointers?.size) { this.pointersBusy = false; return; }
+    const here = this.app.sheetPath?.() || '', r = this.cv.getBoundingClientRect();
+    const toScreen = (p) => { const [x, y] = this.toScreen(p.x, p.y); return { x, y, t: p.t }; };
+    for (const q of this.pointers.values()) {
+      if (this.playPointer(q, now)) busy = true;
+      const shown = q.sheet === here;
+      q.el.classList.toggle('on', shown);
+      if (!shown) continue;
+      const [sx, sy] = this.toScreen(q.x, q.y);
+      q.el.style.transform = `translate3d(${sx + r.left}px, ${sy + r.top}px, 0)`;
+      if (q.trail.length) { this.drawTrail(q.trail, q.color, now, toScreen); busy = true; }
+    }
+    this.pointersBusy = busy;
   }
 
   drawLabels(ctx, live) {
@@ -1409,6 +1681,10 @@ class Editor {
   }
 
   drawTooltip(ctx, h) {
+    ctx.__l10n = true;                                      // (the readouts' names are the app's: translated, js/lang.js)
+    try { this.drawTooltipHere(ctx, h); } finally { ctx.__l10n = false; }
+  }
+  drawTooltipHere(ctx, h) {
     const app = this.app;
     if (!app.net) return;
     const lines = [];

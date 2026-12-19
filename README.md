@@ -12,6 +12,13 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
   switch · diode, Zener, LED, NPN/PNP (Ebers–Moll), N/P-MOSFET (square-law), op-amp with rail clamping ·
   NOT/AND/NAND/OR/NOR/XOR/XNOR, D flip-flop, clock, logic input/output · voltmeter, ammeter · net labels (KiCad's
   shapes), text notes. Resistors and logic gates in US/ANSI or IEC symbols (Settings).
+- **Bench instruments**, each a part to wire up with a front panel of its own (double-tap it):
+  a **multimeter** (DC/AC/AC+DC volts, DC/AC amps, ohms, continuity, diode, frequency, duty; auto range,
+  4½–6½ digits, hold, relative, min/max/avg, dBV/dBm), a four-channel **oscilloscope** (external trigger,
+  edge trigger with auto/normal/single and holdoff, Y–T/X–Y/roll, averaging, persistence, autoset,
+  measurements, cursors, A±B, A×B and FFT) and a two-channel **waveform generator** (sine, square,
+  triangle, ramp, pulse, noise, PRBS, DC and arbitrary formulas; AM/FM/PM/PWM, sweep, burst, 50 Ω or ideal
+  output, sync out). The scope and the generator are earthed, as on a bench; the meter floats.
 - **Your own parts**: any part (an IC, a sensor…) described in one readable Markdown file, a `.crctlbpart`:
   its parameters, pins, drawing and behaviour (logic, equations, or a netlist of built-in parts), all
   simulated. **More…** at the end of the dock opens the parts browser: every built-in part (copy one to change
@@ -27,6 +34,13 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
   values, explains, finds faults, and builds or changes parts and wires for you (one undo step per answer).
   Its chats are saved in the circuit's file.
 - **Laser pointer** (L), as in Whiteboard: others on a live board see where you point.
+- **Wiring by clicks**: click a terminal, click to put corners down, click a connection to finish; holding still
+  puts a corner down too (Settings). With a finger, a drag on the board selects (two fingers move it), a long
+  press opens the menu (or stops putting parts down), and a tap with another finger resting toggles selection.
+- **Analyses** (the play button's menu): time domain, DC operating point, DC sweep and AC sweep (Bode plot,
+  small-signal around the operating point), plotting the oscilloscope's probes, which can be wires too.
+- **14 languages**, Whiteboard's: Arabic (right to left), Chinese, English, French, German, Hindi, Hungarian,
+  Italian, Japanese, Portuguese, Russian, Spanish, Turkish and Ukrainian (Settings → Language).
 - **Visualisation**: voltage-colored wires, animated current flow, glowing LEDs and lamps, hover probes,
   live readouts (V, I, P, transistor operating region), and an oscilloscope with multiple traces.
 - **Built for touch, great with mouse and keyboard** (gestures from Whiteboard): one finger moves parts, draws
@@ -54,6 +68,8 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
 - **Share links and live sessions**: the circuit travels inside the link (`#c=…`), so it opens even when the
   sharer is offline. Turn on a live session (`&r=ROOM`) and everyone who opens the link edits together,
   browser to browser over WebRTC (with a QR code to join from a phone). Undo only undoes your own steps.
+  As in Whiteboard: the Live badge by the name lists who is here (tap your own name to set it), what
+  someone is dragging is theirs until they let go (framed in their colour), and only laser pointers show.
 - Light/dark themes, responsive down to phones, honours reduced-motion / reduced-transparency / increased-contrast.
 
 ## Run locally
@@ -98,7 +114,10 @@ Circuit Lab part file.
 | `js/files.js` | The `.crctlb` file format and the built-in stickers |
 | `js/board.js` | Board sizes: paper catalogue, sheets, keeping parts on the sheet |
 | `js/editor.js` | Canvas rendering, hit-testing, touch / pen / mouse gestures, export rendering |
-| `js/scope.js` | Oscilloscope |
+| `js/scope.js` | Oscilloscope (the panel at the bottom) |
+| `js/instruments.js` | Bench instruments: multimeter, oscilloscope, waveform generator, and their front panels |
+| `js/analysis.js` | The analyses besides time domain: DC operating point, DC sweep, AC sweep, and their window |
+| `js/lang.js`, `js/lang-data.js` | The interface's languages: translates what the page shows, by its English text |
 | `js/app.js` | Bars, dock, parameters, menus and windows, per-object undo, files, import / export, sharing |
 | `js/io.js` | Export writers (raster, BMP, vector SVG and PDF via a recording canvas), picture import, embedded circuits |
 | `js/store.js` | Autosave in the browser |

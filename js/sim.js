@@ -228,6 +228,10 @@ class Simulator {
     const n = this.size, A = this.A, b = this.b;
     const S = {
       x: this.x, t: 0, dt: this.dt, trap: this.trap, iter: 0, limited: false,
+      /* What is being worked out (js/analysis.js): 'tran' a moment in time; 'dc' the operating point
+         (capacitors open, inductors shorted, sources at their DC value); 'ac' the small-signal
+         linearisation at it (reactive parts leave themselves out, see acStamp). acx: AC sources add this. */
+      mode: 'tran', acx: 0,
       V: (k) => (k > 0 ? S.x[k - 1] : 0),
       I: (row) => S.x[row],
       M(i, j, v) { if (i >= 0 && j >= 0) A[i * n + j] += v; },

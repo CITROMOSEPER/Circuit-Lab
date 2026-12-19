@@ -31,6 +31,13 @@ Circuit Lab is a sibling of the Whiteboard app and must look and behave like it.
 - New windows, menus and controls reuse Whiteboard's markup and classes (`.sheet`, `.group`, `.row`, `.seg`,
   `.switch`, `.pill-btn`, `.menu`/`.mi`, `.ibtn`).
 
+## Languages
+
+The interface is written in English; `js/lang.js` translates what the page shows, by the English text, using
+`js/lang-data.js` (`keys`: the English texts; one array per language, in the same order). A new or changed
+interface string gets its translations in all thirteen languages there, in the same words Whiteboard uses for
+the same things. Texts with something in them are written with `{0}`, `{1}`… as the code builds them.
+
 ## Files
 
 Circuits are `.crctlb` files: readable JSON (see `js/files.js`). A circuit carries the custom parts it uses
