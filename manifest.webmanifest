@@ -2,7 +2,7 @@
   "name": "Circuit Lab",
   "short_name": "Circuit Lab",
   "description": "Build and simulate electronic circuits, with touch, pen or mouse.",
-  "id": "./",
+  "id": "/Circuit-Lab/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
