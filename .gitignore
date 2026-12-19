@@ -1,0 +1,11 @@
+__pycache__/
+.claude/*
+!.claude/skills/
+.env/
+.env
+*.local.json
+.DS_Store
+Thumbs.db
+Circuit Lab gallery/
+Circuit Lab stickers/
+Circuit Lab parts/
