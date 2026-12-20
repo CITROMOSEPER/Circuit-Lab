@@ -386,9 +386,17 @@ class Editor {
       if (e.shiftKey || e.ctrlKey || e.metaKey) { this.toggleAt(sx, sy); return; }      // with Ctrl (or Shift): only in or out of the selection
       if (!wasSel) this.sel = new Set(ids);
       this.app.selectionChanged();
-      if (def.interactive && def.interact(comp, 'down')) this.app.live(true);
+      const at = toLocal(comp, wx, wy);
+      // A knob to drag (a slider, a joystick): pressed, it moves with the pointer instead of the part.
+      if (def.grabs && def.grabs(comp, at)) {
+        if (def.interact(comp, 'down', at)) this.app.live(true);
+        this.drag = { ...base, kind: 'poke', comp };
+        return;
+      }
+      if (def.interactive && def.interact(comp, 'down', at)) this.app.live(true);
       this.drag = { ...base, kind: 'move', target: comp, wasSel };
       if (touch && !def.interactive) this.armHold(base, { kind: 'comp', comp });
+      if (def.wiper) this.armAdjust(base, comp);
       return;
     }
     if (end) {
@@ -425,6 +433,7 @@ class Editor {
       if (!d || d.id !== base.id || d.moved || this.touches.size !== 1) return;
       try { navigator.vibrate?.(12); } catch { /* ignore */ }
       if (hit) {
+        if (d.kind === 'move' && hit.kind === 'comp' && TYPES[hit.comp.type].wiper) { d.held = true; return; }   // (held still: its menu when let go; dragged: the wiper moves)
         if (d.kind === 'move' && hit.kind !== 'term') {
           this.drag = null;
           const r = this.cv.getBoundingClientRect();
@@ -441,8 +450,40 @@ class Editor {
     }, LONG_PRESS);
   }
 
+  /* Press and hold on a part with a wiper (a potentiometer, a transformer's tap) for the time set in
+     Settings: dragging then moves the wiper along the part. The further the pointer is from the part
+     across that direction, the finer each step. */
+  armAdjust(base, comp) {
+    clearTimeout(this.adjustT);
+    const ms = this.app.settings.adjustHold ?? 400;
+    if (!(ms >= 0)) return;
+    this.adjustT = setTimeout(() => {
+      const d = this.drag;
+      if (!d || d.id !== base.id || d.kind !== 'move' || d.moved || d.target !== comp) return;
+      try { navigator.vibrate?.(10); } catch { /* ignore */ }
+      const w = TYPES[comp.type].wiper;
+      d.adjust = { last: toLocal(comp, base.wx, base.wy), v: +comp.props[w.key] || 0 };
+      // the cursor shows the way the wiper moves, as the part is turned on the board
+      const [ax, ay] = xf(comp, w.axis[0], w.axis[1]);
+      d.adjust.cursor = Math.abs(ax - comp.x) > Math.abs(ay - comp.y) ? 'ew-resize' : 'ns-resize';
+      this.cv.style.cursor = d.adjust.cursor;
+      this.dirty = true;
+    }, Math.max(0, ms));
+  }
+  adjustMove(d, wx, wy) {
+    const c = d.target, w = TYPES[c.type].wiper, p = toLocal(c, wx, wy), q = d.adjust.last;
+    const [ax, ay] = w.axis, along = (p[0] - q[0]) * ax + (p[1] - q[1]) * ay;
+    const b = boxOf(c), across = Math.abs(p[0] * -ay + p[1] * ax);
+    const half = Math.abs(ax) > Math.abs(ay) ? Math.max(Math.abs(b[1]), Math.abs(b[3])) : Math.max(Math.abs(b[0]), Math.abs(b[2]));
+    const fine = 1 / (1 + Math.max(0, across - half) / 2);
+    d.adjust.last = p;
+    d.adjust.v = clamp(d.adjust.v + (along / w.span) * fine, w.min ?? 0, w.max ?? 1);
+    const v = Math.round(d.adjust.v * 1000) / 1000;
+    if (v !== c.props[w.key]) { c.props[w.key] = v; d.adjusted = true; this.app.live(); this.app.refreshInspector(); }
+  }
+
   abandon() {
-    clearTimeout(this.holdT);
+    clearTimeout(this.holdT); clearTimeout(this.adjustT);
     const d = this.drag;
     if (!d) return;
     if (d.kind === 'move' && d.moved) { this.res.x.set(0); this.res.y.set(0); this.app.commit(); }
@@ -512,10 +553,16 @@ class Editor {
       return;
     }
     if (d.id !== undefined && d.id !== e.pointerId) return;
+    if (d.kind === 'poke') {
+      d.moved = true;
+      if (TYPES[d.comp.type].interact(d.comp, 'drag', toLocal(d.comp, wx, wy))) this.app.live();
+      return;
+    }
+    if (d.kind === 'move' && d.adjust) { d.moved = true; clearTimeout(this.holdT); this.adjustMove(d, wx, wy); return; }
     const thresh = d.touch ? 9 : 3;
     if (!d.moved && d.sx !== undefined && Math.hypot(sx - d.sx, sy - d.sy) > thresh) {
       d.moved = true;
-      clearTimeout(this.holdT);
+      clearTimeout(this.holdT); clearTimeout(this.adjustT);
       if (d.kind === 'move') this.beginMove(d);
       else if (!this.holdFor(d)) return;
       if (!this.drag) return;                    // (someone else is working on it)
@@ -642,7 +689,7 @@ class Editor {
     try { this.endDragHere(e, cancelled); } finally { if (d && d.holding) Live.release(); }
   }
   endDragHere(e, cancelled) {
-    clearTimeout(this.holdT);
+    clearTimeout(this.holdT); clearTimeout(this.adjustT);
     const d = this.drag;
     this.drag = null;
     this.dirty = true;
@@ -654,6 +701,12 @@ class Editor {
       case 'anchor':
       case 'swallow':
         return;
+      case 'poke': {
+        const [wx, wy] = this.toWorld(ux, uy);
+        TYPES[d.comp.type].interact(d.comp, 'up', toLocal(d.comp, wx, wy));
+        this.app.live(true); this.app.refreshInspector(true); this.app.commit();
+        return;
+      }
       case 'laser':
         if (d.touch) this.laserOff();
         return;
@@ -733,14 +786,21 @@ class Editor {
         return;
       case 'move': {
         const t = d.target;
+        if (d.adjust) {
+          this.updateHover(...this.toWorld(ux, uy));
+          if (d.adjusted) { this.app.refreshInspector(true); this.app.commit(); return; }
+          if (tapped && d.held) { const [wx, wy] = this.toWorld(d.sx, d.sy); this.app.contextMenu(e.clientX, e.clientY, this.hitAt(wx, wy, true)); }
+          return;
+        }
+        if (tapped && d.held) { const [wx, wy] = this.toWorld(d.sx, d.sy); this.app.contextMenu(e.clientX, e.clientY, this.hitAt(wx, wy, true)); return; }
         if (d.moved) {
           this.res.x.to(0); this.res.y.to(0);
           this.app.commit();
         } else {
           if (t.type && TYPES[t.type].interactive) {
-            const def = TYPES[t.type];
-            const up = def.interact(t, 'up');
-            const click = !cancelled && def.interact(t, 'click');
+            const def = TYPES[t.type], at = toLocal(t, ...this.toWorld(ux, uy));
+            const up = def.interact(t, 'up', at);
+            const click = !cancelled && def.interact(t, 'click', at);
             if (up || click) { this.app.live(true); this.app.refreshInspector(true); this.app.commit(); }
           }
           if (d.wasSel && !d.shift && this.app.selectedUnits() > 1) { this.sel = this.app.withGroups(new Set([t.id])); this.app.selectionChanged(); }
@@ -1090,6 +1150,15 @@ class Editor {
     t = Math.pow(Math.abs(t), 0.75);
     const b = this.rgb.wire;
     return `rgb(${Math.round(b[0] + (tgt[0] - b[0]) * t)},${Math.round(b[1] + (tgt[1] - b[1]) * t)},${Math.round(b[2] + (tgt[2] - b[2]) * t)})`;
+  }
+
+  busColor(p) {
+    if (p.werr) return '#ff3b30';
+    const S = this.app.sim.S;
+    if (!p.g || !this.app.simActive || this.print || !S) return this.colors.wire;
+    let fl = 0, x = 0;
+    for (const g of p.g) { const c = S.code(g); if (c === 2) fl++; else if (c === 3) x++; }
+    return x ? '#ff9f0a' : fl === p.g.length ? '#0a84ff' : this.colors.wire;
   }
 
   makeG(ctx) {
@@ -1458,7 +1527,15 @@ class Editor {
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
         ctx.strokeStyle = C.accent; ctx.globalAlpha = 0.25; ctx.lineWidth = 0.4; ctx.stroke(); ctx.globalAlpha = 1;
       }
+      const pt = net?.points.get(pre + w.x1 + ',' + w.y1);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+      if (pt && (pt.g || pt.werr)) {
+        // a bus: thick; blue while nothing drives it, orange when some bit is undefined; red: widths that don't match
+        ctx.strokeStyle = selW ? C.accent : this.busColor(pt);
+        ctx.lineWidth = pt.g ? 0.26 : 0.1;
+        ctx.stroke();
+        continue;
+      }
       ctx.strokeStyle = selW ? C.accent : this.vcol(sim.V(nodeAt(w.x1, w.y1)));
       ctx.lineWidth = 0.1; ctx.stroke();
     }
@@ -1538,6 +1615,19 @@ class Editor {
       }
       if (wd) {
         ctx.beginPath(); ctx.arc(wd.x0, wd.y0, wd.touch ? 0.3 : 0.2, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
+      }
+      const ep = this.errPulse;                         // where an error is, just gone to from the error list: red rings
+      if (ep) {
+        const k = (performance.now() - ep.t) / 1400;
+        if (k >= 1) this.errPulse = null;
+        else {
+          for (const j of [0, 0.33]) {
+            const q = (k + j) % 1;
+            ctx.beginPath(); ctx.arc(ep.x, ep.y, 0.4 + q * 2.4, 0, Math.PI * 2);
+            ctx.strokeStyle = '#ff3b30'; ctx.globalAlpha = (1 - q) * (1 - k * 0.6); ctx.lineWidth = 0.12; ctx.stroke();
+          }
+          ctx.globalAlpha = 1; this.dirty = true;
+        }
       }
       const cp = this.cornerPulse;                      // a corner just put down by holding still
       if (cp) {
@@ -1666,7 +1756,7 @@ class Editor {
       let txt = def.label ? def.label(c, el, app.simActive && !this.print ? app.sim : null) : '';
       if (app.settings.showNames && c.name) txt = txt ? `${c.name}  ${txt}` : c.name;
       if (!txt) continue;
-      const off = def.labelOff || [0, -1.2];
+      const off = (typeof def.labelOff === 'function' ? def.labelOff(c) : def.labelOff) || [0, -1.2];
       const [wx, wy] = xf(c, off[0], off[1]);
       const dx = wx - c.x, dy = wy - c.y;
       let mx = 0, my = 0;
@@ -1696,10 +1786,12 @@ class Editor {
         const nm = termName(h.comp, h.k);
         lines.push([`${h.comp.name || TYPES[h.comp.type].name}${nm ? ' · ' + nm : ''}`, '']);
       } else lines.push(['Wire', '']);
-      lines.push(['Node voltage', p.node === 0 ? '0 V (ground)' : fmtSI(app.sim.V(p.node), 'V')]);
+      if (p.werr) lines.push(['Widths', 'don’t match']);
+      if (p.g) lines.push(['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => app.sim.S.code(g)))]);
+      else lines.push(['Node voltage', p.node === 0 ? '0 V (ground)' : fmtSI(app.sim.V(p.node), 'V')]);
       if (h.kind === 'wire') {
         const e = app.net.edges.find((q) => q.w === h.wire);
-        if (e) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
+        if (e && !p.g) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
       }
     } else if (h.kind === 'comp') {
       const el = app.elOf(h.comp);

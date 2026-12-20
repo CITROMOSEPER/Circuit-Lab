@@ -27,7 +27,8 @@
   /* Names, the same in every language: never taken for a translation (Portuguese "Nova" is "New"). */
   const NAMES = new Set(['Nova', 'Circuit Lab', 'Whiteboard']);
   const rev = new Map();
-  for (const l of Object.keys(D)) if (l !== 'keys') D[l].forEach((t, i) => { if (t && !/\{\w+\}/.test(t) && !NAMES.has(t)) rev.set(t, D.keys[i]); });
+  // (Not a text of one or two letters: a pin's name, “A”, is no translation of anything, however one language says “to”.)
+  for (const l of Object.keys(D)) if (l !== 'keys') D[l].forEach((t, i) => { if (t && t.length > 2 && !/\{\w+\}/.test(t) && !NAMES.has(t)) rev.set(t, D.keys[i]); });
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   function build() {
@@ -91,7 +92,7 @@
   }
   function doAttr(el, a) {
     if (!el.hasAttribute(a) || el.closest('[data-l10n="off"], #nv-log')) return;
-    const cur = el.getAttribute(a), memo = el.__l10n || (el.__l10n = {});
+    const cur = el.getAttribute(a), memo = el.__l10nAttr || (el.__l10nAttr = {});     // (not __l10n: on a canvas that asks for its texts to be translated)
     const en = englishOf(cur, memo[a] && memo[a][0], memo[a] && memo[a][1]), out = shown(en);
     memo[a] = [en, out];
     if (out !== cur) el.setAttribute(a, out);

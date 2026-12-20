@@ -115,8 +115,8 @@ def('subsheet', {
     g.poly([[s.w - k, 0], [s.w - k, k], [s.w, k]], f, false);
     g.text(String(c.props.title || 'Sheet'), 0, s.pins.some((p) => p.side === 't') ? -2.15 : -0.85, { size: 0.8, weight: 600, align: 'left', color: f, rotate: true });
     s.pins.forEach((p, i) => {
-      const [tx, ty] = pinTerm(s, p), [ex, ey] = pinEdge(s, p);
-      g.line(tx, ty, ex, ey, g.tc(i));
+      const [tx, ty] = pinTerm(s, p), [ex, ey] = pinEdge(s, p), el = g.el, bad = !!el?.werrPins?.has(i);
+      g.line(tx, ty, ex, ey, bad ? WERR : g.tc(i), el?.pts?.[i]?.g ? 2.6 : 1);     // (thick on a bus; red: its width differs inside and out)
       // a small arrow on the pin: into the sheet (input), out of it (output), both ways (bidirectional)
       const ux = Math.sign(ex - tx), uy = Math.sign(ey - ty), mx = (tx + ex) / 2, my = (ty + ey) / 2, a = 0.22;
       const tri = (dir) => g.poly([[mx + dir * ux * a, my + dir * uy * a], [mx - dir * ux * a - uy * a, my - dir * uy * a + ux * a], [mx - dir * ux * a + uy * a, my - dir * uy * a - ux * a]], f, true, f);
@@ -132,7 +132,7 @@ def('subsheet', {
     });
   },
   paths: (c) => { const s = sheetOf(c); return s.pins.map((p, k) => ({ pts: [pinTerm(s, p), pinEdge(s, p)], k })); },
-  readout: (el, S) => sheetOf(el.c).pins.map((p, k) => [p.name, fmtSI(S.V(el.n[k] ?? 0), 'V')]),
+  readout: (el, S) => sheetOf(el.c).pins.map((p, k) => [p.name, el.werrPins?.has(k) ? 'widths don’t match' : el.pts[k]?.g ? codesText(el.pts[k].g.map((q) => S.code(q))) : fmtSI(S.V(el.n[k] ?? 0), 'V')]),
   placed(app, c) { c.sheet = newSheet(); syncSheetPorts(c.sheet); },
   afterPlace(app, c) { app.openSheets('subsheet', c); },
   inspect(app, host, c) { app.inspectSheet(host, c); },
@@ -142,6 +142,7 @@ def('subsheet', {
 /* ---------- a pin, inside the sheet ---------- */
 def('sheetpin', {
   name: 'Sheet Pin', cat: 'Annotation', fixed: true, hidden: true, terms: [[0, 0]], labelOff: [2.7, 0],
+  scopes: (c, el) => (el?.pts?.[0]?.g ? [] : ['v', 'i']),          // (on a bus: nothing for the scope)
   desc: 'Where a pin of this sheet comes in. It is set on the sheet’s block outside: rename it, change its kind or remove it there.',
   props: [
     { key: 'pin', type: 'text', def: '', hidden: true },
@@ -150,10 +151,10 @@ def('sheetpin', {
   ],
   box: (c) => [-0.2, -0.6, labelGeom(c.props.name, c.props.kind).x1 + 0.2, 0.6],
   label: () => '',
-  draw(g, c) { drawLabelShape(g, String(c.props.name ?? ''), c.props.kind || 'passive', g.sel ? g.fg : g.tc(0)); },
+  draw(g, c) { const k = labelLook(g); drawLabelShape(g, String(c.props.name ?? ''), c.props.kind || 'passive', k.col, k.w); },
   measure: (el, S) => ({ v: S.V(el.n[0]), i: 0 }),
   // the current coming in through the pin, into the sheet's circuit (worked out by the app after each step)
-  readout: (el, S) => [['Voltage', fmtSI(S.V(el.n[0]), 'V')], ['Current in', fmtSI(el.ti ? -el.ti[0] : 0, 'A')]],
+  readout: (el, S) => (el.pts[0].g || el.werr ? labelReadout(el, S) : [['Voltage', fmtSI(S.V(el.n[0]), 'V')], ['Current in', fmtSI(el.ti ? -el.ti[0] : 0, 'A')]]),
   measure: (el, S) => ({ v: S.V(el.n[0]), i: el.ti ? -el.ti[0] : 0 }),
 });
 

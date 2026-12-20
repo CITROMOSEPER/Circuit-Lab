@@ -1,0 +1,656 @@
+'use strict';
+// More analog and mixed-signal parts: a DC motor, a center-tapped transformer, a relay, controlled
+// sources, an RGB LED, 7-segment displays, an LED matrix, the 555 timer, an ADC and a DAC, an
+// ohmmeter and two buzzers (which sound through the speakers while the circuit runs).
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+/* A resistance and inductance in series with an EMF e against the current (a coil, a motor's
+   winding), as a conductance and a history current, from a to b: i = g·v + ih. */
+function rlCompanion(st, S, R, L, e = 0) {
+  R = Math.max(R, 1e-6);
+  if (S.mode !== 'tran' || L <= 0) return { g: 1 / R, ih: S.mode === 'ac' ? 0 : -e / R };
+  if (S.trap) { const K = (2 * L) / S.dt, g = 1 / (K + R); return { g, ih: g * (-e + (st.v || 0) + (K - R) * (st.i || 0)) }; }
+  const K = L / S.dt, g = 1 / (K + R);
+  return { g, ih: g * (-e + K * (st.i || 0)) };
+}
+
+/* n coupled windings (inductance matrix Lm), each between a pair of nodes: trapezoidal companion. */
+function invMatrix(M) {
+  const n = M.length, A = M.map((r, i) => [...r, ...M.map((_, j) => (i === j ? 1 : 0))]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    const d = A[c][c] || 1e-30;
+    for (let j = 0; j < 2 * n; j++) A[c][j] /= d;
+    for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c]; if (f) for (let j = 0; j < 2 * n; j++) A[r][j] -= f * A[c][j]; }
+  }
+  return A.map((r) => r.slice(n));
+}
+function coupledStamp(el, S, pairs, Lm) {
+  const n = pairs.length, st = el.st;
+  st.i ??= new Array(n).fill(0); st.v ??= new Array(n).fill(0);
+  if (S.mode !== 'tran') {
+    const g = S.mode === 'dc' ? 1e6 : 0;
+    el.m = { G: pairs.map((_, p) => pairs.map((__, q) => (p === q ? g : 0))), ih: new Array(n).fill(0) };
+    if (g) for (const [a, b] of pairs) S.G(a, b, g);
+    return;
+  }
+  const Gm = invMatrix(Lm), f = S.trap ? S.dt / 2 : S.dt;
+  const G = Gm.map((r) => r.map((x) => x * f));
+  const ih = pairs.map((_, p) => st.i[p] + (S.trap ? G[p].reduce((s, x, q) => s + x * st.v[q], 0) : 0));
+  el.m = { G, ih };
+  pairs.forEach(([a, b], p) => {
+    S.G(a, b, G[p][p]);
+    pairs.forEach(([c, d], q) => { if (q !== p) S.VCCS(a, b, c, d, G[p][q]); });
+    S.Isrc(a, b, ih[p]);
+  });
+}
+function coupledAccept(el, S, pairs) {
+  const v = pairs.map(([a, b]) => S.V(a) - S.V(b)), m = el.m;
+  const i = pairs.map((_, p) => m.G[p].reduce((s, x, q) => s + x * v[q], 0) + m.ih[p]);
+  el.st.i = i; el.st.v = v;
+  return i;
+}
+function coupledAc(el, lg, pairs, Lm) {
+  const Gm = invMatrix(Lm);
+  pairs.forEach(([a, b], p) => { lg.G(a, b, Gm[p][p]); pairs.forEach(([c, d], q) => { if (q !== p) lg.VCCS(a, b, c, d, Gm[p][q]); }); });
+}
+
+/* A diode between two of a part's nodes, its state in st.vd[j] (LEDs of displays and matrices). */
+function dStamp(S, st, j, a, c, Is, nVt) {
+  let v = S.V(a) - S.V(c);
+  const vold = st.vd[j] ?? 0, vcrit = nVt * Math.log(nVt / (Math.SQRT2 * Is));
+  const [vl, lim] = pnjlim(v, vold, nVt, vcrit);
+  v = vl; st.vd[j] = v;
+  if (lim) S.limited = true;
+  const e = exp(v / nVt), id = Is * (e - 1), gd = (Is * e) / nVt + 1e-12;
+  S.G(a, c, gd); S.Isrc(a, c, id - gd * v);
+}
+const ledIs = (vf) => 0.01 / Math.exp(vf / (2 * VT));
+const ledCur = (S, a, c, vf) => diodeI(S.V(a) - S.V(c), ledIs(vf), 2 * VT);
+const lit = (i) => Math.min(1, Math.max(0, i) / 0.02);
+
+/* ------------------------------------------------------------------ */
+/* Basics: the potentiometer's wiper, a center-tapped transformer       */
+/* ------------------------------------------------------------------ */
+
+/* Parts with a wiper: press and hold, then drag along the part to move it (js/editor.js). */
+TYPES.pot.wiper = { key: 'pos', axis: [1, 0], span: 2 };
+TYPES.pot.desc = 'Scroll over it, or press and hold then drag along it, to turn the wiper.';
+
+const ctTurns = (p) => { const t = clamp(+p.tap, 0.02, 0.98), r = Math.max(+p.ratio || 1, 1e-3); return [1, r * t, r * (1 - t)]; };
+const ctL = (p) => { const t = ctTurns(p), l = Math.max(+p.l || 1, 1e-9), k = clamp(+p.k || 0.999, 0, 0.99999); return t.map((a, i) => t.map((b, j) => l * a * b * (i === j ? 1 : k))); };
+const ctPairs = (el) => [[el.n[0], el.n[1]], [el.n[2], el.n[3]], [el.n[3], el.n[4]]];
+def('cttransformer', {
+  name: 'Center-Tapped Transformer', cat: 'Basics', prefix: 'T', terms: [[-2, -2], [-2, 2], [2, -2], [2, 0], [2, 2]], box: [-2, -2, 2, 2], labelOff: [0, -2.3],
+  desc: 'A transformer whose secondary has a tap; scroll over it, or press and hold then drag, to move the tap.',
+  termNames: ['P1', 'P2', 'S1', 'CT', 'S2'],
+  props: [
+    { key: 'l', label: 'Primary inductance', unit: 'H', def: 1, min: 1e-9 },
+    { key: 'ratio', label: 'Turns ratio (sec/pri)', def: 1, min: 1e-3 },
+    { key: 'tap', label: 'Tap position', type: 'range', def: 0.5, min: 0.02, max: 0.98, step: 0.01 },
+    { key: 'k', label: 'Coupling', type: 'range', def: 0.999, min: 0.5, max: 0.9999, step: 0.0001 },
+  ],
+  label: (c) => `1 : ${+(+c.props.ratio).toPrecision(3)} · ${Math.round(c.props.tap * 100)}%`,
+  wiper: { key: 'tap', axis: [0, 1], span: 3, min: 0.02, max: 0.98 },
+  wheel(c, d) { c.props.tap = clamp(Math.round((c.props.tap + d * 0.02) * 100) / 100, 0.02, 0.98); return true; },
+  draw(g, c) {
+    const f = g.fg;
+    g.poly([[-2, -2], [-0.6, -2], [-0.6, -1.2]], g.tc(0));
+    g.poly([[-2, 2], [-0.6, 2], [-0.6, 1.2]], g.tc(1));
+    g.poly([[2, -2], [0.6, -2], [0.6, -1.5]], g.tc(2));
+    g.poly([[2, 2], [0.6, 2], [0.6, 1.5]], g.tc(4));
+    const p = g.sel ? f : g.grad(0, -1.2, 0, 1.2, 0, 1);
+    const s = g.sel ? f : g.grad(0, -1.5, 0, 1.5, 2, 4);
+    g.shape((x) => { for (let i = 0; i < 4; i++) { const y = -1.2 + i * 0.6; x.moveTo(-0.6, y); x.arc(-0.6, y + 0.3, 0.3, -Math.PI / 2, Math.PI / 2); } }, p);
+    g.shape((x) => { for (let i = 0; i < 5; i++) { const y = -1.5 + i * 0.6; x.moveTo(0.6, y); x.arc(0.6, y + 0.3, 0.3, -Math.PI / 2, Math.PI / 2, true); } }, s);
+    g.line(-0.1, -1.5, -0.1, 1.5, f); g.line(0.1, -1.5, 0.1, 1.5, f);
+    const yt = -1.5 + 3 * clamp(+c.props.tap, 0, 1);
+    g.poly([[2, 0], [1.45, 0], [1.05, yt]], g.tc(3));
+    arrowHead(g, 0.95, yt, Math.atan2(yt, -0.5), f, 0.28);
+    g.circle(-1.05, -1.35, 0.12, f, f); g.circle(1.15, -1.65, 0.12, f, f);
+  },
+  init(el) { el.st.i = [0, 0, 0]; el.st.v = [0, 0, 0]; },
+  acStamp(el, c, lg) { coupledAc(el, lg, ctPairs(el), ctL(el.c.props)); },
+  stamp(el, S) { coupledStamp(el, S, ctPairs(el), ctL(el.c.props)); },
+  accept(el, S) { const [i1, ia, ib] = coupledAccept(el, S, ctPairs(el)); el.ti = [i1, -i1, ia, ib - ia, -ib]; },
+  paths: () => [{ pts: [[-2, -2], [-0.6, -2], [-0.6, 2], [-2, 2]], k: 0 }, { pts: [[2, -2], [0.6, -2], [0.6, 2], [2, 2]], k: 2 }],
+  measure(el, S) { return { v: S.V(el.n[2]) - S.V(el.n[4]), i: el.ti ? el.ti[2] : 0 }; },
+  readout(el, S) {
+    const t = el.ti || [0, 0, 0, 0, 0];
+    return [['Primary V', fmtSI(S.V(el.n[0]) - S.V(el.n[1]), 'V')], ['Primary I', fmtSI(t[0], 'A')], ['Upper half V', fmtSI(S.V(el.n[2]) - S.V(el.n[3]), 'V')], ['Lower half V', fmtSI(S.V(el.n[3]) - S.V(el.n[4]), 'V')], ['Tap', `${Math.round(el.c.props.tap * 100)}%`]];
+  },
+});
+
+/* ------------------------------------------------------------------ */
+/* Sources: controlled sources                                          */
+/* ------------------------------------------------------------------ */
+
+function ctrlSource(kind) {
+  const vc = kind[0] === 'v', vout = kind[2] === 'v';
+  const NAMES = { vcvs: 'Voltage-Controlled Voltage Source', vccs: 'Voltage-Controlled Current Source', ccvs: 'Current-Controlled Voltage Source', cccs: 'Current-Controlled Current Source' };
+  const GAIN = { vcvs: ['Gain', 'V/V'], vccs: ['Transconductance', 'S'], ccvs: ['Transresistance', 'Ω'], cccs: ['Current gain', 'A/A'] };
+  return {
+    name: NAMES[kind], cat: 'Sources', prefix: kind[2] === 'v' ? 'E' : 'G', terms: [[2, -2], [2, 2], [-2, -2], [-2, 2]], box: [-2.5, -2, 3.2, 2], labelOff: [3.4, 0],
+    desc: vc ? 'Its output follows the voltage between its control terminals (left, + at the top), times its gain.' : 'Its output follows the current through its control terminals (left, in at the top), times its gain.',
+    termNames: ['+', '−', 'C+', 'C−'],
+    vsrc: (vc ? 0 : 1) + (vout ? 1 : 0),
+    props: [{ key: 'gain', label: GAIN[kind][0], unit: GAIN[kind][1], def: kind === 'vccs' ? 0.01 : kind === 'ccvs' ? 1000 : vc ? 10 : 10 }],
+    label: (c) => `×${fmtSI(c.props.gain, GAIN[kind][1], 3)}`,
+    draw(g) {
+      const f = g.fg;
+      g.line(2, -2, 2, -1, g.tc(0)); g.line(2, 1, 2, 2, g.tc(1));
+      g.poly([[2, -1], [3, 0], [2, 1], [1, 0]], f, true, g.bg);
+      if (vout) { plus(g, 2, -0.42, 0.18, f); minus(g, 2, 0.45, 0.18, f); }
+      else { g.line(2, 0.55, 2, -0.2, f); arrowHead(g, 2, -0.5, -Math.PI / 2, f, 0.3); }
+      if (vc) {
+        g.line(-2, -2, -2, -1.1, g.tc(2)); g.line(-2, 1.1, -2, 2, g.tc(3));
+        g.circle(-2, -1.1, 0.12, f, g.bg); g.circle(-2, 1.1, 0.12, f, g.bg);
+        plus(g, -1.45, -1.1, 0.18, g.muted); minus(g, -1.45, 1.1, 0.18, g.muted);
+      } else {
+        g.line(-2, -2, -2, 2, g.sel ? f : g.grad(-2, -2, -2, 2, 2, 3));
+        arrowHead(g, -2, 0.35, Math.PI / 2, f, 0.3);
+      }
+    },
+    paths: () => (vc ? [{ pts: [[2, -2], [2, 2]], k: 0 }] : [{ pts: [[2, -2], [2, 2]], k: 0 }, { pts: [[-2, -2], [-2, 2]], k: 2 }]),
+    stamp(el, S) {
+      const [op, om, cp, cm] = el.n, k = +el.c.props.gain || 0, r = el.vrow;
+      if (kind === 'vcvs') { S.VS(r, op, om, 0); if (cp > 0) S.M(r, cp - 1, -k); if (cm > 0) S.M(r, cm - 1, k); }
+      else if (kind === 'vccs') S.VCCS(om, op, cp, cm, k);
+      else if (kind === 'ccvs') { S.VS(r, cp, cm, 0); S.VS(r + 1, op, om, 0); S.M(r + 1, r, -k); }
+      else { S.VS(r, cp, cm, 0); if (om > 0) S.M(om - 1, r, k); if (op > 0) S.M(op - 1, r, -k); }
+    },
+    accept(el, S) {
+      const [, , cp, cm] = el.n, k = +el.c.props.gain || 0, r = el.vrow;
+      if (kind === 'vcvs') { const i = S.I(r); el.ti = [i, -i, 0, 0]; }
+      else if (kind === 'vccs') { const i = k * (S.V(cp) - S.V(cm)); el.ti = [-i, i, 0, 0]; }
+      else if (kind === 'ccvs') { const ic = S.I(r), i = S.I(r + 1); el.ti = [i, -i, ic, -ic]; }
+      else { const ic = S.I(r); el.ti = [-k * ic, k * ic, ic, -ic]; }
+    },
+    measure(el, S) { return { v: S.V(el.n[0]) - S.V(el.n[1]), i: el.ti ? -el.ti[0] : 0 }; },
+    readout(el, S) {
+      const t = el.ti || [0, 0, 0, 0];
+      return [[vc ? 'Control V' : 'Control I', vc ? fmtSI(S.V(el.n[2]) - S.V(el.n[3]), 'V') : fmtSI(t[2], 'A')], ['Output V', fmtSI(S.V(el.n[0]) - S.V(el.n[1]), 'V')], ['Output I', fmtSI(-t[0], 'A')]];
+    },
+  };
+}
+for (const k of ['vcvs', 'vccs', 'ccvs', 'cccs']) def(k, ctrlSource(k));
+
+/* ------------------------------------------------------------------ */
+/* Switches: a relay                                                   */
+/* ------------------------------------------------------------------ */
+
+def('relay', {
+  name: 'Relay (SPDT)', cat: 'Switches', prefix: 'K', terms: [[-2, -3], [-2, 3], [2, 3], [1, -3], [3, -3]], box: [-2.8, -3, 3.3, 3], labelOff: [-3, 0],
+  desc: 'A coil (left) that flips a changeover contact: COM to NC at rest, to NO while energised.',
+  termNames: ['A1', 'A2', 'COM', 'NC', 'NO'],
+  props: [
+    { key: 'r', label: 'Coil resistance', unit: 'Ω', def: 100, min: 1e-3 },
+    { key: 'l', label: 'Coil inductance', unit: 'H', def: 0.02, min: 0 },
+    { key: 'von', label: 'Pull-in voltage', unit: 'V', def: 3.75, min: 1e-3 },
+    { key: 'voff', label: 'Release voltage', unit: 'V', def: 1.5, min: 0 },
+  ],
+  label: (c) => fmtSI(c.props.von, 'V'),
+  draw(g, c, el) {
+    const f = g.fg, on = !!el?.st?.on;
+    g.line(-2, -3, -2, -1.2, g.tc(0)); g.line(-2, 1.2, -2, 3, g.tc(1));
+    // the coil: four turns, bulging toward the contacts
+    g.shape((x) => { for (let i = 0; i < 4; i++) { const y = -1.2 + i * 0.6; x.moveTo(-2, y); x.arc(-2, y + 0.3, 0.3, -Math.PI / 2, Math.PI / 2); } }, g.sel ? f : g.grad(0, -1.2, 0, 1.2, 0, 1));
+    g.line(-2.25, -1.3, -2.25, 1.3, f);
+    g.line(2, 3, 2, 1, g.tc(2)); g.line(1, -3, 1, -1, g.tc(3)); g.line(3, -3, 3, -1, g.tc(4));
+    g.circle(2, 1, 0.13, f, f); g.circle(1, -1, 0.13, f, g.bg); g.circle(3, -1, 0.13, f, g.bg);
+    const tx = on ? 2.95 : 1.05;
+    g.line(2, 1, tx, -0.85, g.sel ? f : g.tc(2), 1.3);
+    const mx = (2 + tx) / 2;
+    for (let x = -1.45; x < mx - 0.1; x += 0.5) g.line(x, -0.05, Math.min(x + 0.25, mx), -0.05, g.muted);
+  },
+  paths: (c, el) => [{ pts: [[-2, -3], [-2, 3]], k: 0 }, { pts: [[2, 3], [2, 1], [2, -1]], k: 2 }],
+  init(el) { el.st.on = false; el.st.i = 0; el.st.v = 0; },
+  stamp(el, S) {
+    const { r, l } = el.c.props, [a, b, com, nc, no] = el.n;
+    el.rl = rlCompanion(el.st, S, +r, +l);
+    S.G(a, b, el.rl.g); S.Isrc(a, b, el.rl.ih);
+    S.G(com, el.st.on ? no : nc, GON);
+  },
+  accept(el, S) {
+    const p = el.c.props, [a, b, com, nc, no] = el.n, st = el.st;
+    const v = S.V(a) - S.V(b), i = el.rl.g * v + el.rl.ih;
+    st.v = v; st.i = i;
+    const ic = (S.V(com) - S.V(st.on ? no : nc)) * GON;
+    el.ti = [i, -i, ic, st.on ? 0 : -ic, st.on ? -ic : 0];
+    const ve = Math.abs(i) * Math.max(+p.r, 1e-3);
+    if (!st.on && ve >= +p.von) st.on = true;
+    else if (st.on && ve <= +p.voff) st.on = false;
+  },
+  measure(el, S) { return { v: S.V(el.n[0]) - S.V(el.n[1]), i: el.ti ? el.ti[0] : 0 }; },
+  readout(el, S) { const t = el.ti || [0, 0, 0]; return [['Contact', el.st?.on ? 'NO (energised)' : 'NC (at rest)'], ['Coil V', fmtSI(S.V(el.n[0]) - S.V(el.n[1]), 'V')], ['Coil I', fmtSI(t[0], 'A')], ['Contact I', fmtSI(t[2], 'A')]]; },
+});
+
+/* ------------------------------------------------------------------ */
+/* Outputs                                                             */
+/* ------------------------------------------------------------------ */
+
+def('motor', {
+  name: 'DC Motor', cat: 'Outputs', prefix: 'M', terms: TWO, box: [-2, -1.2, 2, 1.2], labelOff: [0, -1.4],
+  desc: 'Permanent-magnet DC motor: winding resistance and inductance, a back-EMF that grows with its speed, its rotor’s inertia and friction.',
+  props: [
+    { key: 'r', label: 'Winding resistance', unit: 'Ω', def: 2, min: 1e-3 },
+    { key: 'l', label: 'Winding inductance', unit: 'H', def: 1e-3, min: 0 },
+    { key: 'k', label: 'Motor constant', unit: 'V·s/rad', def: 0.01, min: 1e-9 },
+    { key: 'j', label: 'Rotor inertia', unit: 'kg·m²', def: 1e-6, min: 1e-12 },
+    { key: 'b', label: 'Friction', unit: 'N·m·s', def: 1e-6, min: 0 },
+    { key: 'load', label: 'Load torque', unit: 'N·m', def: 0, min: 0 },
+  ],
+  label: (c, el) => (el?.st ? `${Math.round((el.st.w || 0) * 60 / (2 * Math.PI))} rpm` : ''),
+  liveLabel: true,
+  draw(g, c, el) {
+    const f = g.fg;
+    g.line(-2, 0, -1.1, 0, g.tc(0)); g.line(1.1, 0, 2, 0, g.tc(1));
+    g.circle(0, 0, 1.1, f, g.bg);
+    g.text('M', 0, 0.02, { size: 0.95, weight: 600, color: f });
+    const th = el?.st?.th || 0;
+    g.circle(0.82 * Math.cos(th), 0.82 * Math.sin(th), 0.11, f, f);
+  },
+  init(el) { Object.assign(el.st, { i: 0, v: 0, w: 0, th: 0 }); },
+  stamp(el, S) {
+    const p = el.c.props;
+    el.rl = rlCompanion(el.st, S, +p.r, +p.l, +p.k * el.st.w);
+    S.G(el.n[0], el.n[1], el.rl.g); S.Isrc(el.n[0], el.n[1], el.rl.ih);
+  },
+  accept(el, S) {
+    const p = el.c.props, st = el.st, v = S.V(el.n[0]) - S.V(el.n[1]), i = el.rl.g * v + el.rl.ih;
+    const e = +p.k * st.w;
+    st.v = v - e; st.i = i;
+    el.ti = [i, -i];
+    if (S.mode !== 'tran') return;
+    const J = Math.max(+p.j, 1e-12), T = +p.k * i, tl = (+p.load || 0) * Math.tanh(st.w / 0.5);
+    st.w = (st.w + (S.dt * (T - tl)) / J) / (1 + (S.dt * (+p.b || 0)) / J);
+    st.th = (st.th + st.w * S.dt) % (2 * Math.PI);
+  },
+  ...TWO_TERM,
+  readout(el, S) {
+    const v = S.V(el.n[0]) - S.V(el.n[1]), i = el.ti ? el.ti[0] : 0, w = el.st?.w || 0;
+    return [['Voltage', fmtSI(v, 'V')], ['Current', fmtSI(i, 'A')], ['Speed', `${Math.round(w * 60 / (2 * Math.PI))} rpm`], ['Torque', fmtSI(+el.c.props.k * i, 'N·m')], ['Back-EMF', fmtSI(+el.c.props.k * w, 'V')]];
+  },
+});
+
+def('rgbled', {
+  name: 'RGB LED', cat: 'Outputs', prefix: 'D', terms: [[-3, 0], [3, -2], [3, 0], [3, 2]], box: [-3, -2.2, 3, 2.2], labelOff: [-1.2, -1.6], nonlinear: true,
+  desc: 'Red, green and blue LEDs in one, with a common cathode or anode: their light mixes.',
+  termNames: ['COM', 'R', 'G', 'B'],
+  props: [
+    { key: 'common', label: 'Common', type: 'select', def: 'cathode', options: ['cathode', 'anode'] },
+    { key: 'vfr', label: 'Red forward voltage', unit: 'V', def: 2, min: 0.5 },
+    { key: 'vfg', label: 'Green forward voltage', unit: 'V', def: 3, min: 0.5 },
+    { key: 'vfb', label: 'Blue forward voltage', unit: 'V', def: 3, min: 0.5 },
+  ],
+  label: (c) => (c.props.common === 'anode' ? 'CA' : 'CC'),
+  vfs: (c) => [+c.props.vfr, +c.props.vfg, +c.props.vfb],
+  ends(el, j) { const com = el.n[0], x = el.n[1 + j]; return el.c.props.common === 'anode' ? [com, x] : [x, com]; },
+  draw(g, c, el) {
+    const f = g.fg, I = el?.st?.I || [0, 0, 0], b = I.map(lit), m = Math.max(...b);
+    g.line(-3, 0, -1.3, 0, g.tc(0));
+    g.poly([[3, -2], [1.6, -2], [0.9, -1.0]], g.tc(1)); g.line(3, 0, 1.35, 0, g.tc(2)); g.poly([[3, 2], [1.6, 2], [0.9, 1.0]], g.tc(3));
+    if (m > 0.02) g.glow(0, 0, 1.4 + 1.8 * m, `${Math.round(255 * b[0])},${Math.round(255 * b[1])},${Math.round(255 * b[2])}`, m);
+    g.circle(0, 0, 1.35, f, m > 0.02 ? `rgb(${Math.round(60 + 195 * b[0])},${Math.round(60 + 195 * b[1])},${Math.round(60 + 195 * b[2])})` : g.bg);
+    ['R', 'G', 'B'].forEach((t, j) => g.text(t, 0.55, -0.75 + j * 0.75, { size: 0.5, weight: 600, color: m > 0.4 ? '#000' : g.muted }));
+    g.text(c.props.common === 'anode' ? '+' : '−', -0.6, 0, { size: 0.8, weight: 600, color: m > 0.4 ? '#000' : g.muted });
+  },
+  init(el) { el.st.vd = [0, 0, 0]; el.st.I = [0, 0, 0]; },
+  stamp(el, S) { this.vfs(el.c).forEach((vf, j) => { const [a, k] = this.ends(el, j); dStamp(S, el.st, j, a, k, ledIs(vf), 2 * VT); }); },
+  accept(el, S) {
+    const I = this.vfs(el.c).map((vf, j) => { const [a, k] = this.ends(el, j); return ledCur(S, a, k, vf); });
+    el.st.I = I;
+    const sgn = el.c.props.common === 'anode' ? 1 : -1, tot = I[0] + I[1] + I[2];
+    el.ti = [sgn * tot, -sgn * I[0], -sgn * I[1], -sgn * I[2]];
+  },
+  measure(el, S) { return { v: S.V(el.n[1]) - S.V(el.n[0]), i: el.st?.I?.[0] || 0 }; },
+  readout(el) { const I = el.st?.I || [0, 0, 0]; return [['Red', fmtSI(I[0], 'A')], ['Green', fmtSI(I[1], 'A')], ['Blue', fmtSI(I[2], 'A')]]; },
+});
+
+/* 7-segment displays: segments a–g and the point, each an LED to (or from) the common pin. */
+const SEG_LINES = [[-0.7, -2.05, 0.7, -2.05], [1.05, -1.72, 1.05, -0.33], [1.05, 0.33, 1.05, 1.72], [0.7, 2.05, -0.7, 2.05], [-1.05, 1.72, -1.05, 0.33], [-1.05, -0.33, -1.05, -1.72], [-0.7, 0, 0.7, 0]];
+const SEG_TAGS = [[0, -2.55], [1.52, -1.02], [1.52, 1.02], [0, 2.55], [-1.52, 1.02], [-1.52, -1.02], [0, -0.42]];   // where each segment's letter goes
+function seg7(anode) {
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
+  return {
+    name: anode ? '7-Segment Display (CA)' : '7-Segment Display (CC)', cat: 'Outputs', prefix: 'DS', nonlinear: true,
+    terms: [...names.map((_, i) => [-4, i - 4]), [0, 6]], box: [-4, -5, 3, 6], labelOff: [0, -5.3],
+    desc: anode ? 'Seven segments and a point, each an LED from the common anode (bottom).' : 'Seven segments and a point, each an LED to the common cathode (bottom).',
+    termNames: [...names, anode ? 'CA' : 'CC'],
+    props: [
+      { key: 'color', label: 'Color', type: 'select', def: 'red', options: Object.keys(LED_COLORS) },
+      { key: 'vf', label: 'Forward voltage @10 mA', unit: 'V', def: 2, min: 0.5 },
+    ],
+    label: () => '',
+    ends(el, j) { return anode ? [el.n[8], el.n[j]] : [el.n[j], el.n[8]]; },
+    draw(g, c, el) {
+      const f = g.fg, rgb = LED_COLORS[c.props.color] || LED_COLORS.red, I = el?.st?.I || [];
+      g.line(0, 5, 0, 6, g.tc(8));
+      g.roundRect(-3, -5, 6, 10, 0.4, f, g.bg);
+      names.forEach((n, i) => { g.line(-4, i - 4, -3, i - 4, g.tc(i)); g.text(n, -2.75, i - 4, { size: 0.42, align: 'left', color: g.muted, rotate: true }); });
+      const sk = (x, y) => [x + 0.35 - y * 0.12, y];
+      SEG_LINES.forEach((s, i) => {
+        const b = lit(I[i] || 0), [x1, y1] = sk(s[0], s[1]), [x2, y2] = sk(s[2], s[3]);
+        if (b > 0.02) g.glow((x1 + x2) / 2, (y1 + y2) / 2, 1.3, rgb, b * 0.7);
+        g.line(x1, y1, x2, y2, b > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * b})` : 'rgba(128,128,128,0.22)', 3.2);
+        const [lx, ly] = sk(...SEG_TAGS[i]);
+        g.text(names[i], lx, ly, { size: 0.4, color: g.muted, rotate: true });
+      });
+      const bp = lit(I[7] || 0), [px, py] = sk(1.55, 2.1);
+      g.text('dp', ...sk(1.55, 2.62), { size: 0.36, color: g.muted, rotate: true });
+      g.circle(px, py, 0.18, bp > 0.02 ? `rgb(${rgb})` : g.muted, bp > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * bp})` : 'rgba(128,128,128,0.22)');
+    },
+    paths: () => names.map((_, i) => ({ pts: [[-4, i - 4], [0, i - 4], [0, 6]], k: i })),
+    init(el) { el.st.vd = new Array(8).fill(0); el.st.I = new Array(8).fill(0); },
+    stamp(el, S) { const Is = ledIs(+el.c.props.vf); for (let j = 0; j < 8; j++) { const [a, k] = this.ends(el, j); dStamp(S, el.st, j, a, k, Is, 2 * VT); } },
+    accept(el, S) {
+      const I = names.map((_, j) => { const [a, k] = this.ends(el, j); return ledCur(S, a, k, +el.c.props.vf); });
+      el.st.I = I;
+      const s = anode ? 1 : -1;
+      el.ti = [...I.map((i) => -s * i), s * I.reduce((a, b) => a + b, 0)];
+    },
+    measure(el) { return { v: 0, i: el.st?.I?.reduce((a, b) => a + b, 0) || 0 }; },
+    readout(el) { const I = el.st?.I || []; return [['Lit', names.filter((_, i) => lit(I[i] || 0) > 0.05).join(' ') || '—'], ['Total current', fmtSI(I.reduce((a, b) => a + b, 0), 'A')]]; },
+  };
+}
+def('seg7cc', seg7(false));
+def('seg7ca', seg7(true));
+
+/* An LED matrix: an LED at every crossing of a row and a column (anodes on the rows, or cathodes). */
+const mxRC = (c) => [ci(c.props.rows, 1, 16), ci(c.props.cols, 1, 16)];
+function mxGeom(c) {
+  const [R, C] = mxRC(c), x0 = -Math.floor((C - 1) / 2), y0 = -Math.floor((R - 1) / 2);
+  return { R, C, x0, y0 };
+}
+def('ledmatrix', {
+  name: 'LED Matrix', cat: 'Outputs', prefix: 'DS', nonlinear: true,
+  labelOff(c) { const { R, C, x0, y0 } = mxGeom(c); return [x0 + (C - 1) / 2, y0 + R - 1 + 1.3]; },
+  desc: 'Rows (left) and columns (top) with an LED at every crossing: drive a row and a column to light it.',
+  props: [
+    { key: 'rows', label: 'Rows', def: 5, min: 1, max: 16, int: true },
+    { key: 'cols', label: 'Columns', def: 5, min: 1, max: 16, int: true },
+    { key: 'dir', label: 'On the rows', type: 'select', def: 'anodes', options: ['anodes', 'cathodes'] },
+    { key: 'color', label: 'Color', type: 'select', def: 'red', options: Object.keys(LED_COLORS) },
+    { key: 'vf', label: 'Forward voltage @10 mA', unit: 'V', def: 2, min: 0.5 },
+  ],
+  label: () => '',
+  termsOf(c) { const { R, C, x0, y0 } = mxGeom(c); return [...range(R, (r) => [x0 - 2, y0 + r]), ...range(C, (k) => [x0 + k, y0 - 2])]; },
+  termNameOf(c, k) { const R = mxRC(c)[0]; return k < R ? 'R' + (k + 1) : 'C' + (k - R + 1); },
+  box(c) { const { R, C, x0, y0 } = mxGeom(c); return [x0 - 2, y0 - 2, x0 + C - 1 + 0.7, y0 + R - 1 + 0.7]; },
+  ends(el, r, k) { const R = mxRC(el.c)[0], row = el.n[r], col = el.n[R + k]; return el.c.props.dir === 'cathodes' ? [col, row] : [row, col]; },
+  draw(g, c, el) {
+    const { R, C, x0, y0 } = mxGeom(c), f = g.fg, rgb = LED_COLORS[c.props.color] || LED_COLORS.red, I = el?.st?.I;
+    for (let r = 0; r < R; r++) g.line(x0 - 2, y0 + r, x0 - 0.7, y0 + r, g.tc(r));
+    for (let k = 0; k < C; k++) g.line(x0 + k, y0 - 2, x0 + k, y0 - 0.7, g.tc(R + k));
+    g.roundRect(x0 - 0.7, y0 - 0.7, C - 1 + 1.4, R - 1 + 1.4, 0.3, f, g.bg);
+    for (let r = 0; r < R; r++) for (let k = 0; k < C; k++) {
+      const b = I ? lit(I[r * C + k]) : 0, x = x0 + k, y = y0 + r;
+      if (b > 0.02) g.glow(x, y, 0.9, rgb, b * 0.8);
+      g.circle(x, y, 0.34, b > 0.02 ? `rgb(${rgb})` : g.muted, b > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * b})` : 'rgba(128,128,128,0.16)');
+    }
+  },
+  paths: () => [],
+  init(el) { const [R, C] = mxRC(el.c); el.st.vd = new Array(R * C).fill(0); el.st.I = new Array(R * C).fill(0); },
+  stamp(el, S) {
+    const [R, C] = mxRC(el.c), Is = ledIs(+el.c.props.vf);
+    if (el.st.vd.length !== R * C) this.init(el);
+    for (let r = 0; r < R; r++) for (let k = 0; k < C; k++) { const [a, b] = this.ends(el, r, k); dStamp(S, el.st, r * C + k, a, b, Is, 2 * VT); }
+  },
+  accept(el, S) {
+    const [R, C] = mxRC(el.c), vf = +el.c.props.vf, ti = new Array(R + C).fill(0), cath = el.c.props.dir === 'cathodes';
+    const I = new Array(R * C);
+    for (let r = 0; r < R; r++) for (let k = 0; k < C; k++) {
+      const [a, b] = this.ends(el, r, k), i = ledCur(S, a, b, vf);
+      I[r * C + k] = i;
+      ti[r] += cath ? -i : i; ti[R + k] += cath ? i : -i;
+    }
+    el.st.I = I; el.ti = ti;
+  },
+  measure(el) { return { v: 0, i: (el.st?.I || []).reduce((a, b) => a + b, 0) }; },
+  readout(el) { const I = el.st?.I || []; return [['LEDs lit', String(I.filter((i) => lit(i) > 0.05).length)], ['Total current', fmtSI(I.reduce((a, b) => a + b, 0), 'A')]]; },
+});
+
+TYPES.ledmatrix.terms = TYPES.ledmatrix.termsOf({ props: defaultProps('ledmatrix') });     // (its pins with the default size: for the part format's list)
+
+/* Buzzers. The passive one plays its note while the voltage on it reaches its turn-on voltage; the
+   active one plays whatever it is driven with (its pitch from the signal's own frequency). */
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const NOTES = []; for (let o = 3; o <= 7; o++) for (const n of NOTE_NAMES) NOTES.push(n + o);
+const noteHz = (n) => { const i = NOTES.indexOf(n); return i < 0 ? 440 : 440 * 2 ** ((i + 36 - 57) / 12); };
+function buzzerDraw(g, el, on) {
+  const f = g.fg;
+  g.line(-2, 0, -1, 0, g.tc(0)); g.line(1, 0, 2, 0, g.tc(1));
+  if (on) g.glow(0, -0.2, 1.8, '10,132,255', 0.5);
+  g.shape((x) => { x.moveTo(-1, 0.4); x.arc(0, 0.4, 1, Math.PI, 0); x.closePath(); }, f, g.bg);
+  g.line(-1, 0.4, 1, 0.4, f);
+  g.text('♪', 0, -0.05, { size: 0.8, color: on ? g.on : g.muted });
+  if (on) for (const r of [1.4, 1.85]) g.shape((x) => x.arc(0, 0.4, r, -Math.PI * 0.75, -Math.PI * 0.25), g.on);
+}
+const buzzerProps = (extra) => [{ key: 'r', label: 'Resistance', unit: 'Ω', def: 200, min: 1e-3 }, ...extra, { key: 'vol', label: 'Volume', type: 'range', def: 0.5, min: 0, max: 1, step: 0.05 }];
+def('buzzer', {
+  name: 'Passive Buzzer', cat: 'Outputs', prefix: 'BZ', terms: TWO, box: [-2, -2, 2, 0.6], labelOff: [0, 1],
+  desc: 'Plays its note while the voltage on it reaches its turn-on voltage.',
+  props: buzzerProps([{ key: 'note', label: 'Note', type: 'select', def: 'A4', options: NOTES }, { key: 'von', label: 'Turn-on voltage', unit: 'V', def: 1.5, min: 0 }]),
+  label: (c) => `${c.props.note} · ${Math.round(noteHz(c.props.note))} Hz`,
+  on: (el, S) => Math.abs(S.V(el.n[0]) - S.V(el.n[1])) >= +el.c.props.von,
+  draw(g, c, el, S) { buzzerDraw(g, el, !!(el && S && this.on(el, S))); },
+  stamp(el, S) { S.G(el.n[0], el.n[1], 1 / Math.max(+el.c.props.r, 1e-3)); },
+  accept(el, S) { const i = (S.V(el.n[0]) - S.V(el.n[1])) / Math.max(+el.c.props.r, 1e-3); el.ti = [i, -i]; },
+  sound(el, S) { return this.on(el, S) ? { f: noteHz(el.c.props.note), vol: +el.c.props.vol, type: 'square' } : null; },
+  ...TWO_TERM,
+});
+def('buzzer_a', {
+  name: 'Active Buzzer', cat: 'Outputs', prefix: 'BZ', terms: TWO, box: [-2, -2, 2, 0.6], labelOff: [0, 1],
+  desc: 'Sounds whatever it is driven with: its pitch follows the frequency of the signal on it.',
+  props: buzzerProps([]),
+  label: (c, el) => (el?.st?.f && el.st.live ? `${Math.round(el.st.f)} Hz` : ''),
+  liveLabel: true,
+  draw(g, c, el) { buzzerDraw(g, el, !!el?.st?.live); },
+  init(el) { Object.assign(el.st, { hi: 0, lo: 0, prev: 0, tc: -1, f: 0, live: false }); },
+  stamp(el, S) { S.G(el.n[0], el.n[1], 1 / Math.max(+el.c.props.r, 1e-3)); },
+  accept(el, S) {
+    const v = S.V(el.n[0]) - S.V(el.n[1]), st = el.st, r = Math.max(+el.c.props.r, 1e-3);
+    el.ti = [v / r, -v / r];
+    if (S.mode !== 'tran') return;
+    const k = Math.min(1, S.dt * 10);                   // (the envelope forgets in about 0.1 s)
+    st.hi = Math.max(v, st.hi - (st.hi - v) * k); st.lo = Math.min(v, st.lo + (v - st.lo) * k);
+    const mid = (st.hi + st.lo) / 2, swing = st.hi - st.lo;
+    if (st.prev < mid && v >= mid && swing > 0.5) {
+      if (st.tc >= 0) { const f = 1 / Math.max(S.t - st.tc, 1e-6); st.f = st.f ? st.f + (f - st.f) * 0.5 : f; }
+      st.tc = S.t;
+    }
+    st.prev = v;
+    st.live = swing > 0.5 && st.tc >= 0 && S.t - st.tc < Math.max(0.05, 3 / Math.max(st.f, 1)) && st.f >= 20;
+  },
+  sound(el) { return el.st?.live ? { f: clamp(el.st.f, 20, 12000), vol: +el.c.props.vol, type: 'square' } : null; },
+  ...TWO_TERM,
+});
+
+/* The speakers: a voice for each part that sounds, while the circuit runs (js/app.js calls update). */
+const Sound = {
+  voices: new Map(),
+  ctx() {
+    try {
+      const ac = Instruments.audio || (Instruments.audio = new (window.AudioContext || window.webkitAudioContext)());
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
+      return ac;
+    } catch { return null; }
+  },
+  update(app) {
+    const want = new Map();
+    if (app.running && app.net && !app.sim.error) {
+      for (const el of app.net.elements) {
+        if (!el.def.sound || !el.st) continue;
+        const s = el.def.sound(el, app.sim);
+        if (s && s.f > 0 && s.vol > 0) want.set(el.id, s);
+      }
+    }
+    if (!want.size && !this.voices.size) return;
+    const ac = this.ctx();
+    if (!ac) return;
+    const now = ac.currentTime;
+    for (const [id, s] of want) {
+      let v = this.voices.get(id);
+      if (!v) {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = s.type || 'square'; o.frequency.value = s.f; g.gain.value = 0;
+        o.connect(g).connect(ac.destination); o.start();
+        v = { o, g }; this.voices.set(id, v);
+      }
+      v.o.frequency.setTargetAtTime(s.f, now, 0.01);
+      v.g.gain.setTargetAtTime(0.12 * s.vol * s.vol, now, 0.01);
+    }
+    for (const [id, v] of this.voices) {
+      if (want.has(id)) continue;
+      v.g.gain.setTargetAtTime(0, now, 0.01);
+      try { v.o.stop(now + 0.08); } catch { /* ignore */ }
+      this.voices.delete(id);
+    }
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Mixed-signal: the 555, an ADC and a DAC                              */
+/* ------------------------------------------------------------------ */
+
+const T555 = blockLayout({ hw: 3, sp: 2, pins: [
+  { name: 'TRIG', side: 'l' }, { name: 'THR', side: 'l' }, { name: 'DIS', side: 'l' },
+  { name: 'OUT', side: 'r' }, { name: 'CTRL', side: 'r', row: 2 },
+  { name: 'VCC', side: 't', at: -1 }, { name: 'RESET', side: 't', at: 1 }, { name: 'GND', side: 'b' },
+] });
+def('timer555', {
+  name: '555 Timer', cat: 'Mixed-signal', prefix: 'U', terms: T555.pins.map((p) => [p.x, p.y]), box: T555.box, labelOff: [T555.box[2] + 0.3, T555.top],
+  desc: 'The classic timer: two comparators (at ⅓ and ⅔ of the supply, or of CTRL), a latch, an output stage and a discharge switch.',
+  termNames: T555.pins.map((p) => p.name),
+  label: () => '',
+  draw(g) { drawBlock(g, T555, '555', { titleSize: 1 }); },
+  paths: () => T555.pins.map((p, k) => ({ pts: [[p.x, p.y], [p.bx, p.by]], k })),
+  init(el) { el.st.out = false; },
+  stamp(el, S) {
+    const [, , dis, out, ctrl, vcc, , gnd] = el.n;
+    S.G(vcc, ctrl, 1 / 5000); S.G(ctrl, gnd, 1 / 10000);
+    S.G(out, el.st.out ? vcc : gnd, 0.1);
+    if (!el.st.out) S.G(dis, gnd, 0.1);
+  },
+  accept(el, S) {
+    const [trg, thr, dis, out, ctrl, vcc, rst, gnd] = el.n, V = (n) => S.V(n), st = el.st;
+    const ti = new Array(8).fill(0);
+    const ivc = (V(vcc) - V(ctrl)) / 5000, icg = (V(ctrl) - V(gnd)) / 10000;
+    ti[5] += ivc; ti[4] += icg - ivc; ti[7] -= icg;
+    const io = (V(out) - V(st.out ? vcc : gnd)) * 0.1;
+    ti[3] += io; ti[st.out ? 5 : 7] -= io;
+    if (!st.out) { const id = (V(dis) - V(gnd)) * 0.1; ti[2] += id; ti[7] -= id; }
+    el.ti = ti;
+    const g0 = V(gnd), vc = V(ctrl) - g0;
+    const reset = el.pts[6].deg > 1 && V(rst) - g0 < 0.7;
+    if (reset) st.out = false;
+    else if (V(trg) - g0 < vc / 2) st.out = true;
+    else if (V(thr) - g0 > vc) st.out = false;
+  },
+  measure(el, S) { return { v: S.V(el.n[3]) - S.V(el.n[7]), i: el.ti ? -el.ti[3] : 0 }; },
+  readout(el, S) { const g0 = S.V(el.n[7]); return [['Output', el.st?.out ? 'high' : 'low'], ['V_out', fmtSI(S.V(el.n[3]) - g0, 'V')], ['Upper threshold', fmtSI(S.V(el.n[4]) - g0, 'V')], ['Lower threshold', fmtSI((S.V(el.n[4]) - g0) / 2, 'V')]]; },
+});
+
+ddef('adc', {
+  name: 'ADC', cat: 'Mixed-signal', prefix: 'U', labelOff: [0, -2.6],
+  desc: 'Analog to digital: on each rising clock (or all the time, with CLK not wired) VIN as a number, from REF− (0) to REF+ (all ones).',
+  props: [BITS(4)],
+  lkey: (c) => pv(c, 'bits', 4, 1, 32),
+  layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'VIN', side: 'l', w: 1, a: true }, { name: 'REF+', side: 'l', w: 1, a: true }, { name: 'REF−', side: 'l', w: 1, a: true }, { name: 'CLK', side: 'l', w: 1, clk: true }, { name: 'D', side: 'r', w: pv(c, 'bits', 4, 1, 32), o: true }] }); },
+  draw(g, c) { drawBlock(g, this.lay(c), 'ADC'); },
+  setup(el) { el.st.code = 0; },
+  eval(el, D) {
+    const n = el.g[4].length;
+    if (D.open(3) || D.rise(3)) {
+      const vm = D.open(2) ? 0 : D.V(2), vp = D.open(1) ? LOGIC_HIGH : D.V(1);
+      const x = (D.V(0) - vm) / (Math.abs(vp - vm) > 1e-9 ? vp - vm : 1e-9);
+      el.st.code = clamp(Math.floor(x * 2 ** n), 0, 2 ** n - 1);
+    }
+    D.out(4, el.st.code);
+  },
+  more: (el) => [['Code', String(el.st?.code ?? 0)]],
+});
+ddef('dac', {
+  name: 'DAC', cat: 'Mixed-signal', prefix: 'U', labelOff: [0, -2.6], vsrc: 1,
+  desc: 'Digital to analog: VOUT from REF− (0) to REF+ (all ones would reach it), an ideal voltage source.',
+  props: [BITS(4)],
+  lkey: (c) => pv(c, 'bits', 4, 1, 32),
+  layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'D', side: 'l', w: pv(c, 'bits', 4, 1, 32) }, { name: 'REF+', side: 'l', w: 1, a: true }, { name: 'REF−', side: 'l', w: 1, a: true }, { name: 'VOUT', side: 'r', w: 1, a: true }] }); },
+  draw(g, c) { drawBlock(g, this.lay(c), 'DAC'); },
+  setup(el) { el.st.k = 0; },
+  astamp(el, S) {
+    const [, rp, rm, out] = el.n, k = el.st.k || 0, r = el.vrow;
+    S.VS(r, out, 0, 0);
+    if (el.pts[1].deg > 1) { if (rp > 0) S.M(r, rp - 1, -k); } else S.R(r, k * LOGIC_HIGH);
+    if (el.pts[2].deg > 1 && rm > 0) S.M(r, rm - 1, -(1 - k));
+  },
+  aaccept(el, S, ti) { ti[3] = S.I(el.vrow); },
+  eval(el, D) { const n = el.g[0].length; if (D.ok(0)) el.st.k = D.v(0) / 2 ** n; },
+  measure(el, S) { return { v: S.V(el.n[3]), i: el.ti ? -el.ti[3] : 0 }; },
+  more: (el, S) => [['VOUT', fmtSI(S.V(el.n[3]), 'V')]],
+});
+
+/* ------------------------------------------------------------------ */
+/* Instruments: an ohmmeter                                            */
+/* ------------------------------------------------------------------ */
+
+/* It measures as a real one does: 1 V behind 1 kΩ, the resistance from the voltage and the current
+   that flows (in a powered circuit it reads wrong, as a real one would). */
+const ohmsOf = (el, S) => {
+  const v = S.V(el.n[0]) - S.V(el.n[1]), i = 1e-3 - v * 1e-3;
+  return i <= 1e-11 || v / i > 1e9 ? Infinity : Math.max(0, v / i);
+};
+def('ohmmeter', {
+  name: 'Ohmmeter', cat: 'Instruments', prefix: 'OM', terms: TWO, box: [-2, -1, 2, 1], labelOff: [0, -1.2],
+  desc: 'Measures the resistance between its terminals (1 V behind 1 kΩ): use it on an unpowered circuit.',
+  label: (c, el, S) => { if (!el || !S) return 'Ω'; const r = ohmsOf(el, S); return Number.isFinite(r) ? fmtSI(r, 'Ω') : 'OL'; },
+  liveLabel: true,
+  draw(g) {
+    g.line(-2, 0, -1, 0, g.tc(0)); g.line(1, 0, 2, 0, g.tc(1));
+    g.circle(0, 0, 1, g.fg, g.bg);
+    g.text('Ω', 0, 0.02, { size: 1, weight: 600 });
+  },
+  stamp(el, S) { S.G(el.n[0], el.n[1], 1e-3); S.Isrc(el.n[1], el.n[0], 1e-3); },
+  accept(el, S) { const i = (S.V(el.n[0]) - S.V(el.n[1])) * 1e-3 - 1e-3; el.ti = [i, -i]; },
+  ...TWO_TERM,
+  readout(el, S) { const r = ohmsOf(el, S); return [['Resistance', Number.isFinite(r) ? fmtSI(r, 'Ω') : 'OL (open)'], ['Test current', fmtSI(el.ti ? -el.ti[0] : 0, 'A')]]; },
+});
+
+/* The order parts are listed in (the dock, the part search, the parts browser): by category, and
+   within one from the simplest and commonest on. TYPES itself is put in this order. */
+const PART_ORDER = {
+  Basics: ['ground', 'resistor', 'pot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp'],
+  Sources: ['dc', 'rail', 'ac', 'isrc', 'vcvs', 'vccs', 'ccvs', 'cccs'],
+  Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
+  Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'opamp'],
+  Outputs: ['rgbled', 'seg7cc', 'seg7ca', 'ledmatrix', 'buzzer', 'buzzer_a', 'motor'],
+  'Mixed-signal': ['timer555', 'adc', 'dac'],
+  'Digital I/O': ['logicin', 'clock', 'const', 'slider', 'joystick', 'logicout', 'splitter'],
+  Logic: ['buf', 'not', 'and', 'nand', 'or', 'nor', 'xor', 'xnor', 'tribuf', 'triinv'],
+  'Flip-flops': ['srlatch', 'srff', 'dff', 'jkff', 'tff'],
+  Plexers: ['mux', 'demux', 'decoder', 'encoder', 'bitsel', 'bin2bcd', 'bcd7'],
+  Arithmetic: ['adder', 'subtractor', 'multiplier', 'divider', 'negator', 'comparator', 'shifter', 'bitadder', 'fpu', 'fpcmp', 'int2fp', 'fp2int'],
+  Memory: ['register', 'counter', 'shiftreg', 'ram', 'rom'],
+  Instruments: ['voltmeter', 'ammeter', 'ohmmeter', 'dmm', 'oscilloscope', 'awg'],
+};
+CATEGORIES.splice(0, CATEGORIES.length, ...Object.keys(PART_ORDER), 'Annotation');
+(function orderTypes() {
+  const all = Object.values(TYPES), listed = new Set();
+  for (const [cat, types] of Object.entries(PART_ORDER)) for (const t of types) if (TYPES[t]) { TYPES[t].cat = cat; listed.add(t); }
+  const order = [...Object.values(PART_ORDER).flat().filter((t) => TYPES[t]), ...all.map((d) => d.type).filter((t) => !listed.has(t))];
+  const defs = order.map((t) => TYPES[t]);
+  for (const t of order) delete TYPES[t];
+  for (const d of defs) TYPES[d.type] = d;
+})();
+
+/* What the scope can show of the parts where it is not both their voltage and their current (js/app.js, scopeKinds). */
+const SCOPES = {
+  ground: [], voltmeter: ['v'], ammeter: ['i'], ohmmeter: [], dmm: [], oscilloscope: [],
+  netlabel: ['v'], clock: ['v'], seg7cc: ['i'], seg7ca: ['i'], ledmatrix: ['i'], dac: ['v', 'i'],
+};
+for (const [t, k] of Object.entries(SCOPES)) if (TYPES[t]) TYPES[t].scopes = k;

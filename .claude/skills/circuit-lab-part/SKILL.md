@@ -115,14 +115,18 @@ current ones):
     capacitor   2 terminals; values: c [F]
     inductor    2 terminals; values: l [H]
     transformer 4 terminals; values: l [H], ratio
+    cttransformer 5 terminals (P1, P2, S1, CT, S2); values: l [H], ratio, tap (0–1)
     lamp        2 terminals; values: v [V], p [W]
     dc          2 terminals; values: v [V]
     ac          2 terminals; values: amp [V], f [Hz], offset [V], phase [°]
     isrc        2 terminals; values: i [A]
     rail        1 terminal; values: v [V]
+    vcvs vccs ccvs cccs   4 terminals (+, −, C+, C−); values: gain [V/V, S, Ω, A/A]
     switch      2 terminals
-    button      2 terminals
+    button      2 terminals; values: latch [s]
+    button_nc   2 terminals; values: latch [s]
     spdt        3 terminals
+    relay       5 terminals (A1, A2, COM, NC, NO); values: r [Ω], l [H], von [V], voff [V]
     diode       2 terminals; values: is [A], n
     zener       2 terminals; values: vz [V]
     led         2 terminals; values: vf [V]
@@ -131,12 +135,25 @@ current ones):
     nmos        3 terminals (G, D, S); values: vt [V], k [A/V²], lambda [1/V]
     pmos        3 terminals (G, D, S); values: vt [V], k [A/V²], lambda [1/V]
     opamp       3 terminals (−, +, out); values: gain, vmax [V], vmin [V]
-    not         2 terminals (inputs, then the output)
-    and nand or nor xor xnor   3 terminals (inputs, then the output)
+    motor       2 terminals; values: r [Ω], l [H], k [V·s/rad], j [kg·m²], b [N·m·s], load [N·m]
+    rgbled      4 terminals (COM, R, G, B); values: vfr [V], vfg [V], vfb [V]
+    seg7cc      9 terminals (a, b, c, d, e, f, g, dp, CC); values: vf [V]
+    seg7ca      9 terminals (a, b, c, d, e, f, g, dp, CA); values: vf [V]
+    buzzer      2 terminals; values: r [Ω], von [V]
+    buzzer_a    2 terminals; values: r [Ω]
+    timer555    8 terminals (TRIG, THR, DIS, OUT, CTRL, VCC, RESET, GND)
+    not buf     2 terminals (A, Y)
+    and nand or nor xor xnor   3 terminals (A, B, Y)
+    tribuf triinv   3 terminals (A, EN, Y)
     dff         4 terminals (D, CLK, Q, Q̅)
+    srff        5 terminals (S, CLK, R, Q, Q̅)
+    srlatch     4 terminals (S̅, R̅, Q, Q̅)
+    tff         4 terminals (T, CLK, Q, Q̅)
+    jkff        5 terminals (J, CLK, K, Q, Q̅)
     clock       1 terminal; values: f [Hz]
     voltmeter   2 terminals
     ammeter     2 terminals
+    ohmmeter    2 terminals
 
 ### Logic — digital behaviour, worked out once per time step
 

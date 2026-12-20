@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS = {
   theme: 'system', canvas: 'theme', canvasCustom: '#f4f1e8',
   inspector: true, scope: false, scopeH: 230,
   wireDwell: 700,
+  adjustHold: 400,                      // ms holding still on a potentiometer (or a tap) before a drag moves its wiper
   analysis: null,
   lang: '',                             // the interface's language ('' : as the device prefers; js/lang.js)                       // the play button's analysis and its settings (js/analysis.js)                       // ms holding still while drawing a wire puts a corner down (0: never)
   orient: 'landscape', offPage: false, zoomLock: false, hLock: false,
@@ -207,12 +208,13 @@ class App {
     this.elById = new Map(this.net.elements.map((e) => [e.id, e]));
     this.sheetLinks = sheetLinks(this.net);
     if (this.scope.sync()) this.renderScopeChips();
-    this.hideBanner();
+    this.renderErrors();
     this.editor.dirty = true;
     this.refreshHLock?.();
   }
   /** Change made during a gesture or a toggle: re-solve, show it to others, no undo step. */
   live(save = false) {
+    this.simErrors = [];                           // (the circuit changed: what failed may work now; recompile shows it)
     this.recompile();
     if (!this.running && this.simActive) this.settle();
     Live.changed(true);
@@ -237,6 +239,7 @@ class App {
     for (const [id, s] of this.snap) if (!cur.has(id)) changes.push({ id, before: s, after: null });
     this.snap = cur;
     if (changes.length || doc) {
+      if (this.simErrors?.length) { this.simErrors = []; this.renderErrors(); }     // (the circuit changed: what failed may work now)
       this.history = this.history.slice(0, this.hIndex + 1);
       this.history.push({ changes, doc });
       if (this.history.length > 300) this.history.shift();
@@ -712,6 +715,7 @@ class App {
     if (this.settings.scope && this.scope.dirty) { this.scope.render(); this.scope.dirty = false; }
     this.scopeSheet?.step(dt);
     if (Instruments.panels.size) Instruments.update();         // the instruments' front panels
+    Sound.update(this);                                         // buzzers
     if (ts - (this.lastUi || 0) > 120) { this.lastUi = ts; this.updateLive(); }
     requestAnimationFrame((t) => this.loop(t));
   }
@@ -728,7 +732,8 @@ class App {
   }
   failed() {
     this.setRunning(false);
-    this.showBanner(this.sim.error || 'Simulation error');
+    this.simErrors = [{ msg: this.sim.error || 'Simulation error', places: this.sim.errorPlaces(), sim: true }];
+    this.renderErrors();
   }
 
   /** The analysis the play button runs, and its settings (remembered). */
@@ -771,7 +776,7 @@ class App {
   setRunning(on) {
     if (this.analysisCfg().mode !== 'tran') on = false;          // (another analysis is chosen: nothing runs in time)
     this.running = on;
-    if (on && this.sim.error) this.recompile();
+    if (on && (this.sim.error || this.simErrors?.length)) { this.simErrors = []; this.recompile(); }
     const b = $('#btn-run');
     b.innerHTML = on ? ICONS.pause : ICONS.play;
     b.title = on ? 'Pause (Space)' : 'Run (Space)';
@@ -790,7 +795,8 @@ class App {
     this.simActive = false;
     this.scope.clear();
     for (const e of this.net.edges) e.phase = 0;
-    this.hideBanner();
+    this.simErrors = [];
+    this.renderErrors();
     this.editor.dirty = true;
     this.updateLive();
   }
@@ -914,7 +920,7 @@ class App {
   }
   closeMenus() {
     for (const m of document.querySelectorAll('.menu.open')) if (m.id !== 'g-menu') m.classList.remove('open');
-    for (const b of document.querySelectorAll('#btn-menu, #btn-zoom, #btn-search, #nav-path, #live-pill, #btn-mode, #lang-btn, .dd')) b.setAttribute('aria-expanded', 'false');
+    for (const b of document.querySelectorAll('#btn-menu, #btn-zoom, #btn-search, #nav-path, #live-pill, #btn-mode, #lang-btn, .dd, .err-more')) b.setAttribute('aria-expanded', 'false');
   }
   /* Zoom lock (the zoom menu, as in Whiteboard): the zoom stays where it is. Pinching only moves the
      board, and zoom in, zoom out, actual size and fit are off until it is unlocked. */
@@ -1201,13 +1207,22 @@ class App {
   /* The selection bar: in the row of the top bars when it fits there (only its icons if need be, as
      in Whiteboard); otherwise just under them (or under a panel in that row). */
   fitSelBar() {
+    this.fitSelBarRow();
+    // Under the error banner when that is up, never over it (its list and the selection's Delete would meet).
+    const bar = $('#sel-bar'), bn = $('#banner'), root = document.documentElement;
+    if (!bar.classList.contains('on') || bn.hidden) return;
+    const br = bn.getBoundingClientRect(), set = parseFloat(root.style.getPropertyValue('--selbar-top')), h = bar.offsetHeight;
+    const top = Number.isFinite(set) ? set : bar.getBoundingClientRect().top;
+    if (top < br.bottom + 6 && top + h > br.top - 6) root.style.setProperty('--selbar-top', Math.round(br.bottom + 8) + 'px');
+  }
+  fitSelBarRow() {
     const bar = $('#sel-bar'), root = document.documentElement;
     if (!bar.classList.contains('on') || this.selBelow === undefined) return;
     const hits = () => {
       const r = bar.getBoundingClientRect();
       return ['#bar-file', '#bar-view', '#bar-sim', '#dock', '#bar-nav', '#nova'].some((s) => { const q = $(s).getBoundingClientRect(); return q.width && r.left < q.right + 8 && r.right > q.left - 8 && r.top < q.bottom && r.bottom > q.top; });
     };
-    bar.classList.remove('compact');
+    bar.classList.remove('compact', 'wrap');
     if (this.selRow !== null) {
       root.style.removeProperty('--selbar-top');
       if (!hits()) return;
@@ -1217,6 +1232,7 @@ class App {
     }
     root.style.setProperty('--selbar-top', this.selBelow + 'px');
     if (bar.offsetWidth > innerWidth - 24) bar.classList.add('compact');
+    if (bar.offsetWidth > innerWidth - 24) bar.classList.add('wrap');      // still too wide (a phone): two rows
   }
   /** Put a popover beside a docked panel, on the side away from its edge. */
   besidePanel(m, r, edge, gap) {
@@ -1467,6 +1483,7 @@ class App {
       const up = (ev) => {
         stop();
         if (gone) return;
+        el.blur();                     // (the board's keys are the board's: R turns what was put down, without lighting this button up)
         if (dragging) {
           const over = document.elementFromPoint(ev.clientX, ev.clientY);
           if (over === this.editor.cv && ev.type === 'pointerup') this.editor.dropAt(ev.clientX, ev.clientY);
@@ -1492,12 +1509,8 @@ class App {
     this.editor.placing.sticky = !!sticky;
     this.placingChanged();
     if (d.dockTool || type === 'netlabel') return;         // (the dock's own tools say nothing: their button is lit)
-    if (sticky) {
-      const touch = matchMedia('(pointer: coarse)').matches;
-      const tap = touch ? 'tap' : 'click';
-      this.toast(`A ${d.name.toLowerCase()} at every ${tap} on the board${touch ? '' : ' · R rotates · right-click or Esc stops'}`, 'Done', () => this.editor.cancelPlacing(), 600000);
-      this.placeToast = true;
-    } else if (d.single) this.toast(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} the board to put down the ${d.name.toLowerCase()}`);
+    // (Putting down one at every tap or click says nothing: the part's button in the dock stays lit; tap it again, Esc or a right click stops.)
+    if (!sticky && d.single) this.toast(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} the board to put down the ${d.name.toLowerCase()}`);
   }
 
   toggleSearch() {
@@ -1515,10 +1528,24 @@ class App {
     const q = $('#search').value.trim().toLowerCase();
     const host = $('#search-results');
     host.innerHTML = '';
+    // In the dock's order, under their categories' headings (as in the parts browser); your own parts last.
+    const tr = (t) => (WB.l10n ? WB.l10n.t(t) : t);
+    const hit = (d) => !d.hidden && (!q || d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q)
+      || tr(d.name).toLowerCase().includes(q) || tr(d.cat).toLowerCase().includes(q));
+    const groups = new Map();
+    for (const cat of CATEGORIES) groups.set(cat, []);
     for (const d of Object.values(TYPES)) {
-      if (d.hidden) continue;
-      if (q && !(d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q))) continue;
-      host.appendChild(this.partButton(d));
+      if (!hit(d)) continue;
+      const cat = d.custom ? d.cat || 'My parts' : d.cat;
+      if (!groups.has(cat)) groups.set(cat, []);
+      groups.get(cat).push(d);
+    }
+    for (const [cat, list] of groups) {
+      if (!list.length) continue;
+      const h = document.createElement('h3');
+      h.className = 'g-cat'; h.textContent = cat;
+      host.appendChild(h);
+      for (const d of list) host.appendChild(this.partButton(d));
     }
     requestAnimationFrame(() => { for (const el of host.querySelectorAll('.part')) Editor.drawIcon(el.querySelector('canvas'), el.dataset.type, this.editor.colors); });
   }
@@ -1699,6 +1726,9 @@ class App {
         end: () => this.commit(),
       });
     }
+    if (p.int || p.max !== undefined) {         // a whole number in a range (a width, a count): the part's pins may change with it
+      return this.numberInput(v, p.unit, (x) => { set(clamp(p.int ? Math.round(x) : x, p.min ?? -Infinity, p.max ?? Infinity), true); this.refreshInspector(true); }, { min: p.min });
+    }
     return this.numberInput(v, p.unit, (x) => set(x), { min: p.min });
   }
 
@@ -1743,12 +1773,24 @@ class App {
     s2.appendChild(list);
     this.liveRows = { c, list };
     this.renderReadouts(rows);
-    if (d.measure) {
-      this.actions(host, [
-        ['wave', this.scope.has(this.pid(c.id), 'v') ? 'Remove V' : 'Scope V', () => this.scopeToggle(c, 'v')],
-        ['wave', this.scope.has(this.pid(c.id), 'i') ? 'Remove I' : 'Scope I', () => this.scopeToggle(c, 'i')],
-      ]);
+    const kinds = this.scopeKinds(c);
+    if (kinds.length) {
+      const acts = this.actions(host, kinds.map((k) => ['wave', this.scope.has(this.pid(c.id), k) ? `Remove ${k.toUpperCase()}` : `Scope ${k.toUpperCase()}`, () => this.scopeToggle(c, k), kinds.length === 1 ? 'wide' : '']));
+      void acts;
     }
+  }
+  /* What of a part the scope can show: its voltage ('v') and its current ('i'), where they mean
+     something. A part may say (def.scopes); a logic part's is its (1-bit) pin's voltage, nothing on a
+     bus; any other part both. */
+  scopeKinds(c) {
+    const d = TYPES[c.type];
+    if (!d || !d.measure || d.annotation) return [];
+    if (d.scopes) return typeof d.scopes === 'function' ? d.scopes(c, this.elOf(c)) : d.scopes;
+    if (d.digital) {
+      const l = d.lay(c), k = l.outs[0] ?? 0, p = l.pins[k];
+      return p && p.w === 1 && !p.a ? ['v'] : p && p.a ? ['v', 'i'] : [];
+    }
+    return ['v', 'i'];
   }
   renderReadouts(rows) {
     const list = this.liveRows?.list;
@@ -1769,6 +1811,7 @@ class App {
     this.liveRows = { wire: w, list };
     this.updateLive();
     const id = 'w:' + this.pid(w.id);
+    if (this.ptAt(w.x1, w.y1)?.g) return;                  // (a bus: no voltage or current to show)
     this.actions(host, [
       ['wave', this.scope.has(id, 'v') ? 'Remove V' : 'Scope V', () => this.scopeToggleWire(w, 'v')],
       ['wave', this.scope.has(id, 'i') ? 'Remove I' : 'Scope I', () => this.scopeToggleWire(w, 'i')],
@@ -1829,7 +1872,8 @@ class App {
       const w = lr.wire;
       const p = this.ptAt(w.x1, w.y1);
       const e = this.net?.edges.find((q) => q.w === w);
-      this.renderReadouts([['Node voltage', p ? (p.node === 0 ? '0 V (ground)' : fmtSI(this.sim.V(p.node), 'V')) : '—'], ['Current', e ? fmtSI(Math.abs(e.I), 'A') : '—']]);
+      if (p?.g) this.renderReadouts([['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => this.sim.S.code(g)))]]);
+      else this.renderReadouts([['Node voltage', p ? (p.node === 0 ? '0 V (ground)' : fmtSI(this.sim.V(p.node), 'V')) : '—'], ['Current', e ? fmtSI(Math.abs(e.I), 'A') : '—']]);
     }
   }
 
@@ -1997,11 +2041,10 @@ class App {
       ], [x, y]);
       return;
     }
-    if (target && TYPES[target.type].readout && !TYPES[target.type].annotation) {
-      items.push({ label: this.scope.has(this.pid(target.id), 'v') ? 'Remove voltage from scope' : 'Scope voltage', action: () => this.scopeToggle(target, 'v') });
-      items.push({ label: this.scope.has(this.pid(target.id), 'i') ? 'Remove current from scope' : 'Scope current', action: () => this.scopeToggle(target, 'i') });
-      items.push({ sep: true });
-    }
+    const kinds = target && target.type ? this.scopeKinds(target) : [];
+    if (kinds.includes('v')) items.push({ label: this.scope.has(this.pid(target.id), 'v') ? 'Remove voltage from scope' : 'Scope voltage', action: () => this.scopeToggle(target, 'v') });
+    if (kinds.includes('i')) items.push({ label: this.scope.has(this.pid(target.id), 'i') ? 'Remove current from scope' : 'Scope current', action: () => this.scopeToggle(target, 'i') });
+    if (kinds.length) items.push({ sep: true });
     if (hit?.kind === 'wire') {
       const wid = 'w:' + this.pid(hit.wire.id);
       items.push({ label: this.scope.has(wid, 'v') ? 'Remove voltage from scope' : 'Scope voltage', action: () => this.scopeToggleWire(hit.wire, 'v') });
@@ -2538,6 +2581,11 @@ class App {
     dw.value = String((s.wireDwell || 0) / 1000);
     dw.onchange = () => { const v = parseFloat(String(dw.value).replace(',', '.')); s.wireDwell = Number.isFinite(v) ? Math.round(clamp(v, 0, 10) * 1000) : 700; dw.value = String(s.wireDwell / 1000); this.saveSettings(); };
     dw.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') dw.blur(); };
+    // Adjusting a wiper: hold this long on the part, then drag.
+    const ah = $('#adjust-hold');
+    ah.value = String((s.adjustHold ?? 400) / 1000);
+    ah.onchange = () => { const v = parseFloat(String(ah.value).replace(',', '.')); s.adjustHold = Number.isFinite(v) ? Math.round(clamp(v, 0, 10) * 1000) : 400; ah.value = String(s.adjustHold / 1000); this.saveSettings(); };
+    ah.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') ah.blur(); };
     const field = (id, key) => { const i = $(id); i.value = s[key] || ''; i.oninput = () => { s[key] = i.value.trim(); this.saveSettings(); }; i.onkeydown = (e) => e.stopPropagation(); };
     field('#turn-url', 'turnUrl'); field('#turn-user', 'turnUser'); field('#turn-pass', 'turnPass');
     const nick = $('#nick');
@@ -3078,11 +3126,95 @@ class App {
     this.toast(`${what}${step ? ` (${step})` : ''}: ${e && e.message ? e.message : e}`, null, null, 8000);
   }
 
-  showBanner(msg) {
+  showBanner(msg, reset = true) {
     const b = $('#banner');
-    b.innerHTML = `<span>${escapeHtml(msg)}</span><button id="banner-reset">Reset simulation</button>`;
+    b.innerHTML = [].concat(msg).map((m) => `<span>${escapeHtml(m)}</span>`).join('<span> · </span>') + (reset ? '<button id="banner-reset">Reset simulation</button>' : '');
     b.hidden = false;
-    $('#banner-reset').onclick = () => { this.resetSim(); this.recompile(); this.setRunning(true); };
+    if (reset) $('#banner-reset').onclick = () => { this.resetSim(); this.recompile(); this.setRunning(true); };
+  }
+  /* The errors: the simulation's (it stopped) and the widths that don't fit together (js/sim.js),
+     in the banner at the top: the first one, and with more, a list of them all under it. Each one
+     clicked goes to where it is. */
+  errorText(e) {
+    return e.kind === 'label' ? `Net label “${e.name}” joins nets of different widths (${e.wa}-bit and ${e.wb}-bit)`
+      : e.kind === 'pin' ? `Sheet pin “${e.name}” has different widths outside and inside (${e.wa}-bit and ${e.wb}-bit)`
+        : 'Wires of different widths are joined (a bus with a 1-bit wire or an analog part)';
+  }
+  renderErrors() {
+    const all = [...(this.simErrors || []), ...(this.net?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] }))];
+    const b = $('#banner'), menu = $('#err-menu');
+    this.errorList = all;
+    if (!all.length) { const was = !b.hidden; b.hidden = true; menu.classList.remove('open'); if (was) this.fitSelBar(); return; }
+    b.textContent = '';
+    const first = document.createElement('button');
+    first.className = 'err-msg'; first.textContent = all[0].msg;
+    if (all[0].places?.length) first.title = 'Show where it is';
+    first.onclick = () => { this.closeMenus(); this.goToError(all[0]); };
+    b.appendChild(first);
+    if (all.length > 1) {
+      const more = document.createElement('button');
+      more.className = 'err-more'; more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-expanded', String(menu.classList.contains('open')));
+      more.innerHTML = `<span>${escapeHtml(`${all.length} errors`)}</span>${ICONS.chevDown}`;
+      more.onclick = (e) => { e.stopPropagation(); this.toggleErrorList(); };
+      b.appendChild(more);
+    }
+    if (this.simErrors?.length) {
+      const r = document.createElement('button');
+      r.id = 'banner-reset'; r.textContent = 'Reset simulation';
+      r.onclick = () => { this.resetSim(); this.recompile(); this.setRunning(true); };
+      b.appendChild(r);
+    }
+    b.hidden = false;
+    this.fitSelBar();
+    if (menu.classList.contains('open')) this.fillErrorList();
+  }
+  fillErrorList() {
+    const m = $('#err-menu');
+    m.textContent = '';
+    for (const e of this.errorList || []) {
+      const it = document.createElement('button');
+      it.className = 'mi err-mi'; it.setAttribute('role', 'menuitem');
+      const t = document.createElement('span'); t.textContent = e.msg; it.appendChild(t);
+      it.disabled = !e.places?.length;
+      it.onclick = () => { this.closeMenus(); this.goToError(e); };
+      m.appendChild(it);
+    }
+    const r = $('#banner').getBoundingClientRect();
+    m.style.top = Math.round(r.bottom + 8) + 'px';
+    m.style.left = Math.round(clamp(r.left + r.width / 2 - m.offsetWidth / 2, 8, innerWidth - m.offsetWidth - 8)) + 'px';
+  }
+  toggleErrorList() {
+    const m = $('#err-menu'), open = m.classList.contains('open');
+    this.closeMenus();
+    if (open) return;
+    m.classList.add('open');
+    this.fillErrorList();
+    document.querySelector('#banner .err-more')?.setAttribute('aria-expanded', 'true');
+  }
+  /** Show where an error is: on the sheet on screen if it is there too, otherwise on its own sheet. */
+  goToError(e) {
+    const places = e.places || [];
+    if (!places.length) return;
+    const here = this.scopePrefix, pl = places.find((p) => p.scope === here) || places[0];
+    if (pl.scope !== here) {
+      const chain = [];
+      let circ = this.root;
+      for (const id of pl.scope.split('/').filter(Boolean)) {
+        const c = circ.components.find((q) => q.id === id);
+        if (!c || !c.sheet) return;
+        chain.push(c); circ = c.sheet;
+      }
+      this.goToSheets(chain);
+    }
+    const comp = pl.id ? this.circuit.components.find((c) => c.id === pl.id) : null;
+    if (comp) { this.editor.sel = this.withGroups(new Set([comp.id])); this.selectionChanged(); }
+    const bx = comp ? worldBox(comp) : [pl.x, pl.y, pl.x, pl.y], mx = (bx[0] + bx[2]) / 2, my = (bx[1] + bx[3]) / 2;
+    const ins = this.insets(), ed = this.editor, s = clamp(Math.max(ed.scale, 28), 2, 60);
+    const cx = ins.left + (ed.W - ins.left - ins.right) / 2, cy = ins.top + (ed.H - ins.top - ins.bottom) / 2;
+    ed.animateTo(s, cx - mx * s, cy - my * s);
+    ed.errPulse = { x: pl.x, y: pl.y, t: performance.now() };
+    ed.dirty = true;
   }
   hideBanner() { const b = $('#banner'); if (b) b.hidden = true; }
 }

@@ -31,6 +31,9 @@
 <script defer src="js/lang.js"></script>
 <script defer src="js/components.js"></script>
 <script defer src="js/instruments.js"></script>
+<script defer src="js/digital.js"></script>
+<script defer src="js/devices.js"></script>
+<script defer src="js/memedit.js"></script>
 <script defer src="js/analysis.js"></script>
 <script defer src="js/files.js"></script>
 <script defer src="js/sim.js"></script>
@@ -215,7 +218,8 @@
   <canvas id="scope-canvas"></canvas>
 </section>
 
-<div id="banner" class="banner glass" hidden></div>
+<div id="banner" class="banner glass" role="alert" hidden></div>
+<div class="glass menu" id="err-menu" role="menu"></div>
 
 <!-- data-squeeze: where the menu doesn't fit the screen, items go in this order (lowest first), as in Whiteboard. -->
 <div class="glass menu" id="menu" role="menu">
@@ -349,6 +353,10 @@
         <div><label for="dwell">Wire corner after a pause</label><p class="note">Click a part’s connection point to start a wire, click to put corners down, and click a connection to finish. Holding still this long while drawing a wire puts a corner down too: handy with a finger. 0: off.</p></div>
         <span class="num"><input type="number" id="dwell" min="0" max="10" step="0.1" value="0.7" inputmode="decimal"><i>s</i></span>
       </div>
+      <div class="row">
+        <div><label for="adjust-hold">Hold before adjusting</label><p class="note">Press and hold a potentiometer or a transformer’s tap this long, then drag along it to move the wiper. The further you drag away from the part, the finer it moves.</p></div>
+        <span class="num"><input type="number" id="adjust-hold" min="0" max="10" step="0.1" value="0.4" inputmode="decimal"><i>s</i></span>
+      </div>
     </div>
     <div class="group" id="set-speed">
       <div class="row col">
@@ -420,7 +428,7 @@
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.20.03.</p>
+      <p id="app-version">version: 2026.12.20.04.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>
@@ -482,6 +490,33 @@
 <div class="glass menu" id="g-menu" role="menu"></div>
 <div class="glass menu" id="ai-model-menu" role="listbox"></div>
 <div class="glass" id="g-ghost" aria-hidden="true"></div>
+
+<!-- A memory's contents (js/memedit.js): its words in a table, as in Logisim's hex editor -->
+<div class="scrim" id="memedit" role="dialog" aria-modal="true" aria-labelledby="me-title">
+  <div class="sheet wide me-sheet">
+    <div class="sheet-head me-head">
+      <div class="g-title"><h2 id="me-title">Contents</h2><p class="me-sub" id="me-sub" data-l10n="off"></p></div>
+      <div class="me-tools">
+        <button class="sel-btn" id="me-open">Open…</button>
+        <button class="sel-btn" id="me-save">Save…</button>
+        <button class="sel-btn me-danger" id="me-clear">Clear…</button>
+        <span class="sep"></span>
+        <button class="pill-btn" data-close>Done</button>
+      </div>
+    </div>
+    <div class="me-table">
+      <div class="me-scroll" id="me-scroll" tabindex="0" data-l10n="off"><div class="me-rows" id="me-rows"></div></div>
+      <div class="me-track" id="me-track" aria-hidden="true"><div class="me-thumb" id="me-thumb"></div></div>
+    </div>
+    <div class="me-foot">
+      <label class="me-field"><span>Address</span><input type="text" id="me-at" spellcheck="false" autocomplete="off" title="Go to an address (hexadecimal)"></label>
+      <label class="me-field"><span>Value</span><input type="text" id="me-val" spellcheck="false" autocomplete="off" title="Value (hexadecimal)"></label>
+      <span class="me-gap"></span>
+      <label class="me-field"><span>File format</span><span id="me-fmt-host"></span></label>
+    </div>
+    <input type="file" id="me-file" hidden>
+  </div>
+</div>
 
 <!-- Examples (laid out like the gallery) -->
 <div class="scrim" id="examples" role="dialog" aria-modal="true" aria-labelledby="examples-title">

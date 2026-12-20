@@ -11,6 +11,7 @@ const VT = 0.025852;
 const GON = 1e3;          // closed-switch conductance (1 mΩ)
 const LOGIC_HIGH = 5;
 const LOGIC_TH = 2.5;
+const LOGIC_X = 0.3;       // within this of the threshold a logic level is undefined (a net nobody drives sits there)
 const LOGIC_G = 1 / 10;  // logic output impedance 10 Ω
 
 /* ------------------------------------------------------------------ */
@@ -389,15 +390,12 @@ def('lamp', {
 
 def('dc', {
   name: 'DC Voltage', cat: 'Sources', key: 'v', prefix: 'V', terms: VERT, box: [-1, -2, 1, 2], labelOff: [1.3, 0], vsrc: 1, autoGround: 1,
-  desc: 'Ideal battery. Top terminal is positive.',
+  desc: 'Ideal voltage source. Top terminal is positive.',
   props: [{ key: 'v', label: 'Voltage', unit: 'V', def: 5 }],
   label: (c) => fmtSI(c.props.v, 'V'),
   draw(g) {
-    const f = g.fg;
-    g.line(0, -2, 0, -0.45, g.tc(0)); g.line(0, 0.45, 0, 2, g.tc(1));
-    g.line(-0.95, -0.45, 0.95, -0.45, f); g.line(-0.5, -0.15, 0.5, -0.15, f, 1.8);
-    g.line(-0.95, 0.15, 0.95, 0.15, f); g.line(-0.5, 0.45, 0.5, 0.45, f, 1.8);
-    plus(g, 0.75, -1.05, 0.2, f);
+    sourceCircle(g);
+    plus(g, 0, -0.45, 0.24, g.fg); minus(g, 0, 0.5, 0.24, g.fg);
   },
   stamp(el, S) { S.VS(el.vrow, el.n[0], el.n[1], el.c.props.v); },
   accept(el, S) { const i = S.I(el.vrow); el.ti = [i, -i]; },
@@ -481,28 +479,55 @@ def('switch', {
   ...TWO_TERM,
 });
 
-def('button', {
-  name: 'Push Button', cat: 'Switches', prefix: 'S', terms: TWO, box: [-2, -1.3, 2, 0.4], labelOff: [0, 0.8], interactive: true,
-  desc: 'Closed only while held down.',
-  props: [{ key: 'nc', label: 'Normally closed', type: 'bool', def: false }],
-  draw(g, c) {
-    const f = g.fg, on = !!c._pressed !== !!c.props.nc;
-    g.line(-2, 0, -1, 0, g.tc(0)); g.line(1, 0, 2, 0, g.tc(1));
-    g.circle(-1, 0, 0.14, f, f); g.circle(1, 0, 0.14, f, f);
-    const y = on ? -0.2 : -0.65;
-    g.line(-1.15, y, 1.15, y, on && !g.sel ? g.tc(0) : f);
-    g.line(0, y, 0, y - 0.6, f);
-    g.line(-0.4, y - 0.6, 0.4, y - 0.6, f);
-  },
-  interact(c, phase) {
-    if (phase === 'down') { c._pressed = true; return true; }
-    if (phase === 'up') { c._pressed = false; return true; }
-    return false;
-  },
-  stamp(el, S) { if (!!el.c._pressed !== !!el.c.props.nc) S.G(el.n[0], el.n[1], GON); },
-  accept(el, S) { const i = !!el.c._pressed !== !!el.c.props.nc ? (S.V(el.n[0]) - S.V(el.n[1])) * GON : 0; el.ti = [i, -i]; },
-  ...TWO_TERM,
-});
+/* A push button: closed (or, normally closed, open) while held. Held for its latch time, it stays
+   down when let go, until it is pressed again (0: never). */
+const latchOf = (c) => (Number.isFinite(+c.props.latch) ? Math.max(0, +c.props.latch) : 2);
+const latching = (c) => !c._latched && c._pressed && latchOf(c) > 0 && performance.now() - (c._t0 || 0) >= latchOf(c) * 1000;
+function pushButton(nc) {
+  return {
+    name: nc ? 'Push Button (NC)' : 'Push Button', cat: 'Switches', prefix: 'S', terms: TWO, box: nc ? [-2, -1.05, 2, 0.75] : [-2, -1.3, 2, 0.4], labelOff: [0, nc ? 0.95 : 0.8], interactive: true,
+    desc: nc ? 'Opens while held down. Held long enough, it stays down.' : 'Closed while held down. Held long enough, it stays down.',
+    props: [
+      { key: 'nc', label: 'Normally closed', type: 'bool', def: nc },
+      { key: 'latch', label: 'Stays down after', unit: 's', def: 2, min: 0 },
+    ],
+    label: (c) => (c._latched ? 'held' : ''),
+    draw(g, c) {
+      const f = g.fg, on = !!c._pressed !== !!c.props.nc;
+      g.line(-2, 0, -0.86, 0, g.tc(0)); g.line(0.86, 0, 2, 0, g.tc(1));
+      if (c.props.nc) {
+        // Normally closed: the bar rests against the contacts from below; pressed, it drops away from them.
+        const y = c._pressed ? 0.6 : 0.17;
+        g.line(-1.15, y, 1.15, y, on && !g.sel ? g.tc(0) : f);
+        g.circle(-1, 0, 0.14, f, g.bg); g.circle(1, 0, 0.14, f, g.bg);
+        g.line(0, y, 0, y - 0.8, f);
+        g.line(-0.4, y - 0.8, 0.4, y - 0.8, f);
+        if (c._latched || latching(c)) g.circle(0, y - 1.1, 0.14, f, g.on);
+        return;
+      }
+      g.circle(-1, 0, 0.14, f, f); g.circle(1, 0, 0.14, f, f);
+      const y = on ? -0.2 : -0.65;
+      g.line(-1.15, y, 1.15, y, on && !g.sel ? g.tc(0) : f);
+      g.line(0, y, 0, y - 0.6, f);
+      g.line(-0.4, y - 0.6, 0.4, y - 0.6, f);
+      if (c._latched || latching(c)) g.circle(0, y - 0.95, 0.16, f, g.on);
+    },
+    interact(c, phase) {
+      if (phase === 'down') { c._was = !!c._latched; c._pressed = true; c._t0 = performance.now(); return true; }
+      if (phase === 'up') {
+        if (!c._was && latchOf(c) > 0 && performance.now() - (c._t0 || 0) >= latchOf(c) * 1000) c._latched = true;
+        else { c._pressed = false; c._latched = false; }
+        return true;
+      }
+      return false;
+    },
+    stamp(el, S) { if (!!el.c._pressed !== !!el.c.props.nc) S.G(el.n[0], el.n[1], GON); },
+    accept(el, S) { const i = !!el.c._pressed !== !!el.c.props.nc ? (S.V(el.n[0]) - S.V(el.n[1])) * GON : 0; el.ti = [i, -i]; },
+    ...TWO_TERM,
+  };
+}
+def('button', pushButton(false));
+def('button_nc', pushButton(true));
 
 def('spdt', {
   name: 'Changeover Switch', cat: 'Switches', prefix: 'S', terms: [[-2, 0], [2, -1], [2, 1]], box: [-2, -1.4, 2, 1.4], labelOff: [-0.5, 1.3], interactive: true,
@@ -989,9 +1014,16 @@ function labelGeom(name, shape) {
   const x0 = 0.8, x1 = x0 + (inTip ? 0.5 : 0) + tw + (outTip ? 0.5 : 0);
   return { inTip, outTip, inside, x0, x1, tw };
 }
-function drawLabelShape(g, name, shape, col) {
+const WERR = '#ff3b30';           // what doesn't fit together (widths that don't match): drawn in red
+/* A label's or sheet pin's colour and lead width, from its net: thick on a bus, red where the widths of
+   what it joins don't match. */
+function labelLook(g) {
+  const el = g.el, err = !!(el && el.werr);
+  return { col: err ? WERR : g.sel ? g.fg : g.tc(0), w: el && el.pts && el.pts[0] && el.pts[0].g ? 2.6 : 1, err };
+}
+function drawLabelShape(g, name, shape, col, w = 1) {
   const L = labelGeom(name, shape);
-  g.line(0, 0, L.x0, 0, col);
+  g.line(0, 0, L.x0, 0, col, w);
   const pts = [];
   if (L.inTip) pts.push([L.x0, 0], [L.x0 + 0.5, -0.5]); else pts.push([L.x0, -0.5]);
   if (L.outTip) pts.push([L.x1 - 0.5, -0.5], [L.x1, 0], [L.x1 - 0.5, 0.5]); else pts.push([L.x1, -0.5], [L.x1, 0.5]);
@@ -1012,9 +1044,9 @@ def('netlabel', {
     { key: 'shape', label: 'Shape', type: 'select', options: LABEL_SHAPES, def: 'input' },
   ],
   label: (c) => (c.props.shape === 'tri-state' ? c.props.name : ''),
-  draw(g, c) { drawLabelShape(g, String((c && c.props.name) ?? ''), (c && c.props.shape) || 'input', g.sel ? g.fg : g.tc(0)); },
+  draw(g, c) { const k = labelLook(g); drawLabelShape(g, String((c && c.props.name) ?? ''), (c && c.props.shape) || 'input', k.col, k.w); },
   measure: (el, S) => ({ v: S.V(el.n[0]), i: 0 }),
-  readout: (el, S) => [['Voltage', fmtSI(S.V(el.n[0]), 'V')]],
+  readout: (el, S) => labelReadout(el, S),
 });
 
 /* A text's lines and the box they fill, in its own frame: the anchor (the part's origin) at the
@@ -1060,4 +1092,14 @@ function pathsOf(c) {
   const terms = termsOf(c);
   if (terms.length === 2) return [{ pts: [terms[0], terms[1]], k: 0 }];
   return terms.map((t, k) => ({ pts: [t, [0, 0]], k }));
+}
+
+/* A label's (or a sheet pin's) live values: a voltage, or on a bus its width and value; or that the
+   widths it joins don't match. */
+function labelReadout(el, S) {
+  const p = el.pts[0], rows = [];
+  if (el.werr) rows.push(['Widths', 'don’t match']);
+  if (p && p.g) rows.push(['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((q) => S.code(q)))]);
+  else rows.push(['Voltage', fmtSI(S.V(el.n[0]), 'V')]);
+  return rows;
 }
