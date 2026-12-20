@@ -141,20 +141,25 @@ const NovaMixin = {
     const chat = this.novaChat && this.forHere(this.novaChat) ? this.novaChat : null, log = $('#nv-log');
     $('#nv-sub').textContent = chat && chat.title ? chat.title : this.shownTitle();
     log.textContent = '';
+    // (The log is left alone by js/lang.js, as the chats are the user's: the app's own texts in it are translated here.)
+    const tr = (s) => (WB.l10n ? WB.l10n.t(s) : s);
     if (!chat || !chat.msgs.length) {
       const w = document.createElement('div');
       w.className = 'nv-welcome';
       const about = this.novaAbout && this.novaAbout.length;
-      w.innerHTML = `<p>Hi! I’m ${NOVA_NAME}. Ask me about ${about ? 'the selected parts' : 'this circuit'}, about electronics, or how to do something in the app. I can also build and change things on the board.</p>`
+      w.innerHTML = `<p>${escapeHtml(tr(about
+        ? `Hi! I’m ${NOVA_NAME}. Ask me about the selected parts, about electronics, or how to do something in the app. I can also build and change things on the board.`
+        : `Hi! I’m ${NOVA_NAME}. Ask me about this circuit, about electronics, or how to do something in the app. I can also build and change things on the board.`))}</p>`
         + '<div class="nv-chips">' + (about
           ? ['What does this do here?', 'Are its values right?', 'What current flows through it?']
-          : ['How does this circuit work?', 'Why isn’t it working?', 'How do I export it as a PNG?']).map((q) => `<button class="nv-chip" data-ask="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('') + '</div>';
+          : ['How does this circuit work?', 'Why isn’t it working?', 'How do I export it as a PNG?']).map((q) => escapeHtml(tr(q))).map((q) => `<button class="nv-chip" data-ask="${q}">${q}</button>`).join('') + '</div>';
       log.appendChild(w);
     } else for (const m of chat.msgs) log.appendChild(this.novaMessage(m));
     if (this.novaBusy && this.novaJobChat === chat) log.appendChild(this.novaThinking());
     if (!WB.ai.ready()) {
       const n = document.createElement('div'); n.className = 'nv-msg note';
-      n.innerHTML = `To talk with me, add an AI key in <button class="nv-link" data-settings>Settings → AI</button>. It stays in this browser.`;
+      n.innerHTML = escapeHtml(tr('To talk with me, add an AI key in {0}. It stays in this browser.'))
+        .replace('{0}', `<button class="nv-link" data-settings>${escapeHtml(tr('Settings → AI'))}</button>`);
       log.appendChild(n);
     }
     this.renderNovaAbout();

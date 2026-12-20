@@ -24,8 +24,10 @@
   const D = WB.L10N || { keys: [] };
   let lang = 'en', map = null, pats = [], cache = new Map();
   /* Any language's translation -> its English (a text already translated is recognised as such). */
+  /* Names, the same in every language: never taken for a translation (Portuguese "Nova" is "New"). */
+  const NAMES = new Set(['Nova', 'Circuit Lab', 'Whiteboard']);
   const rev = new Map();
-  for (const l of Object.keys(D)) if (l !== 'keys') D[l].forEach((t, i) => { if (t && !/\{\w+\}/.test(t)) rev.set(t, D.keys[i]); });
+  for (const l of Object.keys(D)) if (l !== 'keys') D[l].forEach((t, i) => { if (t && !/\{\w+\}/.test(t) && !NAMES.has(t)) rev.set(t, D.keys[i]); });
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   function build() {

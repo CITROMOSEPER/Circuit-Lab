@@ -2572,6 +2572,7 @@ class App {
     for (const b of document.querySelectorAll('#lang-menu .mi')) b.setAttribute('aria-checked', String(b.dataset.lang === code));
     if (this.editor) { this.drawPaletteIcons?.(); this.editor.dirty = true; }
     if (this.scope) this.scope.dirty = true;
+    if (this.novaOpen) this.renderNova();                // (its welcome is translated as it is drawn)
   }
   openSettings() {
     const s = this.settings;
