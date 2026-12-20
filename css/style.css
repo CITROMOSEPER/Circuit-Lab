@@ -285,12 +285,26 @@ body.scope-open #scope { transform: none; opacity: 1; pointer-events: auto; }
 
 /* ---------- Sheets: what Circuit Lab adds ---------- */
 .credits p + p { margin-top: 2px; }
+.credits p.credit-links { margin-top: 6px; }
+/* Other apps: one row each, its icon, name and what it is */
+.apps-note { margin: 2px 4px 14px; }
+.row.app { justify-content: flex-start; gap: 14px; color: inherit; text-decoration: none; border-radius: calc(10px * var(--sq)); corner-shape: squircle; transition: background 150ms ease; }
+.row.app:hover { background: var(--fill); }
+.row.app:active { background: var(--fill-strong); }
+.app-icon { flex: none; width: 52px; height: 52px; border-radius: calc(12px * var(--sq)); corner-shape: squircle; overflow: hidden; }
+.app-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.app-text b { font-size: 1.0625rem; font-weight: 600; }
+.app-text small { font-size: 0.8125rem; line-height: 1.35; color: var(--ink-2); }
+.app-go { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[dir="rtl"] .app-go { transform: scaleX(-1); }
 #sheets .sz-tile.on { background: var(--fill-strong); box-shadow: inset 0 0 0 2px var(--accent); }
 .live-pill.alone i { background: #ff9f0a; box-shadow: 0 0 0 3px rgba(255, 159, 10, 0.22); }
 #sheet-infinite { flex: none; }
 .live-qr svg { stroke: none; }
 .live-qr svg path { fill: #000; }
 .live-qr svg rect { fill: #fff; }
+/* Invite others: room between the note and the QR code (wb.css's later .note margin overrides .invite-note's). */
+.note.invite-note { margin: 0 0 22px; }
 #exp-size { margin: 12px 4px 0; }
 
 /* ---------- The part editor ---------- */

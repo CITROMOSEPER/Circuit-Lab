@@ -7,12 +7,14 @@
 const $ = (s) => document.querySelector(s);
 const LS_SETTINGS = 'circuitlab.settings';
 const NARROW = () => innerWidth < 900;
+const APP_URL = 'https://citromoseper.github.io/Circuit-Lab/';   // (where GitHub Pages publishes the app: Invite others)
 const UPRIGHT = (edge) => edge === 'left' || edge === 'right';
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 const DEFAULT_SETTINGS = {
   voltColors: true, showCurrents: true, showValues: true, showNames: true, gridStyle: 'dots',
-  iec: false, gates: 'ansi', tooltips: true, currentSpeed: 300, theme: 'system', canvas: 'theme', canvasCustom: '#f4f1e8',
+  iec: false, gates: 'ansi', tooltips: true, currentSpeed: Math.pow(10, 2.4),   // current dot speed: 60% on the slider (log scale, 10^(4·t))
+  theme: 'system', canvas: 'theme', canvasCustom: '#f4f1e8',
   inspector: true, scope: false, scopeH: 230,
   wireDwell: 700,
   analysis: null,
@@ -2061,6 +2063,18 @@ class App {
       scrim.addEventListener('pointerdown', (e) => { if (e.target === scrim) this.closeSheet('#' + scrim.id); });
       for (const b of scrim.querySelectorAll('[data-close]')) b.addEventListener('click', () => this.closeSheet('#' + scrim.id));
     }
+    // Settings' links. Invite others (Whiteboard's): the app's address as a big QR code, and as a link to copy.
+    $('#invite-link').addEventListener('click', (e) => {
+      e.preventDefault();
+      try { $('#invite-qr').innerHTML = WB.qrSvg(APP_URL, 8); } catch { $('#invite-qr').textContent = ''; }
+      const a = $('#invite-url'); a.href = APP_URL; a.textContent = APP_URL.replace(/^https:\/\//, '').replace(/\/$/, '');
+      this.openSheet('#invite');
+    });
+    $('#invite-copy').addEventListener('click', () => {
+      const done = () => this.toast('Link copied'), fail = () => this.toast('This browser doesn\'t allow copying here');
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(APP_URL).then(done, fail); else fail();
+    });
+    $('#apps-link').addEventListener('click', (e) => { e.preventDefault(); this.openSheet('#apps'); });
     // segmented controls: [data-seg] with [data-value] buttons
     this.segs = {};
     for (const seg of document.querySelectorAll('.seg[data-seg]')) {
