@@ -17,6 +17,7 @@
     if (d.v > WB.FORMAT) throw new Error('eNewer');
     if (typeof d.title !== 'string' || !d.title.trim()) d.title = 'Untitled';
     d.wires ||= []; d.pictures ||= [];
+    if (typeof upgradeComp === 'function') d.components.forEach(upgradeComp);     // (parts that became others: js/devices.js)
     return d;
   };
   WB.serialize = (d) => JSON.stringify({ ...d, v: WB.FORMAT, app: 'circuitlab' }, null, 1);

@@ -330,6 +330,7 @@ class App {
     this.sim.t = t;
     if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
     this.sim.wireCurrents();
+    this.checkOverloads();
   }
   createComponent(type, x, y, rot = 0, flip = false, props) {
     return { id: uid(), type, x, y, rot, flip, props: props ? { ...props } : defaultProps(type), name: this.nextName(type) };
@@ -729,6 +730,19 @@ class App {
     this.simActive = true;
     if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
     this.sim.wireCurrents();
+    this.checkOverloads();
+  }
+  /** Parts given more than they take are marked on the board and listed with the errors, while they are. */
+  checkOverloads() {
+    const ids = this.sim.overloaded(), key = [...ids].sort().join('|');
+    if (key === (this.overKey || '')) return;
+    this.overKey = key; this.overIds = ids;
+    this.overErrors = [...ids].map((id) => this.elById?.get(id)).filter(Boolean).map((el) => {
+      const [x, y] = termPos(el.c)[0] || [el.c.x, el.c.y];
+      return { msg: `${el.c.name || TYPES[el.c.type].name} is overloaded: it would burn out`, places: [{ scope: el.scope, id: el.c.id, x, y }] };
+    });
+    this.renderErrors();
+    this.editor.dirty = true;
   }
   failed() {
     this.setRunning(false);
@@ -796,6 +810,7 @@ class App {
     this.scope.clear();
     for (const e of this.net.edges) e.phase = 0;
     this.simErrors = [];
+    this.overKey = ''; this.overIds = new Set(); this.overErrors = [];
     this.renderErrors();
     this.editor.dirty = true;
     this.updateLive();
@@ -3141,7 +3156,7 @@ class App {
         : 'Wires of different widths are joined (a bus with a 1-bit wire or an analog part)';
   }
   renderErrors() {
-    const all = [...(this.simErrors || []), ...(this.net?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] }))];
+    const all = [...(this.simErrors || []), ...(this.net?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] })), ...(this.overErrors || [])];
     const b = $('#banner'), menu = $('#err-menu');
     this.errorList = all;
     if (!all.length) { const was = !b.hidden; b.hidden = true; menu.classList.remove('open'); if (was) this.fitSelBar(); return; }

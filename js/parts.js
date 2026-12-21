@@ -441,7 +441,9 @@ function compilePart(text) {
   const valCtx = { node: () => -1, resolve: (n) => { if (paramIx.has(n)) return (env) => env.param(n); throw new Error(`“${n}” isn’t a parameter`); } };
   for (const line of sections.netlist || []) {
     const words = line.replace(/^[-*]\s*/, '').match(/\{[^}]*\}|\S+/g) || [];
-    const [tname, ref, ...rest] = words;
+    let [tname, ref, ...rest] = words;
+    const alias = TYPE_ALIASES[tname];                   // (a part that became another: what it is set to comes first)
+    if (alias) { tname = alias[0]; rest = [...Object.entries(alias[1]).map(([k, v]) => `${k}=${v}`), ...rest]; }
     const d = TYPES[tname];
     if (!d || d.hidden || d.custom || d.annotation || d.hasSheet || tname === 'text') { err('Netlist', `“${tname}” isn’t a built-in part`); continue; }
     if (!ref) { err('Netlist', `“${line}” has no name`); continue; }

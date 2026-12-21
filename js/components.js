@@ -74,16 +74,51 @@ function pnjlim(vnew, vold, vt, vcrit) {
 }
 const exp = (x) => Math.exp(Math.min(x, 80));
 
-function diodeI(v, Is, nVt, vz) {
+/* A junction with a resistance rs in series (its leads and bulk), v across both: its current and
+   di/dv. The junction's own voltage u is found from v = u + rs·i(u) (Newton, kept inside a bracket
+   that holds the answer). With rs the current never runs away: put straight across a source, the
+   part takes (v − Vf) / rs, as a real one does (until it burns out: see over in the types). */
+function junction(v, Is, nVt, vz, rs) {
+  const at = (u) => {
+    const e = Is * exp(u / nVt);
+    let i = e - Is, g = e / nVt;
+    if (vz) { const r = Is * exp(-(u + vz) / nVt); i -= r; g += r / nVt; }
+    return [i, g];
+  };
+  if (!rs || v === 0) return at(v);
+  let lo = Math.min(v, 0), hi = Math.max(v, 0);
+  // (start where the junction alone would carry v / rs: the exponential's own scale, never out on its flat clamp)
+  let u = v > 0 ? Math.min(v, nVt * Math.log1p(v / (rs * Is))) : vz ? Math.max(v, -vz - nVt * Math.log1p(-v / (rs * Is))) : v;
+  for (let k = 0; k < 200; k++) {
+    const [i, g] = at(u), f = u + rs * i - v;
+    if (f > 0) hi = u; else lo = u;
+    let un = u - f / (1 + rs * g);
+    if (!(un > lo && un < hi)) un = (lo + hi) / 2;
+    const done = Math.abs(un - u) < 1e-12 + 1e-10 * Math.abs(u);
+    u = un;
+    if (done || hi - lo < 1e-13) break;
+  }
+  const [i, g] = at(u);
+  return [i, g / (1 + rs * g)];
+}
+
+function diodeI(v, Is, nVt, vz, rs) {
+  if (rs) return junction(v, Is, nVt, vz, rs)[0];
   let i = Is * (exp(v / nVt) - 1);
   if (vz) i -= Is * exp(-(v + vz) / nVt);
   return i;
 }
 
-function diodeStamp(el, S, Is, nVt, vz) {
+function diodeStamp(el, S, Is, nVt, vz, rs) {
   const st = el.st;
   const [a, c] = el.n;
   let v = S.V(a) - S.V(c);
+  if (rs) {
+    const [i, g0] = junction(v, Is, nVt, vz, rs), g = g0 + 1e-12;
+    st.vd = v;
+    S.G(a, c, g); S.Isrc(a, c, i - g * v);
+    return;
+  }
   const vold = st.vd ?? 0;
   const vcrit = nVt * Math.log(nVt / (Math.SQRT2 * Is));
   let lim = false;
@@ -564,8 +599,9 @@ def('diode', {
   ],
   draw(g) { diodeSymbol(g); g.line(0.6, -0.7, 0.6, 0.7, g.fg); },
   init(el) { el.st.vd = 0; },
-  stamp(el, S) { diodeStamp(el, S, el.c.props.is, el.c.props.n * VT); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), el.c.props.is, el.c.props.n * VT); el.ti = [i, -i]; },
+  stamp(el, S) { diodeStamp(el, S, el.c.props.is, el.c.props.n * VT, 0, DIODE_RS); },
+  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), el.c.props.is, el.c.props.n * VT, 0, DIODE_RS); el.ti = [i, -i]; },
+  over: (el) => Math.abs(el.ti?.[0] || 0) > DIODE_IMAX,
   ...TWO_TERM,
 });
 
@@ -575,11 +611,17 @@ def('zener', {
   label: (c) => fmtSI(c.props.vz, 'V'),
   draw(g) { diodeSymbol(g); g.poly([[0.32, -0.88], [0.6, -0.7], [0.6, 0.7], [0.88, 0.88]], g.fg); },
   init(el) { el.st.vd = 0; },
-  stamp(el, S) { diodeStamp(el, S, 1e-14, VT, el.c.props.vz); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), 1e-14, VT, el.c.props.vz); el.ti = [i, -i]; },
+  stamp(el, S) { diodeStamp(el, S, 1e-14, VT, el.c.props.vz, DIODE_RS); },
+  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), 1e-14, VT, el.c.props.vz, DIODE_RS); el.ti = [i, -i]; el.st.p = Math.abs(i * (S.V(el.n[0]) - S.V(el.n[1]))); },
+  over: (el) => (el.st.p || 0) > ZENER_PMAX,
   ...TWO_TERM,
 });
 
+/* What diodes and LEDs have in series inside them, and what burns them out (marked while running):
+   an LED over 30 mA (each one, in an RGB LED, a display or a matrix), a diode over 1 A, a zener
+   over 1 W. An LED's Vf is its whole voltage at 10 mA, rs included. */
+const DIODE_RS = 0.05, LED_RS = 10, LED_IMAX = 0.03, DIODE_IMAX = 1, ZENER_PMAX = 1;
+const ledIs = (vf) => 0.01 / Math.exp((Math.max(vf - 0.01 * LED_RS, 0.2)) / (2 * VT));
 const LED_COLORS = { red: '255,59,48', orange: '255,149,0', yellow: '255,214,10', green: '52,199,89', blue: '10,132,255', white: '255,255,255', purple: '191,90,242' };
 def('led', {
   name: 'LED', cat: 'Semiconductors', key: 'e', prefix: 'D', terms: TWO, box: [-2, -1.5, 2, 0.8], labelOff: [0, 1], nonlinear: true,
@@ -601,10 +643,11 @@ def('led', {
       arrowHead(g, dx + 0.55, -1.42, -Math.PI / 4, ac, 0.25);
     }
   },
-  isOf: (c) => 0.01 / Math.exp(c.props.vf / (2 * VT)),
+  isOf: (c) => ledIs(+c.props.vf),
   init(el) { el.st.vd = 0; },
-  stamp(el, S) { diodeStamp(el, S, this.isOf(el.c), 2 * VT); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), this.isOf(el.c), 2 * VT); el.ti = [i, -i]; },
+  stamp(el, S) { diodeStamp(el, S, this.isOf(el.c), 2 * VT, 0, LED_RS); },
+  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), this.isOf(el.c), 2 * VT, 0, LED_RS); el.ti = [i, -i]; },
+  over: (el) => (el.ti?.[0] || 0) > LED_IMAX,
   ...TWO_TERM,
 });
 

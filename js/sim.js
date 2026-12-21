@@ -31,6 +31,7 @@ function buildNetlist(root) {
   function walk(circ, scope) {
     const labels = new Map();
     for (const c of circ.components) {
+      if (!TYPES[c.type]) upgradeComp(c);                  // (a part of an old type: js/devices.js)
       const def = TYPES[c.type];
       if (!def) continue;
       const tp = termPos(c).map(([x, y]) => { const p = P(scope, x, y); p.deg++; p.term++; return p; });
@@ -415,6 +416,13 @@ class Simulator {
     }
     return [];
   }
+  /** The parts given more than they take (they would burn out), by id: a custom part's own, for
+      what is inside it. */
+  overloaded() {
+    const out = new Set();
+    for (const el of this.net?.elements || []) if (el.st?.over) out.add(el.internal ? el.id.slice(0, el.id.indexOf('#')) : el.id);
+    return out;
+  }
   /** a digital bit group's state (see S.code) */
   code(g) { return this.S ? this.S.code(g) : 2; }
 
@@ -465,6 +473,7 @@ class Simulator {
     for (const el of net.elements) {
       el.def.accept?.(el, S);
       el.st.ti = el.ti;
+      if (el.def.over) el.st.over = !!el.def.over(el, S);     // (more than it takes: it would burn out)
     }
     this.resolveDigital();
     return true;

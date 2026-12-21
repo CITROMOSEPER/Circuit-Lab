@@ -1278,7 +1278,18 @@ class Editor {
     g.fg = g.sel ? this.colors.accent : this.colors.fg;
     g.pinSel = this.pinSel && this.pinSel.comp === c ? this.pinSel.id : null;
     TYPES[c.type].draw(g, c, el, el ? this.app.sim : null);
+    if (el && this.app.overIds?.has(el.id) && !this.print) this.drawOverload(g, c);
     ctx.restore();
+  }
+  /** A part that would burn out: a red frame round it, and a warning badge at its corner. */
+  drawOverload(g, c) {
+    const ctx = g.ctx, [x0, y0, x1, y1] = boxOf(c), p = 0.35, red = '#ff3b30';
+    ctx.save();
+    ctx.setLineDash([0.35, 0.25]);
+    g.roundRect(x0 - p, y0 - p, x1 - x0 + 2 * p, y1 - y0 + 2 * p, 0.5, red, 'rgba(255,59,48,0.10)');
+    ctx.restore();
+    g.circle(x1 + p, y0 - p, 0.5, red, red);
+    g.text('!', x1 + p, y0 - p, { size: 0.75, weight: 800, color: '#fff' });
   }
 
   frame(dt) {
@@ -1797,6 +1808,7 @@ class Editor {
       const el = app.elOf(h.comp);
       const def = TYPES[h.comp.type];
       lines.push([h.comp.name ? `${h.comp.name} · ${def.name}` : def.name, '']);
+      if (el && app.overIds?.has(el.id)) lines.push(['Overloaded', 'it would burn out']);
       if (el && def.readout) for (const r of def.readout(el, app.sim)) lines.push(r);
     } else return;
     if (lines.length < 2 && h.kind !== 'comp') return;

@@ -60,18 +60,14 @@ function coupledAc(el, lg, pairs, Lm) {
   pairs.forEach(([a, b], p) => { lg.G(a, b, Gm[p][p]); pairs.forEach(([c, d], q) => { if (q !== p) lg.VCCS(a, b, c, d, Gm[p][q]); }); });
 }
 
-/* A diode between two of a part's nodes, its state in st.vd[j] (LEDs of displays and matrices). */
+/* An LED between two of a part's nodes (displays, matrices, the RGB LED), its last voltage in st.vd[j]. */
 function dStamp(S, st, j, a, c, Is, nVt) {
-  let v = S.V(a) - S.V(c);
-  const vold = st.vd[j] ?? 0, vcrit = nVt * Math.log(nVt / (Math.SQRT2 * Is));
-  const [vl, lim] = pnjlim(v, vold, nVt, vcrit);
-  v = vl; st.vd[j] = v;
-  if (lim) S.limited = true;
-  const e = exp(v / nVt), id = Is * (e - 1), gd = (Is * e) / nVt + 1e-12;
-  S.G(a, c, gd); S.Isrc(a, c, id - gd * v);
+  const v = S.V(a) - S.V(c), [i, g0] = junction(v, Is, nVt, 0, LED_RS), g = g0 + 1e-12;
+  st.vd[j] = v;
+  S.G(a, c, g); S.Isrc(a, c, i - g * v);
 }
-const ledIs = (vf) => 0.01 / Math.exp(vf / (2 * VT));
-const ledCur = (S, a, c, vf) => diodeI(S.V(a) - S.V(c), ledIs(vf), 2 * VT);
+const ledCur = (S, a, c, vf) => diodeI(S.V(a) - S.V(c), ledIs(vf), 2 * VT, 0, LED_RS);
+const ledsOver = (el) => (el.st?.I || []).some((i) => i > LED_IMAX);
 const lit = (i) => Math.min(1, Math.max(0, i) / 0.02);
 
 /* ------------------------------------------------------------------ */
@@ -300,6 +296,12 @@ def('rgbled', {
     ['R', 'G', 'B'].forEach((t, j) => g.text(t, 0.55, -0.75 + j * 0.75, { size: 0.5, weight: 600, color: m > 0.4 ? '#000' : g.muted }));
     g.text(c.props.common === 'anode' ? '+' : '−', -0.6, 0, { size: 0.8, weight: 600, color: m > 0.4 ? '#000' : g.muted });
   },
+  paths: () => [
+    { pts: [[-3, 0], [-1.35, 0]], k: 0 },
+    { pts: [[3, -2], [1.6, -2], [0.9, -1.0]], k: 1 },
+    { pts: [[3, 0], [1.35, 0]], k: 2 },
+    { pts: [[3, 2], [1.6, 2], [0.9, 1.0]], k: 3 },
+  ],
   init(el) { el.st.vd = [0, 0, 0]; el.st.I = [0, 0, 0]; },
   stamp(el, S) { this.vfs(el.c).forEach((vf, j) => { const [a, k] = this.ends(el, j); dStamp(S, el.st, j, a, k, ledIs(vf), 2 * VT); }); },
   accept(el, S) {
@@ -309,25 +311,143 @@ def('rgbled', {
     el.ti = [sgn * tot, -sgn * I[0], -sgn * I[1], -sgn * I[2]];
   },
   measure(el, S) { return { v: S.V(el.n[1]) - S.V(el.n[0]), i: el.st?.I?.[0] || 0 }; },
+  over: ledsOver,
   readout(el) { const I = el.st?.I || [0, 0, 0]; return [['Red', fmtSI(I[0], 'A')], ['Green', fmtSI(I[1], 'A')], ['Blue', fmtSI(I[2], 'A')]]; },
+});
+
+/* Optocoupler and vactrol: an LED shining, inside a closed box, on a phototransistor or on a
+   light-dependent resistor. The two sides share no wire. */
+const OPTO_TERMS = [[-3, -1], [-3, 1], [3, -1], [3, 1]];
+function optoCase(g, el, glowOn) {
+  const f = g.fg, I = el?.st?.If || 0, b = lit(I);
+  g.roundRect(-2.2, -2.2, 4.4, 4.4, 0.35, f, g.bg);
+  if (b > 0.02 && glowOn) g.glow(-1.1, 0, 1.6, '255,59,48', b * 0.8);
+  g.poly([[-3, -1], [-1.1, -1], [-1.1, -0.35]], g.tc(0));
+  g.poly([[-3, 1], [-1.1, 1], [-1.1, 0.35]], g.tc(1));
+  g.poly([[-1.65, -0.35], [-0.55, -0.35], [-1.1, 0.35]], f, true, b > 0.02 ? `rgba(255,59,48,${0.35 + 0.65 * b})` : g.bg);
+  g.line(-1.65, 0.35, -0.55, 0.35, f);
+  const ac = b > 0.02 ? 'rgb(255,59,48)' : f;
+  for (const dy of [-0.35, 0.3]) { g.line(-0.35, dy, 0.25, dy, ac); arrowHead(g, 0.4, dy, 0, ac, 0.25); }
+}
+const optoLed = (el, S) => junction(S.V(el.n[0]) - S.V(el.n[1]), ledIs(+el.c.props.vf), 2 * VT, 0, LED_RS);
+const optoLedProps = [{ key: 'vf', label: 'Forward voltage @10 mA', unit: 'V', def: 1.2, min: 0.5 }];
+
+const OPTO_VS = 0.15;                                  // (how soon the output transistor saturates)
+def('optocoupler', {
+  name: 'Optocoupler', cat: 'Semiconductors', prefix: 'U', terms: OPTO_TERMS, box: [-3, -2.2, 3, 2.2], labelOff: [0, -2.5], nonlinear: true,
+  desc: 'An LED and a phototransistor in one closed box: current through the LED (left) lets the transistor (right, collector at the top) conduct, its current transfer ratio times as much. The two sides share no wire.',
+  termNames: ['A', 'K', 'C', 'E'],
+  props: [...optoLedProps, { key: 'ctr', label: 'Current transfer ratio', def: 1, min: 0 }],
+  label: (c) => `CTR ${Math.round(+c.props.ctr * 100)}%`,
+  draw(g, c, el) {
+    const f = g.fg;
+    optoCase(g, el, true);
+    g.line(0.9, -0.75, 0.9, 0.75, f, 1.5);
+    g.poly([[3, -1], [1.6, -1], [1.6, -0.75], [0.9, -0.3]], g.tc(2));
+    g.poly([[3, 1], [1.6, 1], [1.6, 0.75], [0.9, 0.3]], g.tc(3));
+    arrowHead(g, 1.5, 0.68, Math.atan2(0.38, 0.6), f, 0.3);
+  },
+  paths: () => [
+    { pts: [[-3, -1], [-1.1, -1], [-1.1, 0.35]], k: 0 },
+    { pts: [[3, -1], [1.6, -1], [1.6, -0.75], [0.9, -0.3], [0.9, 0.3], [1.6, 0.75], [1.6, 1], [3, 1]], k: 2 },
+  ],
+  out(el, vce, If) {
+    const k = Math.max(+el.c.props.ctr, 0), Ip = Math.max(If, 0);
+    const th = Math.tanh(vce / OPTO_VS);
+    return { ic: k * Ip * th, dIf: If > 0 ? k * th : 0, dV: (k * Ip * (1 - th * th)) / OPTO_VS, vce };
+  },
+  init(el) { el.st.vce = 0; el.st.If = 0; el.st.Ic = 0; },
+  stamp(el, S) {
+    const [a, kk, c, e] = el.n, [If, gl] = optoLed(el, S), gL = gl + 1e-12;
+    /* Saturated, the output is a flat current: Newton would leap far past where it bends. So V_CE moves
+       at most half its way (or 4 × its bend) at a time, from where it was. */
+    let vce = S.V(c) - S.V(e);
+    const old = el.st.vce ?? 0, lim = Math.max(4 * OPTO_VS, 0.5 * Math.abs(old));
+    if (Math.abs(vce - old) > lim) { vce = old + Math.sign(vce - old) * lim; S.limited = true; }
+    el.st.vce = vce;
+    const o = this.out(el, vce, If), ga = o.dIf * gl;
+    S.NL([a, kk, c, e], [If, -If, o.ic, -o.ic],
+      [[gL, -gL, 0, 0], [-gL, gL, 0, 0], [ga, -ga, o.dV, -o.dV], [-ga, ga, -o.dV, o.dV]],
+      [S.V(a), S.V(kk), S.V(e) + vce, S.V(e)]);
+    S.G(c, e, 1e-10);                                  // (its dark current)
+  },
+  accept(el, S) {
+    const [If] = optoLed(el, S), o = this.out(el, S.V(el.n[2]) - S.V(el.n[3]), If), ic = o.ic + 1e-10 * o.vce;
+    el.st.If = If; el.st.Ic = ic;
+    el.ti = [If, -If, ic, -ic];
+  },
+  over: (el) => (el.st.If || 0) > 0.06,
+  measure(el, S) { return { v: S.V(el.n[2]) - S.V(el.n[3]), i: el.st?.Ic || 0 }; },
+  readout(el, S) { return [['LED current', fmtSI(el.st?.If || 0, 'A')], ['Output current', fmtSI(el.st?.Ic || 0, 'A')], ['V_CE', fmtSI(S.V(el.n[2]) - S.V(el.n[3]), 'V')]]; },
+});
+
+/* The vactrol's resistance falls with the light, nearly as 1 / current: its resistance at 10 mA
+   times (10 mA / I)^0.85, never above its dark resistance. It follows the light in about 3 ms and
+   lets go in about 30 ms, as a real one does (in time; worked out at once in the other analyses). */
+const VAC_ON = 3e-3, VAC_OFF = 30e-3;
+function vacG(c, If) {
+  const ron = Math.max(+c.props.ron, 1e-3), roff = Math.max(+c.props.roff, ron);
+  return 1 / roff + (If > 0 ? Math.pow(If / 0.01, 0.85) / ron : 0);
+}
+def('vactrol', {
+  name: 'Vactrol', cat: 'Semiconductors', prefix: 'U', terms: OPTO_TERMS, box: [-3, -2.2, 3, 2.2], labelOff: [0, -2.5], nonlinear: true,
+  desc: 'An LED and a light-dependent resistor in one closed box: the more current through the LED (left), the lower the resistance (right). It follows the light in a few milliseconds and lets go more slowly. The two sides share no wire.',
+  termNames: ['A', 'K', 'R1', 'R2'],
+  props: [...optoLedProps, { key: 'ron', label: 'Resistance at 10 mA', unit: 'Ω', def: 500, min: 1e-3 }, { key: 'roff', label: 'Dark resistance', unit: 'Ω', def: 10e6, min: 1 }],
+  label: (c) => fmtSI(+c.props.ron, 'Ω'),
+  liveLabel: false,
+  draw(g, c, el) {
+    const f = g.fg, ctx = g.ctx;
+    optoCase(g, el, true);
+    g.poly([[3, -1], [1.3, -1], [1.3, -0.8]], g.tc(2));
+    g.poly([[3, 1], [1.3, 1], [1.3, 0.8]], g.tc(3));
+    ctx.save(); ctx.translate(1.3, 0); ctx.rotate(Math.PI / 2); ctx.scale(0.8, 0.8);
+    const lw = g.lw; g.lw = lw / 0.8; resistorBody(g, 2, 3); g.lw = lw;
+    ctx.restore();
+  },
+  paths: () => [
+    { pts: [[-3, -1], [-1.1, -1], [-1.1, 0.35]], k: 0 },
+    { pts: [[3, -1], [1.3, -1], [1.3, 1], [3, 1]], k: 2 },
+  ],
+  init(el) { el.st.g = 1 / Math.max(+el.c.props.roff, 1); el.st.If = 0; },
+  gNow(el, S) { return S.mode === 'tran' ? el.st.g ?? vacG(el.c, 0) : vacG(el.c, optoLed(el, S)[0]); },
+  stamp(el, S) {
+    const [a, k, r1, r2] = el.n, [If, gl] = optoLed(el, S), v = S.V(a) - S.V(k), gL = gl + 1e-12;
+    S.G(a, k, gL); S.Isrc(a, k, If - gL * v);
+    S.G(r1, r2, this.gNow(el, S));
+  },
+  accept(el, S) {
+    const [If] = optoLed(el, S), st = el.st, tg = vacG(el.c, If);
+    if (S.mode === 'tran') st.g += (tg - st.g) * (1 - Math.exp(-S.dt / (tg > st.g ? VAC_ON : VAC_OFF)));
+    else st.g = tg;
+    st.If = If;
+    const i = st.g * (S.V(el.n[2]) - S.V(el.n[3]));
+    el.ti = [If, -If, i, -i];
+  },
+  over: (el) => (el.st.If || 0) > 0.04,
+  measure(el, S) { return { v: S.V(el.n[2]) - S.V(el.n[3]), i: el.ti ? el.ti[2] : 0 }; },
+  readout(el) { return [['LED current', fmtSI(el.st?.If || 0, 'A')], ['Resistance', fmtSI(1 / (el.st?.g || 1e-12), 'Ω')]]; },
 });
 
 /* 7-segment displays: segments a–g and the point, each an LED to (or from) the common pin. */
 const SEG_LINES = [[-0.7, -2.05, 0.7, -2.05], [1.05, -1.72, 1.05, -0.33], [1.05, 0.33, 1.05, 1.72], [0.7, 2.05, -0.7, 2.05], [-1.05, 1.72, -1.05, 0.33], [-1.05, -0.33, -1.05, -1.72], [-0.7, 0, 0.7, 0]];
 const SEG_TAGS = [[0, -2.55], [1.52, -1.02], [1.52, 1.02], [0, 2.55], [-1.52, 1.02], [-1.52, -1.02], [0, -0.42]];   // where each segment's letter goes
-function seg7(anode) {
+function seg7() {
   const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
+  const isCA = (c) => c.props?.common === 'anode';
   return {
-    name: anode ? '7-Segment Display (CA)' : '7-Segment Display (CC)', cat: 'Outputs', prefix: 'DS', nonlinear: true,
+    name: '7-Segment Display', cat: 'Outputs', prefix: 'DS', nonlinear: true,
     terms: [...names.map((_, i) => [-4, i - 4]), [0, 6]], box: [-4, -5, 3, 6], labelOff: [0, -5.3],
-    desc: anode ? 'Seven segments and a point, each an LED from the common anode (bottom).' : 'Seven segments and a point, each an LED to the common cathode (bottom).',
-    termNames: [...names, anode ? 'CA' : 'CC'],
+    desc: 'Seven segments and a point, each an LED between its pin and the common pin (bottom): a common cathode or a common anode.',
+    termNames: [...names, 'COM'],
+    termNameOf: (c, k) => (k === 8 ? (isCA(c) ? 'CA' : 'CC') : names[k]),
     props: [
+      { key: 'common', label: 'Common', type: 'select', def: 'cathode', options: ['cathode', 'anode'] },
       { key: 'color', label: 'Color', type: 'select', def: 'red', options: Object.keys(LED_COLORS) },
       { key: 'vf', label: 'Forward voltage @10 mA', unit: 'V', def: 2, min: 0.5 },
     ],
-    label: () => '',
-    ends(el, j) { return anode ? [el.n[8], el.n[j]] : [el.n[j], el.n[8]]; },
+    label: (c) => (isCA(c) ? 'CA' : 'CC'),
+    ends(el, j) { return isCA(el.c) ? [el.n[8], el.n[j]] : [el.n[j], el.n[8]]; },
     draw(g, c, el) {
       const f = g.fg, rgb = LED_COLORS[c.props.color] || LED_COLORS.red, I = el?.st?.I || [];
       g.line(0, 5, 0, 6, g.tc(8));
@@ -351,15 +471,26 @@ function seg7(anode) {
     accept(el, S) {
       const I = names.map((_, j) => { const [a, k] = this.ends(el, j); return ledCur(S, a, k, +el.c.props.vf); });
       el.st.I = I;
-      const s = anode ? 1 : -1;
+      const s = isCA(el.c) ? 1 : -1;
       el.ti = [...I.map((i) => -s * i), s * I.reduce((a, b) => a + b, 0)];
     },
     measure(el) { return { v: 0, i: el.st?.I?.reduce((a, b) => a + b, 0) || 0 }; },
+    over: ledsOver,
     readout(el) { const I = el.st?.I || []; return [['Lit', names.filter((_, i) => lit(I[i] || 0) > 0.05).join(' ') || '—'], ['Total current', fmtSI(I.reduce((a, b) => a + b, 0), 'A')]]; },
   };
 }
-def('seg7cc', seg7(false));
-def('seg7ca', seg7(true));
+def('seg7', seg7());
+
+/* Parts that became others (files and part netlists that name them still open): the old type, the
+   new one and what it is set to. */
+const TYPE_ALIASES = { seg7cc: ['seg7', { common: 'cathode' }], seg7ca: ['seg7', { common: 'anode' }] };
+/** A part of an old type, made the part it became (in place); its sheet's parts too. */
+function upgradeComp(c) {
+  const a = TYPE_ALIASES[c?.type];
+  if (a) { c.type = a[0]; c.props = { ...defaultProps(a[0]), ...(c.props || {}), ...a[1] }; }
+  for (const k of c?.sheet?.components || []) upgradeComp(k);
+  return c;
+}
 
 /* An LED matrix: an LED at every crossing of a row and a column (anodes on the rows, or cathodes). */
 const mxRC = (c) => [ci(c.props.rows, 1, 16), ci(c.props.cols, 1, 16)];
@@ -412,13 +543,15 @@ def('ledmatrix', {
     el.st.I = I; el.ti = ti;
   },
   measure(el) { return { v: 0, i: (el.st?.I || []).reduce((a, b) => a + b, 0) }; },
+  over: ledsOver,
   readout(el) { const I = el.st?.I || []; return [['LEDs lit', String(I.filter((i) => lit(i) > 0.05).length)], ['Total current', fmtSI(I.reduce((a, b) => a + b, 0), 'A')]]; },
 });
 
 TYPES.ledmatrix.terms = TYPES.ledmatrix.termsOf({ props: defaultProps('ledmatrix') });     // (its pins with the default size: for the part format's list)
 
-/* Buzzers. The passive one plays its note while the voltage on it reaches its turn-on voltage; the
-   active one plays whatever it is driven with (its pitch from the signal's own frequency). */
+/* Buzzers. The active one (type buzzer) has its own oscillator: it plays its note while the voltage
+   on it reaches its turn-on voltage. The passive one (type buzzer_a, the name it had first) sounds
+   whatever it is driven with, its pitch from the signal's own frequency. */
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const NOTES = []; for (let o = 3; o <= 7; o++) for (const n of NOTE_NAMES) NOTES.push(n + o);
 const noteHz = (n) => { const i = NOTES.indexOf(n); return i < 0 ? 440 : 440 * 2 ** ((i + 36 - 57) / 12); };
@@ -433,7 +566,7 @@ function buzzerDraw(g, el, on) {
 }
 const buzzerProps = (extra) => [{ key: 'r', label: 'Resistance', unit: 'Ω', def: 200, min: 1e-3 }, ...extra, { key: 'vol', label: 'Volume', type: 'range', def: 0.5, min: 0, max: 1, step: 0.05 }];
 def('buzzer', {
-  name: 'Passive Buzzer', cat: 'Outputs', prefix: 'BZ', terms: TWO, box: [-2, -2, 2, 0.6], labelOff: [0, 1],
+  name: 'Active Buzzer', cat: 'Outputs', prefix: 'BZ', terms: TWO, box: [-2, -2, 2, 0.6], labelOff: [0, 1],
   desc: 'Plays its note while the voltage on it reaches its turn-on voltage.',
   props: buzzerProps([{ key: 'note', label: 'Note', type: 'select', def: 'A4', options: NOTES }, { key: 'von', label: 'Turn-on voltage', unit: 'V', def: 1.5, min: 0 }]),
   label: (c) => `${c.props.note} · ${Math.round(noteHz(c.props.note))} Hz`,
@@ -445,7 +578,7 @@ def('buzzer', {
   ...TWO_TERM,
 });
 def('buzzer_a', {
-  name: 'Active Buzzer', cat: 'Outputs', prefix: 'BZ', terms: TWO, box: [-2, -2, 2, 0.6], labelOff: [0, 1],
+  name: 'Passive Buzzer', cat: 'Outputs', prefix: 'BZ', terms: TWO, box: [-2, -2, 2, 0.6], labelOff: [0, 1],
   desc: 'Sounds whatever it is driven with: its pitch follows the frequency of the signal on it.',
   props: buzzerProps([]),
   label: (c, el) => (el?.st?.f && el.st.live ? `${Math.round(el.st.f)} Hz` : ''),
@@ -471,13 +604,136 @@ def('buzzer_a', {
   ...TWO_TERM,
 });
 
+/* A speaker: it plays the very signal on it, whatever its shape. Each step of circuit time the
+   voltage on it is sampled at the sound card's rate (through a 20 Hz high-pass, as a speaker's cone
+   passes no DC) into a ring; each frame what is new goes to the sound card's own thread (SPK_PLAYER),
+   which plays it. When the circuit runs slower than real time and the samples run out, the player
+   steps back a whole number of cycles and plays them again: the wave goes on unbroken, its pitch
+   and tone right. When it runs faster, the player skips ahead by whole cycles. */
+const SPK_RING = 1 << 15;
+def('speaker', {
+  name: 'Speaker', cat: 'Outputs', prefix: 'LS', terms: TWO, box: [-2, -2.2, 2, 0.6], labelOff: [0, 1],
+  desc: 'Plays the signal on it through your speakers, whatever its shape, while the circuit runs.',
+  props: [
+    { key: 'r', label: 'Resistance', unit: 'Ω', def: 8, min: 1e-3 },
+    { key: 'vfs', label: 'Full-scale voltage', unit: 'V', def: 5, min: 1e-3 },
+    { key: 'vol', label: 'Volume', type: 'range', def: 0.5, min: 0, max: 1, step: 0.05 },
+  ],
+  label: (c) => fmtSI(+c.props.r, 'Ω'),
+  draw(g, c, el) {
+    const f = g.fg, on = !!el?.st?.live;
+    g.line(-2, 0, -0.6, 0, g.tc(0)); g.line(0.6, 0, 2, 0, g.tc(1));
+    g.roundRect(-0.6, -0.45, 1.2, 0.9, 0.1, f, g.bg);
+    g.poly([[-0.6, -0.45], [-1.3, -1.5], [1.3, -1.5], [0.6, -0.45]], f, true, on ? 'rgba(10,132,255,0.25)' : g.bg);
+    if (on) for (const r of [0.5, 0.95]) g.shape((x) => x.arc(0, -1.5, r, -Math.PI * 0.8, -Math.PI * 0.2), g.on);
+  },
+  init(el) { Object.assign(el.st, { ring: new Float32Array(SPK_RING), w: 0, sent: 0, nt: -1, pt: 0, pv: 0, hx: 0, hy: 0, sr: 0, live: false, amp: 0 }); },
+  stamp(el, S) { S.G(el.n[0], el.n[1], 1 / Math.max(+el.c.props.r, 1e-3)); },
+  accept(el, S) {
+    const v = S.V(el.n[0]) - S.V(el.n[1]), st = el.st, r = Math.max(+el.c.props.r, 1e-3);
+    el.ti = [v / r, -v / r];
+    if (S.mode !== 'tran' || !st.ring) return;
+    const sr = Sound.rate || 48000;
+    if (st.sr !== sr || st.nt < 0 || S.t <= st.pt) { st.sr = sr; st.nt = S.t; st.pt = S.t - S.dt; st.pv = v; }   // (a new start, or time went back)
+    const ts = 1 / sr, k = 1 / (1 + 2 * Math.PI * 20 * ts), vfs = Math.max(+el.c.props.vfs, 1e-3), R = st.ring;
+    while (st.nt <= S.t) {
+      const x = (st.pv + (v - st.pv) * ((st.nt - st.pt) / (S.t - st.pt))) / vfs;
+      st.hy = k * (st.hy + x - st.hx); st.hx = x;
+      R[st.w & (SPK_RING - 1)] = st.hy; st.w++;
+      st.amp = Math.max(Math.abs(st.hy), st.amp * 0.9995);
+      st.nt += ts;
+    }
+    st.pt = S.t; st.pv = v;
+    st.live = st.amp > 0.01;
+  },
+  stream: true,
+  sound(el) { return el.st?.ring ? { stream: el.st, vol: +el.c.props.vol } : null; },
+  ...TWO_TERM,
+});
+/* The speaker's player, run on the sound card's thread (an AudioWorklet; where there is none, a
+   ScriptProcessor with a long buffer runs the same code). It keeps its own ring of the samples it is
+   sent, plays them about 40 ms behind the newest, and where they run out steps back a whole number
+   of cycles (found from the wave's rising crossings of its middle) so that the wave runs on. */
+const SPK_PLAYER = `
+class SpkCore {
+  constructor(sr) { this.sr = sr; this.N = 1 << 16; this.R = new Float32Array(this.N); this.w = 0; this.r = 0; this.ro = 0; this.xf = 0; this.per = 0; this.last = 0; this.on = false; }
+  push(d) { const M = this.N - 1; for (let i = 0; i < d.length; i++) this.R[(this.w + i) & M] = d[i]; this.w += d.length; this.per = 0; }
+  period() {
+    const R = this.R, M = this.N - 1, w = this.w, m = Math.min(w, 8192);
+    if (m < 64) return 0;
+    let lo = Infinity, hi = -Infinity;
+    for (let j = w - m; j < w; j++) { const x = R[j & M]; if (x < lo) lo = x; if (x > hi) hi = x; }
+    if (hi - lo < 1e-5) return 0;
+    const mid = (lo + hi) / 2, hy = (hi - lo) * 0.1, ups = [];
+    let below = R[(w - m) & M] < mid - hy;
+    for (let j = w - m + 1; j < w; j++) { const x = R[j & M]; if (below && x >= mid) { ups.push(j); below = false; } else if (x < mid - hy) below = true; }
+    if (ups.length < 2) return 0;
+    const last = ups[ups.length - 1];
+    let first = ups[ups.length - 2];
+    for (let q = ups.length - 2; q >= 0 && last - ups[q] <= 4096; q--) first = ups[q];
+    return last - first;
+  }
+  per_() { return this.per || (this.per = this.period()); }
+  /* A jump (back to play cycles again, or ahead to catch up) is crossfaded over XF samples, from where
+     it was to where it goes: the two are in step, so the fade only smooths what a cycle's length,
+     rounded to whole samples, leaves. */
+  jump(to) { this.ro = this.r; this.r = to; this.xf = 64; }
+  fill(out) {
+    const M = this.N - 1, lag = Math.round(this.sr * 0.04), XF = 64;
+    if (!this.on) { if (this.w < lag) { out.fill(0); return; } this.r = this.w - lag; this.on = true; this.xf = 0; }
+    for (let i = 0; i < out.length; i++) {
+      if (this.xf > 0) {
+        const a = 1 - this.xf / XF;
+        out[i] = this.last = (1 - a) * this.R[this.ro++ & M] + a * this.R[this.r++ & M];
+        this.xf--;
+        continue;
+      }
+      const p = this.r + 2 * XF >= this.w || this.w - this.r > lag * 5 ? this.per_() : 0;
+      if (this.w - this.r > lag * 5) {                       // (far behind: ahead by whole cycles)
+        const d = this.w - this.r - lag;
+        if (p && d >= p) this.jump(this.r + Math.floor(d / p) * p); else if (!p) this.r += d;
+      } else if (this.r + 2 * XF >= this.w && p) {           // (nearly out: back by whole cycles)
+        const k = Math.max(1, Math.ceil((this.r + 3 * XF - this.w) / p));
+        if (this.r - k * p >= Math.max(0, this.w - this.N + 1)) this.jump(this.r - k * p);
+      }
+      if (this.xf > 0) { i--; continue; }
+      if (this.r >= this.w) { this.last *= 0.998; out[i] = this.last; continue; }
+      out[i] = this.last = this.R[this.r++ & M];
+    }
+  }
+}`;
+const SPK_WORKLET = SPK_PLAYER + `
+registerProcessor('circuitlab-speaker', class extends AudioWorkletProcessor {
+  constructor() { super(); this.core = new SpkCore(sampleRate); this.port.onmessage = (e) => this.core.push(e.data); }
+  process(inp, outs) { this.core.fill(outs[0][0]); return true; }
+});`;
+
 /* The speakers: a voice for each part that sounds, while the circuit runs (js/app.js calls update). */
 const Sound = {
   voices: new Map(),
+  rate: 0,
+  wl: null,                                            // the speaker worklet: 'loading', true, or false (none: the fallback)
+  loadWorklet(ac) {
+    if (this.wl !== null) return;
+    if (!ac.audioWorklet || typeof AudioWorkletNode === 'undefined') { this.wl = false; return; }
+    this.wl = 'loading';
+    const url = URL.createObjectURL(new Blob([SPK_WORKLET], { type: 'text/javascript' }));
+    ac.audioWorklet.addModule(url).then(() => { this.wl = true; }, () => { this.wl = false; }).finally(() => URL.revokeObjectURL(url));
+  },
+  /** a speaker's player: an AudioWorkletNode, or a ScriptProcessor running the same code */
+  player(ac) {
+    if (this.wl === true) return new AudioWorkletNode(ac, 'circuitlab-speaker', { numberOfInputs: 0, outputChannelCount: [1] });
+    const Core = (this.Core ||= new Function(SPK_PLAYER + '; return SpkCore;')()), core = new Core(ac.sampleRate);
+    const node = ac.createScriptProcessor(4096, 1, 1);
+    node.onaudioprocess = (e) => core.fill(e.outputBuffer.getChannelData(0));
+    node.port = { postMessage: (d) => core.push(d) };
+    return node;
+  },
   ctx() {
     try {
       const ac = Instruments.audio || (Instruments.audio = new (window.AudioContext || window.webkitAudioContext)());
       if (ac.state === 'suspended') ac.resume().catch(() => {});
+      this.rate = ac.sampleRate;
       return ac;
     } catch { return null; }
   },
@@ -487,7 +743,7 @@ const Sound = {
       for (const el of app.net.elements) {
         if (!el.def.sound || !el.st) continue;
         const s = el.def.sound(el, app.sim);
-        if (s && s.f > 0 && s.vol > 0) want.set(el.id, s);
+        if (s && (s.f > 0 || s.stream) && s.vol > 0) want.set(el.id, { ...s, def: el.def });
       }
     }
     if (!want.size && !this.voices.size) return;
@@ -496,6 +752,28 @@ const Sound = {
     const now = ac.currentTime;
     for (const [id, s] of want) {
       let v = this.voices.get(id);
+      if (s.stream) {                                   // (a speaker: its samples go to its player)
+        this.loadWorklet(ac);
+        if (this.wl === 'loading') continue;
+        const st = s.stream;
+        if (!v) {
+          const node = this.player(ac), g = ac.createGain();
+          g.gain.value = 0;
+          node.connect(g).connect(ac.destination);
+          v = { node, g };
+          st.sent = st.w;                                 // (from now on)
+          this.voices.set(id, v);
+        }
+        if (st.w - st.sent > SPK_RING) st.sent = st.w - SPK_RING;
+        if (st.w > st.sent) {
+          const M = SPK_RING - 1, d = new Float32Array(st.w - st.sent);
+          for (let i = 0; i < d.length; i++) d[i] = st.ring[(st.sent + i) & M];
+          v.node.port.postMessage(d, d.buffer ? [d.buffer] : undefined);
+          st.sent = st.w;
+        }
+        v.g.gain.setTargetAtTime(0.5 * s.vol * s.vol, now, 0.01);
+        continue;
+      }
       if (!v) {
         const o = ac.createOscillator(), g = ac.createGain();
         o.type = s.type || 'square'; o.frequency.value = s.f; g.gain.value = 0;
@@ -508,7 +786,8 @@ const Sound = {
     for (const [id, v] of this.voices) {
       if (want.has(id)) continue;
       v.g.gain.setTargetAtTime(0, now, 0.01);
-      try { v.o.stop(now + 0.08); } catch { /* ignore */ }
+      if (v.node) { const nd = v.node, g = v.g; setTimeout(() => { nd.onaudioprocess = null; try { nd.disconnect(); g.disconnect(); } catch { /* ignore */ } }, 120); }
+      else try { v.o.stop(now + 0.08); } catch { /* ignore */ }
       this.voices.delete(id);
     }
   },
@@ -627,8 +906,8 @@ const PART_ORDER = {
   Basics: ['ground', 'resistor', 'pot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp'],
   Sources: ['dc', 'rail', 'ac', 'isrc', 'vcvs', 'vccs', 'ccvs', 'cccs'],
   Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
-  Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'opamp'],
-  Outputs: ['rgbled', 'seg7cc', 'seg7ca', 'ledmatrix', 'buzzer', 'buzzer_a', 'motor'],
+  Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'optocoupler', 'vactrol'],
+  Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],
   'Mixed-signal': ['timer555', 'adc', 'dac'],
   'Digital I/O': ['logicin', 'clock', 'const', 'slider', 'joystick', 'logicout', 'splitter'],
   Logic: ['buf', 'not', 'and', 'nand', 'or', 'nor', 'xor', 'xnor', 'tribuf', 'triinv'],
@@ -651,6 +930,6 @@ CATEGORIES.splice(0, CATEGORIES.length, ...Object.keys(PART_ORDER), 'Annotation'
 /* What the scope can show of the parts where it is not both their voltage and their current (js/app.js, scopeKinds). */
 const SCOPES = {
   ground: [], voltmeter: ['v'], ammeter: ['i'], ohmmeter: [], dmm: [], oscilloscope: [],
-  netlabel: ['v'], clock: ['v'], seg7cc: ['i'], seg7ca: ['i'], ledmatrix: ['i'], dac: ['v', 'i'],
+  netlabel: ['v'], clock: ['v'], seg7: ['i'], ledmatrix: ['i'], dac: ['v', 'i'],
 };
 for (const [t, k] of Object.entries(SCOPES)) if (TYPES[t]) TYPES[t].scopes = k;

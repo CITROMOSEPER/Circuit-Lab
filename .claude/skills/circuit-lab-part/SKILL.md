@@ -137,10 +137,12 @@ current ones):
     opamp       3 terminals (−, +, out); values: gain, vmax [V], vmin [V]
     motor       2 terminals; values: r [Ω], l [H], k [V·s/rad], j [kg·m²], b [N·m·s], load [N·m]
     rgbled      4 terminals (COM, R, G, B); values: vfr [V], vfg [V], vfb [V]
-    seg7cc      9 terminals (a, b, c, d, e, f, g, dp, CC); values: vf [V]
-    seg7ca      9 terminals (a, b, c, d, e, f, g, dp, CA); values: vf [V]
-    buzzer      2 terminals; values: r [Ω], von [V]
-    buzzer_a    2 terminals; values: r [Ω]
+    seg7        9 terminals (a, b, c, d, e, f, g, dp, COM); values: vf [V]; common=cathode or common=anode
+    buzzer      2 terminals (active: plays its note); values: r [Ω], von [V]
+    buzzer_a    2 terminals (passive: sounds what drives it); values: r [Ω]
+    speaker     2 terminals; values: r [Ω], vfs [V]
+    optocoupler 4 terminals (A, K, C, E); values: vf [V], ctr
+    vactrol     4 terminals (A, K, R1, R2); values: vf [V], ron [Ω], roff [Ω]
     timer555    8 terminals (TRIG, THR, DIS, OUT, CTRL, VCC, RESET, GND)
     not buf     2 terminals (A, Y)
     and nand or nor xor xnor   3 terminals (A, B, Y)
