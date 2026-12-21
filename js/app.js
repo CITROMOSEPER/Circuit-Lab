@@ -28,6 +28,20 @@ const DEFAULT_SETTINGS = {
 const CIRCUIT_TYPES = [{ description: 'Circuit Lab circuit', accept: { 'application/json': ['.crctlb'] } }];
 const OPEN_TYPES = [{ description: 'Circuit Lab', accept: { 'application/json': ['.crctlb', '.json'], 'image/png': ['.png'], 'image/svg+xml': ['.svg'], 'application/pdf': ['.pdf'] } }];
 
+/* The simulation's speed: circuit time per second of real time (settings.rate). Circuits from before
+   it had steps per frame (settings.speed), read as that at 60 frames a second; it is still written,
+   for them. The slider's range is fixed, whatever the time step. */
+const SIM_RATE_MIN = 1e-6, SIM_RATE_MAX = 10;
+const simRate = (s) => clamp(Number.isFinite(s.rate) && s.rate > 0 ? s.rate : (s.speed || 10) * s.dt * 60, SIM_RATE_MIN, SIM_RATE_MAX);
+function setSimRate(s, r) { s.rate = clamp(r, SIM_RATE_MIN, SIM_RATE_MAX); s.speed = Math.max(1, Math.round(s.rate / (60 * s.dt))); }
+/** a speed rounded to 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten */
+function roundRate(r) {
+  const e = Math.floor(Math.log10(r)), m = r / 10 ** e;
+  const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  const best = steps.reduce((a, b) => (Math.abs(Math.log(b / m)) < Math.abs(Math.log(a / m)) ? b : a));
+  return +(best * 10 ** e).toPrecision(3);
+}
+
 class App {
   constructor() {
     const saved = safeJSON(localStorage.getItem(LS_SETTINGS)) || {};
@@ -48,6 +62,8 @@ class App {
     this.saveTarget = 'gallery';        // where Ctrl S saves: 'file' or 'gallery' (whichever was used last)
     this.unsaved = false;
     this.images = new Map();            // key -> { src, img }
+    SoundFiles.srcOf = (k) => this.images.get(k)?.src || null;      // (sound file parts: js/devices.js)
+    SoundFiles.changed = () => { this.editor.dirty = true; if (this.liveRows) this.refreshInspector(true); };
     this.sim = new Simulator();
     this.net = null;
     this.elById = new Map();
@@ -123,10 +139,12 @@ class App {
       settings: { ...c.settings },
     };
     if (scope) out.scope = this.scope.serialize();
-    const pics = [...allCircuits(c)].flatMap((q) => q.pictures);        // (pictures on every sheet)
-    if (images && pics.length) {
+    // The pictures' data, and the sound files' (js/devices.js, soundfile), on every sheet.
+    const keys = new Set();
+    for (const q of allCircuits(c)) { for (const p of q.pictures) keys.add(p.img); for (const o of q.components) if (o.props?.sound) keys.add(o.props.sound); }
+    if (images && keys.size) {
       out.images = {};
-      for (const p of pics) { const im = this.images.get(p.img); if (im) out.images[p.img] = im.src; }
+      for (const k of keys) { const im = this.images.get(k); if (im) out.images[k] = im.src; }
     }
     this.embedParts?.(out);
     const chats = this.novaAll ? this.novaChats : [];
@@ -158,7 +176,7 @@ class App {
   setCircuit(data, { fit = true, history = 'reset', scope, doc } = {}) {
     const before = this.docState();
     this.adoptParts(data);                           // (the custom parts it carries, before its parts are read)
-    if (data.images && typeof data.images === 'object') for (const [k, src] of Object.entries(data.images)) if (typeof src === 'string' && /^data:image\//.test(src)) this.addImage(src, k);
+    if (data.images && typeof data.images === 'object') for (const [k, src] of Object.entries(data.images)) if (typeof src === 'string' && /^data:(image|audio)\//.test(src)) this.addImage(src, k);
     const comps = (data.components || []).map((r) => this.accept('c', r)).filter(Boolean);
     const wires = (data.wires || []).map((r) => this.accept('w', r)).filter(Boolean);
     const pics = (data.pictures || []).map((r) => this.accept('p', r)).filter(Boolean);
@@ -420,6 +438,28 @@ class App {
 
   /* ---------- pictures ---------- */
 
+  /** A sound file part's file (js/devices.js): kept with the pictures, by key; the part decodes it. */
+  chooseSoundFile(c) {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'audio/*,.mp3,.wav,.ogg,.oga,.flac,.m4a,.aac,.opus,.webm';
+    inp.onchange = () => { const f = inp.files?.[0]; if (f) this.setSoundFile(c, f); };
+    inp.click();
+  }
+  async setSoundFile(c, file) {
+    try {
+      let src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(file); });
+      const ext = (file.name.match(/\.(\w+)$/) || [])[1]?.toLowerCase();
+      src = src.replace(/^data:[^;,]*/, 'data:' + (/^audio\//.test(file.type) ? file.type : 'audio/' + (ext === 'mp3' ? 'mpeg' : ext || 'mpeg')));
+      const key = this.addImage(src);
+      SoundFiles.cache.delete(key);
+      c.props.sound = key; c.props.file = file.name;
+      const st = this.elOf(c)?.st; if (st) { st.pos = null; st.ended = false; }
+      SoundFiles.load(key);
+      this.live(); this.commit();
+      this.refreshInspector(true);
+    } catch (e) { console.warn(e); this.toast(`Couldn’t import “${file.name}”`); }
+  }
+
   addImage(src, key) {
     if (!key) { let h = 2166136261; for (let i = 0; i < src.length; i += Math.max(1, (src.length / 20000) | 0)) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619); } key = 'i' + (h >>> 0).toString(36) + src.length.toString(36); }
     if (!this.images.has(key)) this.images.set(key, { src, img: null });
@@ -453,6 +493,7 @@ class App {
         if (inside) { if (this.importCircuit(WB.parse(inside), at)) { added++; continue; } }
         if (IO.isPdf(head)) added += await this.importPdf(file, at);
         else if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|bmp|gif|svg)$/i.test(file.name)) { await this.importPicture(file, at); added++; }
+        else if (/^audio\//.test(file.type) || /\.(mp3|wav|ogg|oga|flac|m4a|aac|opus)$/i.test(file.name)) { await this.importSound(file, at); added++; }
         else this.toast(`“${file.name}” isn’t a picture or a PDF`);
       } catch (e) { console.warn(e); this.toast(`Couldn’t import “${file.name}”`); }
     }
@@ -461,7 +502,7 @@ class App {
   /** The parts of another circuit, put on this one as a group around `at` (or the middle of the view). */
   importCircuit(d, at) {
     if (!d || (!d.components?.length && !d.wires?.length)) return false;
-    if (d.images) for (const [k, src] of Object.entries(d.images)) if (typeof src === 'string' && /^data:image\//.test(src)) this.addImage(src, k);
+    if (d.images) for (const [k, src] of Object.entries(d.images)) if (typeof src === 'string' && /^data:(image|audio)\//.test(src)) this.addImage(src, k);
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     this.adoptParts(d);
     for (const c of d.components || []) if (TYPES[c.type]) { const b = worldBox(c); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
@@ -495,6 +536,15 @@ class App {
     this.commit();
     this.selectionChanged();
     this.toast('Picture added — drag its corner to resize, or lock it in its parameters to trace over it');
+  }
+  /** A sound file dropped on the board: a sound file part that plays it, where it was dropped. */
+  async importSound(file, at) {
+    const v = this.viewRect(), [x, y] = at || [v.x + v.w / 2, v.y + v.h / 2];
+    const c = this.createComponent('soundfile', Math.round(x), Math.round(y));
+    this.circuit.components.push(c);
+    this.editor.sel = new Set([c.id]);
+    await this.setSoundFile(c, file);
+    this.selectionChanged();
   }
   async importPdf(file, at) {
     this.toast('Reading the PDF…', null, null, 60000);
@@ -711,7 +761,8 @@ class App {
   loop(ts) {
     const dt = Math.min(0.05, Math.max(0, (ts - this.last) / 1000));
     this.last = ts;
-    if (this.running && !this.sim.error) this.runSteps(this.circuit.settings.speed);
+    this.simTick();
+    this.syncTicker();
     this.editor.frame(dt);
     if (this.settings.scope && this.scope.dirty) { this.scope.render(); this.scope.dirty = false; }
     this.scopeSheet?.step(dt);
@@ -720,17 +771,55 @@ class App {
     if (ts - (this.lastUi || 0) > 120) { this.lastUi = ts; this.updateLive(); }
     requestAnimationFrame((t) => this.loop(t));
   }
+  /* One frame of running: as many steps as the speed asks for in the time the frame took (what is
+     left of a step carries over). What the computer can't do in the frame's time is let go, not owed;
+     how fast it really went shows on the speed slider when it falls behind. */
+  /* Runs the circuit for the real time since it last ran. While a speaker plays, the time of a slow
+     frame (the computer busy with something else) is made up afterwards, up to a quarter of a second,
+     rather than let go: the speaker's buffer bridges it. */
+  simTick() {
+    const now = performance.now(), audio = !!Sound.streaming;
+    const dt = Math.min(audio ? 0.25 : 0.05, Math.max(0, (now - (this.lastSim || now)) / 1000));
+    this.lastSim = now;
+    if (this.running && !this.sim.error) this.runFrame(dt, audio);
+  }
+  /* A hidden page gets no frames: while a speaker plays, a worker's timer runs the circuit (and the
+     sound) instead, so it goes on playing behind other windows. */
+  syncTicker() {
+    const want = this.running && !!Sound.streaming;
+    if (want && !this.ticker) {
+      try {
+        const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 20);'], { type: 'text/javascript' }));
+        this.ticker = new Worker(url); URL.revokeObjectURL(url);
+        this.ticker.onmessage = () => { if (!document.hidden) return; this.simTick(); Sound.update(this); this.syncTicker(); };
+      } catch { this.ticker = null; }
+    } else if (!want && this.ticker) { this.ticker.terminate(); this.ticker = null; }
+  }
+  runFrame(dt, audio = false) {
+    const s = this.circuit.settings, want = simRate(s) * dt / s.dt + (this.stepAcc || 0);
+    const n = Math.floor(want);
+    const done = n > 0 ? this.runSteps(n) : 0;
+    this.stepAcc = done === n ? want - n : audio ? Math.min(want - done, (simRate(s) * 0.25) / s.dt) : 0;
+    if (dt > 0) {
+      const got = done === n ? simRate(s) : (done * s.dt) / dt, k = Math.min(1, dt * 2);
+      this.gotRate = this.gotRate ? this.gotRate + (got - this.gotRate) * k : got;
+      const behind = this.gotRate < simRate(s) * 0.8;
+      if (behind !== !!this.behind || (behind && performance.now() - (this.behindAt || 0) > 500)) { this.behind = behind; this.behindAt = performance.now(); this.updateSpeedTitle(); }
+    }
+  }
   runSteps(n) {
     const t0 = performance.now();
-    for (let i = 0; i < n; i++) {
+    let i = 0;
+    for (; i < n; i++) {
       if (!this.sim.step()) { this.failed(); break; }
       this.scope.sample(this.sim.t);
-      if ((i & 7) === 7 && performance.now() - t0 > 14) break;
+      if ((i & 7) === 7 && performance.now() - t0 > 14) { i++; break; }
     }
     this.simActive = true;
     if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
     this.sim.wireCurrents();
     this.checkOverloads();
+    return i;
   }
   /** Parts given more than they take are marked on the board and listed with the errors, while they are. */
   checkOverloads() {
@@ -846,10 +935,11 @@ class App {
       this.besidePanel(m, r, this.edgeOf ? this.edgeOf(this.PANELS[1]) : 'top', 8);
     });
     this.setRunning(true);
-    // The speed: steps per frame, 1 to 2000 on a logarithmic slider.
+    // The speed: circuit time per second, SIM_RATE_MIN to SIM_RATE_MAX on a logarithmic slider, in round steps.
+    const span = Math.log10(SIM_RATE_MAX / SIM_RATE_MIN);
     this.slider($('#speed'), {
-      get: () => Math.log10(this.circuit.settings.speed) / 3.3,
-      set: (t) => { this.circuit.settings.speed = Math.max(1, Math.round(Math.pow(10, t * 3.3))); this.updateSpeedTitle(); },
+      get: () => Math.log10(simRate(this.circuit.settings) / SIM_RATE_MIN) / span,
+      set: (t) => { setSimRate(this.circuit.settings, roundRate(SIM_RATE_MIN * Math.pow(10, t * span))); this.behind = false; this.gotRate = 0; this.updateSpeedTitle(); },
       end: () => this.commit(),
     });
     this.initHLock();
@@ -863,11 +953,13 @@ class App {
   }
 
   updateSpeedTitle() {
-    const s = this.circuit.settings;
-    const rate = s.speed * s.dt * 60;
-    $('#speed').title = `Simulation speed: ${fmtSI(rate, 's')} of circuit time per second`;
+    const s = this.circuit.settings, rate = simRate(s), sp = $('#speed');
+    const behind = this.running && this.behind && this.gotRate > 0;
+    sp.title = behind ? `This computer keeps up with ${fmtSI(this.gotRate, 's', 2)} of circuit time per second here — a longer time step runs faster`
+      : `Simulation speed: ${fmtSI(rate, 's')} of circuit time per second`;
+    sp.classList.toggle('behind', behind);
     $('#speed-label').textContent = `${fmtSI(rate, 's', 2)}/s`;
-    $('#speed').refresh?.();
+    sp.refresh?.();
   }
   viewChanged() {
     if (this.zoomRaf) return;
@@ -1630,7 +1722,7 @@ class App {
     if (!host) return;
     if (!force && host.contains(document.activeElement) && document.activeElement.matches('input[type=text], textarea') && this.inspectorKey === this.selKey()) return;
     this.inspectorKey = this.selKey();
-    this.liveRows = null;
+    this.liveRows = null; this.liveExtra = null;
     if (!this.settings.inspector) return;
     const { comps, wires, pics } = this.selectedItems();
     host.innerHTML = '';
@@ -1732,7 +1824,7 @@ class App {
       return i;
     }
     if (p.type === 'range') {
-      const fmt = (x) => (p.max <= 1 && p.min >= 0 && p.key !== 'k' ? `${Math.round(x * 100)}%` : `${+(+x).toPrecision(4)}`);
+      const fmt = (x) => (p.fmt ? p.fmt(x) : p.max <= 1 && p.min >= 0 && p.key !== 'k' ? `${Math.round(x * 100)}%` : `${+(+x).toPrecision(4)}`);
       const snap = (t) => { const x = p.min + t * (p.max - p.min); return +(Math.round(x / p.step) * p.step).toFixed(6); };
       return this.slider(this.makeSlider(p.label), {
         get: () => (c.props[p.key] - p.min) / (p.max - p.min),
@@ -1761,8 +1853,147 @@ class App {
     return acts;
   }
 
+  /* A sound file part's player (js/devices.js, soundfile): its file, a progress slider to move the
+     playhead, and the transport — to the start, back 5 s, play or pause, on 5 s, to the end. They move
+     the player's own state (a real player's: not an undo step); paused, the circuit settles at once. */
+  /* A speaker's Render (js/devices.js, speaker): when the circuit can't run in real time, it is worked
+     out from the start for the render length as fast as the computer can (the page stays usable; the
+     button stops it), what the speaker gets is kept, and played, smoothly, or saved as a WAV file. */
+  inspectSpeaker(host, c) {
+    const sec = this.section(host, 'Render');
+    const note = document.createElement('div');
+    note.className = 'isub inote';
+    note.textContent = 'Choppy live? Render works the circuit out from the start for the render length, as fast as it can, then plays it smoothly.';
+    sec.appendChild(note);
+    const job = this.rendering, r = this.renders?.get(c.id), mine = job && job.c === c;
+    const list = [[mine ? 'pause' : 'play', mine ? `Stop rendering (${Math.floor((100 * job.done) / job.total)}%)` : 'Render', () => this.renderSound(c), 'wide']];
+    if (r && !mine) {
+      const on = this.renderVoice?.id === c.id;
+      list.push([on ? 'pause' : 'play', on ? 'Stop' : `Play (${fmtSI(r.len, 's')})`, () => this.playRender(c), 'wide'], ['folder', 'Save as WAV…', () => this.saveRender(c), 'wide']);
+    }
+    const acts = this.actions(sec, list);
+    this.renderBtn = mine ? acts.querySelector('.sel-btn span') : null;
+  }
+  async renderSound(c) {
+    if (this.rendering) { this.rendering.cancel = true; return; }
+    Sound.ctx();                                          // (the sound card's rate: the speaker samples at it)
+    this.stopRender();
+    this.setRunning(false);
+    this.resetSim();
+    const s = this.circuit.settings, el = this.elOf(c);
+    if (!el) return;
+    const sr = Sound.rate || 48000, total = Math.max(1, Math.ceil(clamp(+c.props.rlen || 10, 0.01, 3600) / s.dt));
+    const job = this.rendering = { c, cancel: false, done: 0, total };
+    const st = el.st;
+    st.cap = new Float32Array(Math.min(sr * 8, Math.ceil(total * s.dt * sr) + 16)); st.capN = 0;
+    this.refreshInspector(true);
+    let ok = true, shown = 0;
+    while (job.done < total && !job.cancel && ok) {
+      const t0 = performance.now();
+      while (job.done < total && performance.now() - t0 < 40) {
+        for (let k = 0; k < 64 && job.done < total; k++, job.done++) {
+          if (!this.sim.step()) { ok = false; break; }
+          this.scope.sample(this.sim.t);
+        }
+        if (!ok) break;
+      }
+      const pct = Math.floor((100 * job.done) / total);
+      if (this.renderBtn && pct !== shown) { shown = pct; this.renderBtn.textContent = `Stop rendering (${pct}%)`; }
+      await new Promise((res) => setTimeout(res, 0));
+    }
+    this.rendering = null;
+    const data = st.cap ? st.cap.slice(0, st.capN) : new Float32Array(0);
+    st.cap = null;
+    this.simActive = true;
+    if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
+    this.sim.wireCurrents(); this.checkOverloads();
+    this.editor.dirty = true;
+    if (!ok) this.failed();
+    (this.renders ||= new Map()).set(c.id, { data, sr, len: data.length / sr });
+    if (ok && data.length) this.toast(job.cancel ? `Rendered ${fmtSI(data.length / sr, 's')} (stopped)` : `Rendered ${fmtSI(data.length / sr, 's')}`);
+    this.refreshInspector(true);
+  }
+  playRender(c) {
+    const was = this.renderVoice?.id;
+    this.stopRender();
+    if (was === c.id) { this.refreshInspector(true); return; }
+    const r = this.renders?.get(c.id), ac = Sound.ctx();
+    if (!r || !r.data.length || !ac) return;
+    const b = ac.createBuffer(1, r.data.length, r.sr);
+    b.copyToChannel(r.data, 0);
+    const src = ac.createBufferSource(), g = ac.createGain(), vol = +c.props.vol;
+    src.buffer = b; g.gain.value = 0.5 * vol * vol;
+    src.connect(g).connect(ac.destination);
+    src.onended = () => { if (this.renderVoice?.src === src) { this.renderVoice = null; this.refreshInspector(true); } };
+    src.start();
+    this.renderVoice = { id: c.id, src };
+    this.refreshInspector(true);
+  }
+  stopRender() {
+    const v = this.renderVoice;
+    this.renderVoice = null;
+    if (v) try { v.src.stop(); } catch { /* ignore */ }
+  }
+  /** the render as a WAV file: 16-bit, one channel, at the rate it was rendered */
+  saveRender(c) {
+    const r = this.renders?.get(c.id);
+    if (!r) return;
+    const n = r.data.length, buf = new ArrayBuffer(44 + n * 2), dv = new DataView(buf);
+    let o = 0;
+    const str = (t) => { for (const ch of t) dv.setUint8(o++, ch.charCodeAt(0)); }, u32 = (v) => { dv.setUint32(o, v, true); o += 4; }, u16 = (v) => { dv.setUint16(o, v, true); o += 2; };
+    str('RIFF'); u32(36 + n * 2); str('WAVE'); str('fmt '); u32(16); u16(1); u16(1); u32(r.sr); u32(r.sr * 2); u16(2); u16(16); str('data'); u32(n * 2);
+    for (let i = 0; i < n; i++) { dv.setInt16(o, Math.round(clamp(r.data[i], -1, 1) * 32767), true); o += 2; }
+    const name = `${this.shownTitle()} – ${c.name || 'Speaker'}`.replace(/[\\/:*?"<>|]+/g, '-');
+    this.saveBlob(new Blob([buf], { type: 'audio/wav' }), `${name}.wav`, 'WAV sound', 'wav');
+  }
+
+  inspectSoundFile(host, c) {
+    const d = TYPES.soundfile;
+    this.actions(host, [['folder', c.props.sound ? 'Choose another sound file…' : 'Choose a sound file…', () => this.chooseSoundFile(c)]]).classList.add('one');
+    if (SoundFiles.state(c.props.sound) !== 'ready') return;
+    const snd = () => SoundFiles.get(c.props.sound), st = () => this.elOf(c)?.st;
+    const touched = () => { if (!this.running && this.simActive) this.settle(); this.editor.dirty = true; this.updateLive(); };
+    const move = (f) => { const s = st(), sn = snd(); if (!s || !sn) return; s.pos = clamp(f(s.pos ?? d.span(c, sn)[0], sn), 0, sn.dur); s.ended = false; touched(); };
+    const sec = this.section(host, 'Player');
+    const seek = this.slider(this.makeSlider('Position'), {
+      get: () => { const s = st(), sn = snd(); return sn && sn.dur ? (s?.pos ?? d.span(c, sn)[0]) / sn.dur : 0; },
+      set: (t) => move((_, sn) => t * sn.dur),
+      text: () => { const s = st(), sn = snd(); return sn ? `${fmtClock(s?.pos ?? d.span(c, sn)[0])} / ${fmtClock(sn.dur)}` : ''; },
+    });
+    sec.appendChild(seek);
+    const bar = document.createElement('div');
+    bar.className = 'actions transport';
+    const btn = (icon, title, fn) => { const b = document.createElement('button'); b.className = 'sel-btn icon'; b.title = title; b.setAttribute('aria-label', title); b.innerHTML = ICONS[icon]; b.onclick = fn; bar.appendChild(b); return b; };
+    btn('toStart', 'To the start', () => move((_, sn) => (c.props.reverse ? d.span(c, sn)[1] : d.span(c, sn)[0])));
+    btn('back5', 'Back 5 s', () => move((p) => p - 5));
+    const play = btn('play', 'Play', () => {
+      // (what the button shows is what it does: playing — the circuit running, the player neither paused
+      // nor at its end — it pauses; otherwise it plays, from the start once it has ended, and runs the circuit)
+      const s = st();
+      if (!s) return;
+      if (this.running && !s.paused && !s.ended) s.paused = true;
+      else {
+        if (s.ended) { s.ended = false; s.pos = null; }
+        s.paused = false;
+        if (!this.running) this.setRunning(true);
+      }
+      touched(); showPlay();
+    });
+    btn('fwd5', 'Forward 5 s', () => move((p) => p + 5));
+    btn('toEnd', 'To the end', () => move((_, sn) => (c.props.reverse ? d.span(c, sn)[0] : d.span(c, sn)[1])));
+    const showPlay = () => {
+      const s = st(), on = this.running && s && !s.paused && !s.ended;
+      play.innerHTML = on ? ICONS.pause : ICONS.play;
+      play.title = on ? 'Pause' : 'Play'; play.setAttribute('aria-label', play.title);
+    };
+    showPlay();
+    sec.appendChild(bar);
+    this.liveExtra = () => { seek.refresh(); showPlay(); };
+  }
+
   inspectComponent(host, c) {
     const d = TYPES[c.type];
+    this.liveExtra = null;
     this.header(host, d.name, d.desc, c.type);
     const s1 = this.section(host);
     if (d.prefix) {
@@ -1872,12 +2103,13 @@ class App {
     b.appendChild(btn);
     s0.appendChild(b);
     const s1 = this.section(host, 'Simulation');
-    this.row(s1, 'Time step', this.numberInput(cs.dt, 's', (v) => { cs.dt = v; this.commit(); this.updateSpeedTitle(); }, { min: 1e-12 }));
+    this.row(s1, 'Time step', this.numberInput(cs.dt, 's', (v) => { const r = simRate(cs); cs.dt = v; setSimRate(cs, r); this.commit(); this.updateSpeedTitle(); }, { min: 1e-12 }));
     this.row(s1, 'Integration', this.dropdown([{ value: 'trap', label: 'Trapezoidal' }, { value: 'be', label: 'Backward Euler' }], cs.method === 'be' ? 'be' : 'trap', (v) => { if (v === 'be') cs.method = 'be'; else delete cs.method; this.commit(); }));
   }
 
   updateLive() {
     $('#clock').textContent = fmtTime(this.sim.t);
+    this.liveExtra?.();
     const lr = this.liveRows;
     if (!lr || !lr.list || !this.settings.inspector) return;
     if (lr.c) {
@@ -3104,7 +3336,7 @@ class App {
     const c = this.root;
     if (m.settings && typeof m.settings === 'object') {
       const s = m.settings;
-      c.settings = { dt: Number.isFinite(s.dt) && s.dt > 0 ? s.dt : c.settings.dt, speed: Number.isFinite(s.speed) && s.speed >= 1 ? s.speed : c.settings.speed, ...(s.method === 'be' ? { method: 'be' } : {}) };
+      c.settings = { dt: Number.isFinite(s.dt) && s.dt > 0 ? s.dt : c.settings.dt, speed: Number.isFinite(s.speed) && s.speed >= 1 ? s.speed : c.settings.speed, ...(Number.isFinite(s.rate) && s.rate > 0 ? { rate: s.rate } : {}), ...(s.method === 'be' ? { method: 'be' } : {}) };
     }
     if (m.board) c.board = normalizeBoard(m.board);
     if (typeof m.title === 'string' && document.activeElement !== $('#doc-title')) { this.title = m.title === 'Untitled' ? '' : m.title.slice(0, 80); this.showTitle(); }

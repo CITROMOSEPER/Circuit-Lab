@@ -618,8 +618,10 @@ def('speaker', {
     { key: 'r', label: 'Resistance', unit: 'Ω', def: 8, min: 1e-3 },
     { key: 'vfs', label: 'Full-scale voltage', unit: 'V', def: 5, min: 1e-3 },
     { key: 'vol', label: 'Volume', type: 'range', def: 0.5, min: 0, max: 1, step: 0.05 },
+    { key: 'rlen', label: 'Render length', unit: 's', def: 10, min: 0.01 },
   ],
   label: (c) => fmtSI(+c.props.r, 'Ω'),
+  inspect(app, host, c) { app.inspectSpeaker(host, c); },
   draw(g, c, el) {
     const f = g.fg, on = !!el?.st?.live;
     g.line(-2, 0, -0.6, 0, g.tc(0)); g.line(0.6, 0, 2, 0, g.tc(1));
@@ -640,6 +642,7 @@ def('speaker', {
       const x = (st.pv + (v - st.pv) * ((st.nt - st.pt) / (S.t - st.pt))) / vfs;
       st.hy = k * (st.hy + x - st.hx); st.hx = x;
       R[st.w & (SPK_RING - 1)] = st.hy; st.w++;
+      if (st.cap) { if (st.capN === st.cap.length) { const b = new Float32Array(st.cap.length * 2); b.set(st.cap); st.cap = b; } st.cap[st.capN++] = st.hy; }   // (rendering: js/app.js)
       st.amp = Math.max(Math.abs(st.hy), st.amp * 0.9995);
       st.nt += ts;
     }
@@ -656,8 +659,13 @@ def('speaker', {
    of cycles (found from the wave's rising crossings of its middle) so that the wave runs on. */
 const SPK_PLAYER = `
 class SpkCore {
-  constructor(sr) { this.sr = sr; this.N = 1 << 16; this.R = new Float32Array(this.N); this.w = 0; this.r = 0; this.ro = 0; this.xf = 0; this.per = 0; this.last = 0; this.on = false; }
-  push(d) { const M = this.N - 1; for (let i = 0; i < d.length; i++) this.R[(this.w + i) & M] = d[i]; this.w += d.length; this.per = 0; }
+  constructor(sr) {
+    this.sr = sr; this.N = 1 << 17; this.R = new Float32Array(this.N); this.w = 0; this.r = 0; this.ro = 0; this.xf = 0; this.per = 0; this.on = false;
+    this.lag = Math.round(sr * 0.08); this.maxLag = Math.round(sr * 0.5); this.g = 0; this.wait = true;
+  }
+  push(d) { const M = this.N - 1; for (let i = 0; i < d.length; i++) this.R[(this.w + i) & M] = d[i]; this.w += d.length; this.per = -1; }
+  /* A whole number of cycles at the end (in samples), from the wave's rising crossings of its middle:
+     only when the sound really repeats (its last stretch matches the one before it), else 0. */
   period() {
     const R = this.R, M = this.N - 1, w = this.w, m = Math.min(w, 8192);
     if (m < 64) return 0;
@@ -671,34 +679,46 @@ class SpkCore {
     const last = ups[ups.length - 1];
     let first = ups[ups.length - 2];
     for (let q = ups.length - 2; q >= 0 && last - ups[q] <= 4096; q--) first = ups[q];
-    return last - first;
+    const p = last - first;
+    if (2 * p > m) return 0;
+    let err = 0;
+    for (let j = w - p; j < w; j++) err += Math.abs(R[j & M] - R[(j - p) & M]);
+    return err / p < 0.06 * (hi - lo) ? p : 0;
   }
-  per_() { return this.per || (this.per = this.period()); }
+  per_() { if (this.per < 0) this.per = this.period(); return this.per; }
   /* A jump (back to play cycles again, or ahead to catch up) is crossfaded over XF samples, from where
-     it was to where it goes: the two are in step, so the fade only smooths what a cycle's length,
-     rounded to whole samples, leaves. */
+     it was to where it goes. */
   jump(to) { this.ro = this.r; this.r = to; this.xf = 64; }
+  /* It plays lag behind the newest sample. When the samples run out (the circuit fell behind real
+     time): a sound that repeats plays its last cycles again, unbroken; any other fades out, waits until
+     there is lag again to play, fades back in, and keeps a longer lag from then on (up to 0.5 s). */
   fill(out) {
-    const M = this.N - 1, lag = Math.round(this.sr * 0.04), XF = 64;
-    if (!this.on) { if (this.w < lag) { out.fill(0); return; } this.r = this.w - lag; this.on = true; this.xf = 0; }
+    const M = this.N - 1, XF = 64, ramp = 1 / 256;
     for (let i = 0; i < out.length; i++) {
+      if (this.wait) {                                        // (waiting for enough to play)
+        if (this.w - this.r >= this.lag) { this.wait = false; if (!this.on) { this.r = this.w - this.lag; this.on = true; } }
+        else if (this.g <= 0) { out[i] = 0; continue; }
+      }
       if (this.xf > 0) {
         const a = 1 - this.xf / XF;
-        out[i] = this.last = (1 - a) * this.R[this.ro++ & M] + a * this.R[this.r++ & M];
+        out[i] = this.g * ((1 - a) * this.R[this.ro++ & M] + a * this.R[this.r++ & M]);
         this.xf--;
         continue;
       }
-      const p = this.r + 2 * XF >= this.w || this.w - this.r > lag * 5 ? this.per_() : 0;
-      if (this.w - this.r > lag * 5) {                       // (far behind: ahead by whole cycles)
-        const d = this.w - this.r - lag;
-        if (p && d >= p) this.jump(this.r + Math.floor(d / p) * p); else if (!p) this.r += d;
-      } else if (this.r + 2 * XF >= this.w && p) {           // (nearly out: back by whole cycles)
-        const k = Math.max(1, Math.ceil((this.r + 3 * XF - this.w) / p));
-        if (this.r - k * p >= Math.max(0, this.w - this.N + 1)) this.jump(this.r - k * p);
+      if (!this.wait) {
+        if (this.w - this.r > this.lag + this.sr * 0.6) {   // (far behind: ahead, by whole cycles where it repeats)
+          const d = this.w - this.r - this.lag, p = this.per_();
+          this.jump(p && d >= p ? this.r + Math.floor(d / p) * p : this.w - this.lag);
+          i--; continue;
+        }
+        if (this.r + 2 * XF >= this.w) {                       // (nearly out)
+          const p = this.per_(), k = p ? Math.max(1, Math.ceil((this.r + 3 * XF - this.w) / p)) : 0;
+          if (p && this.r - k * p >= Math.max(0, this.w - this.N + 1)) { this.jump(this.r - k * p); i--; continue; }
+          this.wait = true; this.lag = Math.min(this.maxLag, Math.round(this.lag * 1.5));
+        }
       }
-      if (this.xf > 0) { i--; continue; }
-      if (this.r >= this.w) { this.last *= 0.998; out[i] = this.last; continue; }
-      out[i] = this.last = this.R[this.r++ & M];
+      this.g = this.wait ? Math.max(0, this.g - ramp) : Math.min(1, this.g + ramp);
+      out[i] = this.r < this.w ? this.g * this.R[this.r++ & M] : 0;
     }
   }
 }`;
@@ -707,6 +727,134 @@ registerProcessor('circuitlab-speaker', class extends AudioWorkletProcessor {
   constructor() { super(); this.core = new SpkCore(sampleRate); this.port.onmessage = (e) => this.core.push(e.data); }
   process(inp, outs) { this.core.fill(outs[0][0]); return true; }
 });`;
+
+/* A sound file as a voltage source, with a player's controls. The file the user chose is kept with
+   the circuit's pictures (js/app.js, its media by key: saved, synced and shared with the circuit); the
+   part holds its key and the file's name, and decodes it once, when first wanted. Its voltage is the
+   sound at the playhead (the channels mixed, or one of them) times the amplitude, plus the offset.
+   The playhead (el.st.pos, in seconds of the file) moves with circuit time, at the playback speed,
+   backwards when reversed; it runs between the start and stop times, around again when looping. It
+   is the player's own state, as a real player's is: the side panel moves it (the progress slider,
+   ±5 s, to the start or the end) and pauses it; resetting the simulation rewinds it. */
+const SoundFiles = {
+  cache: new Map(),                                    // key -> { ch: [mix, left, right], sr, dur } | 'loading' | 'failed'
+  srcOf: () => null,                                   // (set by js/app.js: a key's data: URL)
+  changed: () => {},                                   // (set by js/app.js: a file was decoded)
+  get(key) {
+    if (!key) return null;
+    const c = this.cache.get(key);
+    if (c && typeof c === 'object') return c;
+    if (!c) this.load(key);
+    return null;
+  },
+  state(key) { const c = this.cache.get(key); return !key ? 'none' : typeof c === 'object' ? 'ready' : c || 'loading'; },
+  load(key) {
+    const src = this.srcOf(key);
+    if (!src) return;
+    this.cache.set(key, 'loading');
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    fetch(src).then((r) => r.arrayBuffer())
+      .then((buf) => new OAC(1, 1, 48000).decodeAudioData(buf))
+      .then((ab) => {
+        const n = ab.length, nc = ab.numberOfChannels, mix = new Float32Array(n);
+        const L = ab.getChannelData(0), R = nc > 1 ? ab.getChannelData(1) : L;
+        for (let c = 0; c < nc; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) mix[i] += d[i] / nc; }
+        this.cache.set(key, { ch: [mix, L, R], sr: ab.sampleRate, dur: ab.duration });
+        this.changed(key);
+      })
+      .catch((e) => { console.warn(e); this.cache.set(key, 'failed'); this.changed(key); });
+  },
+  /** the sound at the playhead (s): linear between samples, 0 outside the file */
+  at(snd, pos, channel = 0) {
+    if (!snd) return 0;
+    const d = snd.ch[channel] || snd.ch[0], x = pos * snd.sr, n = d.length;
+    if (!(x >= 0) || x > n - 1) return 0;
+    const i = Math.floor(x), f = x - i;
+    return f ? d[i] * (1 - f) + d[Math.min(i + 1, n - 1)] * f : d[i];
+  },
+};
+const SND_CHANNELS = ['mix', 'left', 'right'];
+/** m:ss.s */
+const fmtClock = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`; };
+def('soundfile', {
+  name: 'Sound File', cat: 'Sources', prefix: 'V', terms: [[0, -2], [0, 2]], box: [-1, -2, 1, 2], labelOff: [1.3, 0], vsrc: 1, autoGround: 1,
+  desc: 'Plays a sound file you choose as a voltage: the sound times the amplitude, plus the offset.',
+  props: [
+    { key: 'amp', label: 'Amplitude', unit: 'V', def: 1 },
+    { key: 'offset', label: 'DC offset', unit: 'V', def: 0 },
+    { key: 'speed', label: 'Playback speed', type: 'range', def: 1, min: 0.1, max: 4, step: 0.05, fmt: (x) => `${+(+x).toFixed(2)}×` },
+    { key: 'reverse', label: 'Reverse', type: 'bool', def: false },
+    { key: 'loop', label: 'Loop', type: 'bool', def: true },
+    { key: 'channel', label: 'Channel', type: 'select', def: 'mix', options: SND_CHANNELS },
+    { key: 'start', label: 'Start at', unit: 's', def: 0, min: 0 },
+    { key: 'stop', label: 'Stop at (0: the end)', unit: 's', def: 0, min: 0 },
+    { key: 'sound', label: 'Sound', type: 'text', def: '', hidden: true },
+    { key: 'file', label: 'File', type: 'text', def: '', hidden: true },
+  ],
+  label: (c) => {
+    const f = String(c.props.file || '');
+    return f ? (f.length > 22 ? f.slice(0, 20) + '…' : f) : 'no file';
+  },
+  draw(g, c, el) {
+    const f = g.fg, on = el?.st && !el.st.paused && !el.st.ended && SoundFiles.state(c.props.sound) === 'ready';
+    g.line(0, -2, 0, -1, g.tc(0)); g.line(0, 1, 0, 2, g.tc(1));
+    g.circle(0, 0, 1, f, g.bg);
+    const amps = [0.1, 0.35, 0.2, 0.5, 0.15, 0.42, 0.28, 0.1];   // (a bit of a waveform)
+    amps.forEach((a, i) => { const x = -0.56 + (1.12 * i) / (amps.length - 1); g.line(x, -a, x, a, on ? g.on : f); });
+    g.text('+', 0.55, -1.45, { size: 0.6, color: g.muted });
+  },
+  /** where it plays: [start, stop] in the file (s) */
+  span(c, snd) {
+    const dur = snd ? snd.dur : 0, a = clamp(+c.props.start || 0, 0, dur);
+    const b = +c.props.stop > 0 ? clamp(+c.props.stop, a, dur) : dur;
+    return [a, b > a ? b : dur];
+  },
+  init(el) { Object.assign(el.st, { pos: null, paused: false, ended: false }); },
+  /** the playhead after dt more (seconds of circuit time) from where it is, and whether it ran out */
+  advance(el, snd, dt) {
+    const st = el.st, p = el.c.props, [a, b] = this.span(el.c, snd), len = b - a;
+    let pos = st.pos ?? (p.reverse ? b : a), ended = st.ended;
+    if (st.paused || ended || len <= 0) return { pos, ended };
+    pos += (p.reverse ? -1 : 1) * clamp(+p.speed || 1, 0.01, 100) * dt;
+    if (pos > b || pos < a) {
+      if (p.loop) pos = a + ((((pos - a) % len) + len) % len);
+      else { pos = p.reverse ? a : b; ended = true; }
+    }
+    return { pos, ended };
+  },
+  out(el, snd, pos, ended) {
+    const p = el.c.props;
+    return +p.offset + (ended || el.st.paused ? 0 : +p.amp * SoundFiles.at(snd, pos, Math.max(0, SND_CHANNELS.indexOf(p.channel))));
+  },
+  stamp(el, S) {
+    const snd = SoundFiles.get(el.c.props.sound);
+    let v = +el.c.props.offset;
+    if (S.mode === 'tran') { const n = this.advance(el, snd, S.dt); v = this.out(el, snd, n.pos, n.ended); }
+    else if (S.mode === 'dc') v = this.out(el, snd, el.st.pos ?? this.span(el.c, snd)[0], el.st.ended);
+    else v += S.acx;
+    S.VS(el.vrow, el.n[0], el.n[1], v);
+  },
+  accept(el, S) {
+    const i = S.I(el.vrow); el.ti = [i, -i];
+    if (S.mode !== 'tran') return;
+    const snd = SoundFiles.get(el.c.props.sound);
+    if (!snd) return;
+    const n = this.advance(el, snd, S.dt);
+    el.st.pos = n.pos; el.st.ended = n.ended;
+  },
+  acSource: true,
+  ...TWO_TERM,
+  readout(el, S) {
+    const p = el.c.props, snd = SoundFiles.get(p.sound), st = SoundFiles.state(p.sound);
+    const rows = [['File', p.file || 'none chosen']];
+    if (st === 'ready') {
+      const pos = el.st.pos ?? this.span(el.c, snd)[0];
+      rows.push(['Position', `${fmtClock(pos)} / ${fmtClock(snd.dur)}`], ['State', el.st.ended ? 'Ended' : el.st.paused ? 'Paused' : 'Playing'], ['Voltage', fmtSI(S.V(el.n[0]) - S.V(el.n[1]), 'V')]);
+    } else if (st === 'failed') rows.push(['Sound', 'can’t be read']);
+    return rows;
+  },
+  inspect(app, host, c) { app.inspectSoundFile(host, c); },
+});
 
 /* The speakers: a voice for each part that sounds, while the circuit runs (js/app.js calls update). */
 const Sound = {
@@ -738,6 +886,7 @@ const Sound = {
     } catch { return null; }
   },
   update(app) {
+    this.streaming = false;
     const want = new Map();
     if (app.running && app.net && !app.sim.error) {
       for (const el of app.net.elements) {
@@ -772,6 +921,7 @@ const Sound = {
           st.sent = st.w;
         }
         v.g.gain.setTargetAtTime(0.5 * s.vol * s.vol, now, 0.01);
+        this.streaming = true;
         continue;
       }
       if (!v) {
@@ -904,7 +1054,7 @@ def('ohmmeter', {
    within one from the simplest and commonest on. TYPES itself is put in this order. */
 const PART_ORDER = {
   Basics: ['ground', 'resistor', 'pot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp'],
-  Sources: ['dc', 'rail', 'ac', 'isrc', 'vcvs', 'vccs', 'ccvs', 'cccs'],
+  Sources: ['dc', 'rail', 'ac', 'soundfile', 'isrc', 'vcvs', 'vccs', 'ccvs', 'cccs'],
   Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
   Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'optocoupler', 'vactrol'],
   Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],

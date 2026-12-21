@@ -160,9 +160,12 @@ const Live = (() => {
   }
   function op(id, k, o, v) {
     const out = { id, k, t: v.t, p: v.p, o: host.plain(k, o) };
-    if (k === 'p' && o.img && !sentImages.has(o.img)) { const src = host.imageSrc(o.img); if (src) { out.src = src; sentImages.add(o.img); } }
+    const key = mediaKey(k, o);
+    if (key && !sentImages.has(key)) { const src = host.imageSrc(key); if (src) { out.src = src; sentImages.add(key); } }
     return out;
   }
+  /* The data an object needs that is kept apart, by key: a picture's image, a sound file part's sound. */
+  function mediaKey(k, o) { const key = k === 'p' ? o.img : k === 'c' ? o.props?.sound : null; return typeof key === 'string' && key ? key : null; }
   function send(m, to) { if (room && room.send) room.send(m, to); }
   function sendState(to) {
     if (!room || !room.send) return;
@@ -172,7 +175,8 @@ const Live = (() => {
       if (moving && mine.has(id)) continue;           // (on its way: it comes when I let go)
       const v = vers.get(id) || { t: 0, p: '' };
       const it = { id, k, t: v.t, p: v.p, o: host.plain(k, o) };
-      if (k === 'p' && o.img) it.src = host.imageSrc(o.img);
+      const key = mediaKey(k, o);
+      if (key) it.src = host.imageSrc(key);
       items.push(it);
     }
     for (const [id, v] of vers) if (v.dead) items.push({ id, t: v.t, p: v.p, dead: 1 });
@@ -207,7 +211,7 @@ const Live = (() => {
       const src = host.imageSrc(m.key);
       if (src) send({ k: 'img', key: m.key, src }, from);
     } else if (m.k === 'img' && typeof m.key === 'string' && typeof m.src === 'string') {
-      if (/^data:image\/(png|jpeg|webp|gif|bmp|svg\+xml);base64,/.test(m.src)) host.addImage(m.key, m.src);
+      if (/^data:(image\/(png|jpeg|webp|gif|bmp|svg\+xml)|audio\/[\w.+-]+);base64,/.test(m.src)) host.addImage(m.key, m.src);
     }
   }
   function apply(list) {
@@ -221,9 +225,10 @@ const Live = (() => {
       vers.set(it.id, v);
       if (v.dead) { known.delete(it.id); changes.push({ id: it.id, dead: true }); continue; }
       if (!['c', 'w', 'p'].includes(it.k) || !it.o || typeof it.o !== 'object') continue;
-      if (it.k === 'p' && it.o.img) {
-        if (it.src && typeof it.src === 'string' && /^data:image\//.test(it.src)) host.addImage(it.o.img, it.src);
-        else if (!host.imageSrc(it.o.img) && !asked.has(it.o.img)) { asked.add(it.o.img); send({ k: 'img?', key: it.o.img }); }
+      const key = mediaKey(it.k, it.o);
+      if (key) {
+        if (it.src && typeof it.src === 'string' && /^data:(image|audio)\//.test(it.src)) host.addImage(key, it.src);
+        else if (!host.imageSrc(key) && !asked.has(key)) { asked.add(key); send({ k: 'img?', key }); }
       }
       const obj = host.accept(it.k, { ...it.o, id: it.id });
       if (!obj) continue;

@@ -37,6 +37,13 @@ function distToSeg(px, py, x1, y1, x2, y2) {
 
 const PRINT_COLORS = { bg: '#ffffff', grid: 'rgba(0,0,0,0.16)', fg: '#111111', muted: '#444444', accent: '#0071e3', wire: '#111111', dot: '#f5a300', panel: '#ffffff', on: '#0071e3', tip: '#fff', tipInk: '#111' };
 
+/** whether (x, y) lies on a straight wire, between its ends (a T-junction there) */
+function pointOnWire(w, x, y) {
+  if (w.x1 === w.x2) return x === w.x1 && y > Math.min(w.y1, w.y2) && y < Math.max(w.y1, w.y2);
+  if (w.y1 === w.y2) return y === w.y1 && x > Math.min(w.x1, w.x2) && x < Math.max(w.x1, w.x2);
+  return false;
+}
+
 class Editor {
   constructor(canvas, app) {
     this.cv = canvas;
@@ -486,7 +493,7 @@ class Editor {
     clearTimeout(this.holdT); clearTimeout(this.adjustT);
     const d = this.drag;
     if (!d) return;
-    if (d.kind === 'move' && d.moved) { this.res.x.set(0); this.res.y.set(0); this.app.commit(); }
+    if (d.kind === 'move' && d.moved) { this.res.x.set(0); this.res.y.set(0); if (d.ends?.some((o) => o.extra?.length)) { this.mergeBends(d); this.app.cleanupWires(); } this.app.commit(); }
     if (d.kind === 'endpoint') { this.app.cleanupWires(); this.app.commit(); }
     if (d.kind === 'resize') this.app.commit();
     if (d.holding) Live.release();
@@ -795,6 +802,7 @@ class Editor {
         if (tapped && d.held) { const [wx, wy] = this.toWorld(d.sx, d.sy); this.app.contextMenu(e.clientX, e.clientY, this.hitAt(wx, wy, true)); return; }
         if (d.moved) {
           this.res.x.to(0); this.res.y.to(0);
+          if (d.ends?.some((o) => o.extra?.length)) { this.mergeBends(d); this.app.cleanupWires(); }   // (routed wires tidied: one per straight run)
           this.app.commit();
         } else {
           if (t.type && TYPES[t.type].interactive) {
@@ -1055,6 +1063,20 @@ class Editor {
       const a = pts.has(w.x1 + ',' + w.y1), b = pts.has(w.x2 + ',' + w.y2);
       if (a || b) ends.push({ w, a, b, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 });
     }
+    /* A straight wire with one end on what moves is routed, not tilted (routeEnd): it goes on the way it
+       went (dir). Its fixed end is a plain bend when nothing but one other wire, across it, ends there. */
+    const pinAt = new Set();
+    for (const c of circ.components) if (!this.sel.has(c.id)) for (const [x, y] of termPos(c)) pinAt.add(x + ',' + y);
+    for (const o of ends) {
+      if (o.a === o.b) continue;
+      const h = o.y1 === o.y2, v = o.x1 === o.x2;
+      if (h === v) continue;                                   // (tilted already, or no length)
+      o.dir = h ? 'h' : 'v'; o.extra = [];
+      const [fx, fy] = o.a ? [o.x2, o.y2] : [o.x1, o.y1], k = fx + ',' + fy;
+      const others = circ.wires.filter((q) => q !== o.w && ((q.x1 === fx && q.y1 === fy) || (q.x2 === fx && q.y2 === fy)));
+      o.bend = !pinAt.has(k) && others.length === 1 && !this.sel.has(others[0].id) && (h ? others[0].x1 === others[0].x2 : others[0].y1 === others[0].y2);
+      if (o.bend) o.other = others[0];
+    }
     d.comps = comps.map((c) => ({ c, x: c.x, y: c.y }));
     d.wires = wires.map((w) => ({ w, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }));
     d.pics = pics.map((p) => ({ p, x: p.x, y: p.y }));
@@ -1085,9 +1107,71 @@ class Editor {
     for (const o of d.wires) { o.w.x1 = o.x1 + dx; o.w.y1 = o.y1 + dy; o.w.x2 = o.x2 + dx; o.w.y2 = o.y2 + dy; }
     for (const o of d.pics || []) { o.p.x = o.x + dx; o.p.y = o.y + dy; }
     for (const o of d.ends) {
+      if (o.dir) { this.routeEnd(o, dx, dy); continue; }
       if (o.a) { o.w.x1 = o.x1 + dx; o.w.y1 = o.y1 + dy; }
       if (o.b) { o.w.x2 = o.x2 + dx; o.w.y2 = o.y2 + dy; }
     }
+  }
+  /* A straight wire whose one end moves, kept to right angles: in line, it just stretches; else from
+     its fixed end it goes on its way to half way, across, and on into where its end now is (a Z); from a
+     plain bend it goes across first, on along the wire there (an L). The wire itself is the piece at
+     the moving end; the pieces before it are wires of their own (o.extra), made and taken away as the
+     route needs them. */
+  /** At the end of a move: an L's first piece runs along the wire at its bend, so the two become one
+      (that wire grows, or shrinks back) — no piece doubling back over it. */
+  mergeBends(d) {
+    const wires = this.app.circuit.wires;
+    for (const o of d.ends || []) {
+      if (!o.bend || o.extra?.length !== 1) continue;
+      const L = o.extra[0], Q = o.other, [fx, fy] = o.a ? [o.x2, o.y2] : [o.x1, o.y1];
+      if (Q.x1 === fx && Q.y1 === fy) { Q.x1 = L.x2; Q.y1 = L.y2; } else if (Q.x2 === fx && Q.y2 === fy) { Q.x2 = L.x2; Q.y2 = L.y2; } else continue;
+      const i = wires.indexOf(L); if (i >= 0) wires.splice(i, 1);
+      if (Q.x1 === Q.x2 && Q.y1 === Q.y2) { const j = wires.indexOf(Q); if (j >= 0) wires.splice(j, 1); o.other = null; }   // (shrunk to nothing)
+      o.extra = [];
+    }
+    // A routed wire and one going on in the same line from a plain point (no pin, no other wire) become one.
+    const pins = new Set();
+    for (const c of this.app.circuit.components) for (const [x, y] of termPos(c)) pins.add(x + ',' + y);
+    const straight = (w) => w.x1 === w.x2 || w.y1 === w.y2, sameLine = (p, q) => (p.x1 === p.x2 && q.x1 === q.x2 && p.x1 === q.x1) || (p.y1 === p.y2 && q.y1 === q.y2 && p.y1 === q.y1);
+    for (const o of d.ends || []) {
+      if (!o.dir) continue;
+      for (const w of [o.w, ...(o.other ? [o.other] : [])]) {
+        for (let guard = 0; guard < 8 && wires.includes(w) && straight(w); guard++) {
+          let joined = false;
+          for (const e of [1, 2]) {
+            const ex = e === 1 ? w.x1 : w.x2, ey = e === 1 ? w.y1 : w.y2;
+            if (pins.has(ex + ',' + ey)) continue;
+            const at = wires.filter((q) => q !== w && ((q.x1 === ex && q.y1 === ey) || (q.x2 === ex && q.y2 === ey)));
+            const through = wires.some((q) => q !== w && !at.includes(q) && pointOnWire(q, ex, ey));
+            if (at.length !== 1 || through || !sameLine(w, at[0])) continue;
+            const q = at[0], [fx, fy] = q.x1 === ex && q.y1 === ey ? [q.x2, q.y2] : [q.x1, q.y1];
+            if (e === 1) { w.x1 = fx; w.y1 = fy; } else { w.x2 = fx; w.y2 = fy; }
+            wires.splice(wires.indexOf(q), 1);
+            joined = true;
+            break;
+          }
+          if (!joined) break;
+        }
+      }
+    }
+  }
+  routeEnd(o, dx, dy) {
+    const F = o.a ? [o.x2, o.y2] : [o.x1, o.y1], M0 = o.a ? [o.x1, o.y1] : [o.x2, o.y2], M = [M0[0] + dx, M0[1] + dy];
+    let pts;
+    if (M[0] === F[0] || M[1] === F[1]) pts = [F, M];
+    else if (o.dir === 'h') {
+      const mx = Math.round((F[0] + M[0]) / 2);
+      pts = o.bend || mx === F[0] ? [F, [F[0], M[1]], M] : mx === M[0] ? [F, [M[0], F[1]], M] : [F, [mx, F[1]], [mx, M[1]], M];
+    } else {
+      const my = Math.round((F[1] + M[1]) / 2);
+      pts = o.bend || my === F[1] ? [F, [M[0], F[1]], M] : my === M[1] ? [F, [F[0], M[1]], M] : [F, [F[0], my], [M[0], my], M];
+    }
+    const n = pts.length, P = pts[n - 2], wires = this.app.circuit.wires;
+    if (o.a) { o.w.x1 = M[0]; o.w.y1 = M[1]; o.w.x2 = P[0]; o.w.y2 = P[1]; }
+    else { o.w.x1 = P[0]; o.w.y1 = P[1]; o.w.x2 = M[0]; o.w.y2 = M[1]; }
+    while (o.extra.length > n - 2) { const w = o.extra.pop(), i = wires.indexOf(w); if (i >= 0) wires.splice(i, 1); }
+    while (o.extra.length < n - 2) { const w = { id: uid(), x1: 0, y1: 0, x2: 0, y2: 0 }; o.extra.push(w); wires.push(w); }
+    o.extra.forEach((w, i) => { [w.x1, w.y1] = pts[i]; [w.x2, w.y2] = pts[i + 1]; });
   }
 
   /* A gesture that changes one thing (a wire's end, a picture's or a sheet's size, a sheet pin):

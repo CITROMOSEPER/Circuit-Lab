@@ -610,3 +610,12 @@ body.an-mode #btn-run[aria-pressed="false"] { background: var(--accent); color: 
 #me-val:focus, #me-at:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 .me-gap { flex: 1 1 0; }
 .me-fmt { min-width: 210px; }
+
+/* The speed slider when the computer can't keep up with it (js/app.js, runFrame): its value in orange. */
+#speed.behind output { color: #ff9f0a; }
+/* A sound file part's transport (js/app.js, inspectSoundFile): five buttons in a row, under its progress slider. */
+.actions.transport { grid-template-columns: repeat(5, 1fr); margin-top: 8px; }
+.actions.transport .sel-btn { padding: 0; }
+.actions.transport .sel-btn svg { width: 20px; height: 20px; }
+/* A note in a part's side panel (js/app.js, inspectSpeaker). */
+.inote { padding: 0 4px 8px; }
