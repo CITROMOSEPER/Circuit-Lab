@@ -679,7 +679,7 @@
     const title = $('#doc-title'), w0 = title.offsetWidth;
     el.hidden = false;
     const f = $('#bar-file').getBoundingClientRect(), v = $('#bar-view').getBoundingClientRect();
-    if (title.offsetWidth < w0 - 1 || (f.right + 8 > v.left && f.bottom > v.top && v.bottom > f.top)) { el.hidden = true; return; }
+    if (title.offsetWidth < Math.min(w0 - 1, 110) || (f.right + 8 > v.left && f.bottom > v.top && v.bottom > f.top)) { el.hidden = true; return; }
     const ph = status.phase;
     const state = ph === 'syncing' ? 'syncing' : ph === 'expired' || ph === 'error' || ph === 'offline' ? 'paused' : host && host.unsaved && host.unsaved() ? 'waiting' : 'done';
     if (el.dataset.state !== state) { el.dataset.state = state; el.innerHTML = '<svg viewBox="0 0 24 24">' + CLOUD + CLOUD_MARKS[state] + '</svg>'; }

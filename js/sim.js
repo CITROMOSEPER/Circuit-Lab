@@ -259,6 +259,111 @@ function solve(A, b, n) {
   return true;
 }
 
+/* A circuit's matrix is mostly zeros, and the same ones step after step. So the order to eliminate in is
+   chosen once (each time the pivot that fills in least, among those large enough), and from then on only
+   the entries that matter are touched. When a pivot has become too small for that order, or an entry has
+   turned up where there was none, solve() above does it, and the order is chosen anew. */
+class SparseLU {
+  constructor(n) {
+    this.n = n; this.W = new Float64Array(n * n); this.last = new Float64Array(n * n); this.y = new Float64Array(n);
+    this.pat = new Uint8Array(n * n); this.ready = false; this.have = false; this.count = 0; this.misses = 0;
+  }
+  /** Choose the order, by the matrix as it is. False: it can't be solved. */
+  plan(A) {
+    const n = this.n, W = this.W, P = this.pat;
+    for (let i = 0; i < n * n; i++) { W[i] = A[i]; if (A[i] !== 0) P[i] = 1; }
+    this.nz = Int32Array.from([...P.keys()].filter((i) => P[i])); this.off = Int32Array.from([...P.keys()].filter((i) => !P[i]));
+    const F = Uint8Array.from(P), rowUp = new Uint8Array(n).fill(1), colUp = new Uint8Array(n).fill(1), rn = new Int32Array(n), cn = new Int32Array(n), cm = new Float64Array(n);
+    const pr = this.pr = new Int32Array(n), pc = this.pc = new Int32Array(n), lr = [], uc = [], lp = this.lp = new Int32Array(n + 1), up = this.up = new Int32Array(n + 1);
+    for (let k = 0; k < n; k++) {
+      rn.fill(0); cn.fill(0); cm.fill(0);
+      for (let i = 0; i < n; i++) if (rowUp[i]) for (let j = 0; j < n; j++) if (colUp[j] && F[i * n + j]) { rn[i]++; cn[j]++; const v = Math.abs(W[i * n + j]); if (v > cm[j]) cm[j] = v; }
+      let best = Infinity, bv = 0, r = -1, c = -1;
+      for (let i = 0; i < n; i++) if (rowUp[i]) for (let j = 0; j < n; j++) {
+        if (!colUp[j] || !F[i * n + j]) continue;
+        const v = Math.abs(W[i * n + j]);
+        if (v < 1e-13 || v < 0.1 * cm[j]) continue;
+        const m = (rn[i] - 1) * (cn[j] - 1);
+        if (m < best || (m === best && v > bv)) { best = m; bv = v; r = i; c = j; }
+      }
+      if (r < 0) return (this.ready = false);
+      pr[k] = r; pc[k] = c; rowUp[r] = 0; colUp[c] = 0; lp[k] = lr.length; up[k] = uc.length;
+      const cols = [];
+      for (let j = 0; j < n; j++) if (colUp[j] && F[r * n + j]) cols.push(j);
+      for (const j of cols) uc.push(j);
+      for (let i = 0; i < n; i++) if (rowUp[i] && F[i * n + c]) {
+        lr.push(i);
+        const f = W[i * n + c] / W[r * n + c];
+        for (const j of cols) { F[i * n + j] = 1; W[i * n + j] -= f * W[r * n + j]; }
+      }
+    }
+    lp[n] = lr.length; up[n] = uc.length;
+    this.lr = Int32Array.from(lr); this.uc = Int32Array.from(uc);
+    this.have = false;
+    return (this.ready = true);
+  }
+  /** Factor the matrix in the order chosen. False: that order no longer does. */
+  factor(A) {
+    const { n, W, pr, pc, lr, uc, lp, up, off } = this;
+    for (let i = 0; i < off.length; i++) if (A[off[i]] !== 0) return false;
+    W.set(A);
+    for (let k = 0; k < n; k++) {
+      const r = pr[k] * n, c = pc[k], pv = W[r + c], small = Math.abs(pv) * 1e4, u0 = up[k], u1 = up[k + 1];
+      if (!(small > 1e-9)) return false;
+      for (let l = lp[k], l1 = lp[k + 1]; l < l1; l++) {
+        const i = lr[l] * n, a = W[i + c];
+        if (a === 0) continue;
+        if (a > small || a < -small) return false;
+        const f = (W[i + c] = a / pv);
+        for (let u = u0; u < u1; u++) { const j = uc[u]; W[i + j] -= f * W[r + j]; }
+      }
+    }
+    return true;
+  }
+  /** Solve for b (into b) with the factors at hand. */
+  back(b) {
+    const { n, W, pr, pc, lr, uc, lp, up, y } = this;
+    for (let k = 0; k < n; k++) {
+      const v = b[pr[k]], c = pc[k];
+      if (v !== 0) for (let l = lp[k], l1 = lp[k + 1]; l < l1; l++) { const i = lr[l]; b[i] -= W[i * n + c] * v; }
+    }
+    for (let k = n - 1; k >= 0; k--) {
+      const r = pr[k] * n;
+      let s = b[pr[k]];
+      for (let u = up[k], u1 = up[k + 1]; u < u1; u++) { const j = uc[u]; s -= W[r + j] * y[j]; }
+      y[pc[k]] = s / W[r + pc[k]];
+    }
+    b.set(y);
+  }
+  /** As solve(A, b, n). keep: the matrix is often the same as last time (a circuit without nonlinear parts): then its factors are used again. */
+  solve(A, b, keep) {
+    const n = this.n;
+    if (this.dense) return solve(A, b, n);
+    this.count++;
+    if (keep && this.have) {
+      const L = this.last, nz = this.nz, off = this.off;
+      let same = true;
+      for (let i = 0; same && i < nz.length; i++) same = A[nz[i]] === L[nz[i]];
+      for (let i = 0; same && i < off.length; i++) same = A[off[i]] === 0;
+      if (same) { this.back(b); return true; }
+    }
+    if ((this.ready && this.factor(A)) || (this.miss() && this.plan(A) && this.factor(A))) {
+      if (keep) { this.last.set(A); this.have = true; }
+      this.back(b);
+      return true;
+    }
+    this.have = this.ready = false;
+    return solve(A, b, n);
+  }
+  /** The order has to be chosen anew. A circuit that keeps needing that is better off without. */
+  miss() { if (++this.misses > 40 && this.misses > this.count * 0.02) this.dense = true; return !this.dense; }
+}
+
+/* Parts with nothing to remember from a step but their currents. */
+const LATER = new Set(['resistor', 'pot', 'dc', 'ac', 'iac', 'isrc', 'rail', 'switch', 'button', 'button_nc', 'spdt', 'diode', 'zener', 'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'ammeter']);
+/* Nonlinear parts whose curves bend gently on the scale of a tenth of a millivolt (see newton). */
+const SMOOTH = new Set(['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'rgbled', 'seg7', 'ledmatrix', 'optocoupler']);
+
 /* ------------------------------------------------------------------ */
 /* Simulator                                                           */
 /* ------------------------------------------------------------------ */
@@ -274,14 +379,18 @@ class Simulator {
     this.error = null; this.errorAt = null;
     this.converged = true;
     this.x = new Float64Array(0);
+    this.lightTau = 0;             // what the eye blurs together, in circuit time (js/app.js sets it from the speed; 0: nothing)
+    this.boot = 1;                 // starting: the logic settles, nothing counts as a clock edge yet (0: started)
+    this.noise = 0;                // the board is being shaken: noise on every node (js/app.js), 0 to 1
   }
 
   setNetlist(net) {
+    for (const el of this.net?.elements || []) if (el.st) el.st.ti = el.ti;       // (a part keeps its currents through a change)
     this.net = net;
     const nodeRows = net.nodeCount - 1;
     let rows = nodeRows;
     const live = new Set();
-    let nonlinear = false;
+    let nonlinear = false, kept = 0;
     for (const el of net.elements) {
       live.add(el.id);
       el.vrow = rows;
@@ -294,21 +403,37 @@ class Simulator {
         this.states.set(el.id, st);
         el.st = st;
         el.def.init?.(el);
-      } else el.st = st;
+      } else { el.st = st; kept++; }
       if (st.ti) el.ti = st.ti;
     }
     for (const id of [...this.states.keys()]) if (!live.has(id)) this.states.delete(id);
+    if (!kept) this.boot = 1;                                // (another circuit: it starts from the beginning)
     // Digital parts: where each output bit goes (a node to drive, or a digital-only group to resolve).
     this.digital = net.elements.filter((el) => el.def.digital);
     this.gv = new Uint8Array(net.gnode ? net.gnode.length : 0).fill(2);
     for (const el of this.digital) {
       if (!el.def.shapeOk?.(el)) el.def.init(el);
-      el.aouts = []; el.douts = [];
+      el.aouts = []; el.douts = []; el.sc = null;
       el.def.outPins(el.c).forEach((k) => (el.g[k] || []).forEach((g, i) => {
         const nd = net.gnode[g];
         if (nd > 0) el.aouts.push(k, i, nd); else if (nd < 0) el.douts.push(k, i, g);
       }));
     }
+
+    // What each part has to do, once a pass and once a step: only those that do it are asked.
+    const custom = (el) => el.def.nonlinear || el.def.custom;
+    this.stampers = net.elements.filter((el) => el.def.stamp && !custom(el)); this.benders = net.elements.filter((el) => el.def.stamp && custom(el));
+    // (LATER: parts whose taking a step is nothing but writing down their currents: see catchUp)
+    this.later = net.elements.filter((el) => LATER.has(el.type)); this.accepters = net.elements.filter((el) => el.def.accept && !LATER.has(el.type));
+    this.takers = net.elements.filter((el) => el.def.over && !LATER.has(el.type));
+    this.stale = false;
+    this.smooth = nonlinear && this.benders.every((el) => SMOOTH.has(el.type));
+    for (const el of this.digital) el.still = 0;
+    this.lights = net.elements.filter((el) => el.def.light);
+    this.reactive = net.elements.some((el) => el.def.acStamp || el.def.reactive);
+    this.follow = this.reactive && !this.digital.length && !net.elements.some((el) => el.def.logicOuts?.length);
+    if (!this.follow) this.sub = 1;
+    this.findDrivers();
 
     this.nodeRows = nodeRows;
     this.nonlinear = nonlinear;
@@ -317,13 +442,45 @@ class Simulator {
       this.A = new Float64Array(rows * rows);
       this.b = new Float64Array(rows);
       this.x = new Float64Array(rows);
+      this.A0 = new Float64Array(rows * rows); this.b0 = new Float64Array(rows);
     } else this.x.fill(0);
+    this.lu = rows > 4 ? new SparseLU(rows) : null;
+    this.xo = new Float64Array(rows); this.d1 = new Float64Array(rows); this.e1 = new Float64Array(rows);
+    this.be = 2; this.ncSkip = 0;
     this.error = null; this.errorAt = null;
     this.buildContext();
   }
 
+  /* The nets more than one logic output drives: { drv: [[element, its code]], n, hit }. Two of them
+     driving a 0 and a 1 for longer than a passing glitch (n steps running) is a conflict. */
+  findDrivers() {
+    const by = new Map(), net = this.net;
+    const add = (key, el, code) => { let a = by.get(key); if (!a) by.set(key, a = []); a.push({ el, code }); };
+    for (const el of this.digital) {
+      for (const [list, node] of [[el.aouts, true], [el.douts, false]]) {
+        for (let j = 0; j < list.length; j += 3) { const k = list[j], i = list[j + 1]; add((node ? 'n' : 'g') + list[j + 2], el, () => el.st.o[k][i]); }
+      }
+    }
+    for (const el of net.elements) for (const k of el.def.logicOuts || []) if (el.n[k] > 0) add('n' + el.n[k], el, () => el.def.logicCode(el, k));
+    this.shared = [...by.values()].filter((d) => new Set(d.map((q) => q.el)).size > 1).map((drv) => ({ drv, n: 0, hit: false }));
+  }
+  checkDrivers() {
+    for (const s of this.shared) {
+      let zero = false, one = false;
+      for (const d of s.drv) { const c = d.code(); if (c === 0) zero = true; else if (c === 1) one = true; }
+      if (!(zero && one)) s.n = 0; else if (++s.n >= 3) s.hit = true;
+    }
+  }
+  /** The parts that drove a net against each other since this was last asked: [[element…]…]. */
+  conflicts() {
+    const out = [];
+    for (const s of this.shared || []) if (s.hit) { s.hit = false; out.push([...new Set(s.drv.filter((d) => d.code() !== 2).map((d) => d.el))]); }
+    return out.filter((a) => a.length > 1);
+  }
+
   reset() {
     this.t = 0;
+    this.boot = 1;
     this.states.clear();
     this.error = null; this.errorAt = null;
     if (this.net) {
@@ -346,9 +503,10 @@ class Simulator {
           voltage when it has one, else as resolved at the end of the last step */
       code(g) {
         const nd = sim.net.gnode[g];
-        if (nd < 0) return sim.gv[g];
-        const v = nd > 0 ? S.x[nd - 1] : 0;
-        return v > LOGIC_TH + LOGIC_X ? 1 : v < LOGIC_TH - LOGIC_X ? 0 : 3;
+        let c;
+        if (nd < 0) c = sim.gv[g];
+        else { const v = nd > 0 ? S.x[nd - 1] : 0; c = v > LOGIC_TH + LOGIC_X ? 1 : v < LOGIC_TH - LOGIC_X ? 0 : 3; }
+        return c === 3 && sim.noise && S.inStep ? (Math.random() < 0.5 ? 0 : 1) : c;       // (noise pushes an undefined level one way or the other)
       },
       I: (row) => S.x[row],
       M(i, j, v) { if (i >= 0 && j >= 0) A[i * n + j] += v; },
@@ -426,57 +584,172 @@ class Simulator {
   /** a digital bit group's state (see S.code) */
   code(g) { return this.S ? this.S.code(g) : 2; }
 
-  /** Advance one timestep. Returns false on a fatal (singular) error. */
-  step() {
-    const net = this.net;
-    if (!net) return true;
-    const n = this.size;
-    const S = this.S;
-    S.dt = this.dt; S.trap = this.trap; S.t = this.t + this.dt;
+  /** Advance one timestep. Returns false on a fatal (singular) error. quick: many steps follow each other and
+      nobody looks at the currents in between; before they are looked at, catchUp(). */
+  step(quick = false) {
+    if (!this.net) return true;
+    this.S.inStep = true; this.S.quick = quick;
+    let ok = true;
+    const m = this.sub || 1, h = this.dt / m;
+    for (let k = 0; k < m && ok; k++) { ok = this.advance(h, 0); if (ok && k < m - 1) this.each?.(this.t); }
+    this.S.inStep = this.S.quick = false;
+    if (ok && this.follow) this.pace();
+    return ok;
+  }
+  /** The currents a quick step left out, as of the last one. */
+  catchUp() {
+    if (!this.stale || this.error) return;
+    this.stale = false;
+    const S = this.S, q = S.quick;
+    S.quick = false;
+    for (const el of this.later) { el.def.accept(el, S); if (el.def.over) el.st.over = !!el.def.over(el, S); }
+    for (const el of this.digital) el.def.currents(el, S);
+    S.quick = q;
+  }
+  /* A wave with only a few steps to its cycle (an LC ringing faster than the time step can follow)
+     comes out as jagged nonsense. Where the voltages keep bending that sharply, each step is made in
+     2, 4 or 8 parts, until they are smooth again. (Only in circuits without logic: a gate's delay is a step.) */
+  pace() {
+    const x = this.x, d1 = this.d1, e1 = this.e1;
+    let top = 1e-9, rough = false, near = false;
+    for (let i = 0; i < this.nodeRows; i++) top = Math.max(top, Math.abs(x[i]));
+    for (let i = 0; i < this.nodeRows; i++) {
+      const d = Math.abs(d1[i]), p = Math.abs(d1[i] - e1[i]);
+      if (d + p < 0.005 * top) continue;
+      const q = Math.abs(e1[i]) / (d + p);
+      if (q > 0.3) rough = true; else if (q > 0.12) near = true;
+    }
+    this.rough = clamp((this.rough || 0) + (rough ? 1 : near ? 0 : -0.25), -100, 8);
+    const m = this.sub || 1;
+    if (this.rough >= 8 && m < 8) { this.sub = m * 2; this.rough = 0; this.be = Math.max(this.be, 1); }
+    else if (this.rough <= -100 && m > 1) { this.sub = m / 2; this.rough = 0; this.be = Math.max(this.be, 1); }
+  }
+  /** One step of h (or, where Newton finds no answer for it, two of half as much, a few times over). */
+  advance(h, depth) {
+    const net = this.net, n = this.size, S = this.S, x = this.x, xo = this.xo;
+    S.dt = h; S.trap = this.trap && this.be <= 0; S.t = this.t + h;
     if (n === 0) {
-      this.t += this.dt;
-      for (const el of net.elements) el.def.accept?.(el, S);
-      this.resolveDigital();
+      this.t += h;
+      this.finish(h);
       return true;
     }
+    if (this.noise) this.kick();
+    xo.set(x);
+    // Start where the voltages are heading: the answer is nearly there already.
+    if (this.smooth && S.trap && S.mode === 'tran' && !this.noise) { const d1 = this.d1; for (let i = 0; i < this.nodeRows; i++) x[i] += d1[i]; }
+    let r = this.newton();
+    if (r < 0) return false;
+    if (!r && S.mode === 'tran' && depth < 4 && !(this.ncSkip > 0)) {
+      x.set(xo);
+      if (!this.advance(h / 2, depth + 1) || !this.advance(h / 2, depth + 1)) return false;
+      if (depth === 0) { S.dt = h; if (!this.converged) this.ncSkip = 200; }       // (no use: don't spend it on every step)
+      return true;
+    }
+    if (this.ncSkip > 0) this.ncSkip--;
+    /* The trapezoidal rule is exact for smooth waves but rings after a jump (a square wave's edge, a
+       switch, a logic output): for ever, across an ideal source and a capacitor. So a step with a jump in
+       it is worked out again, and the next one too, by backward Euler, which settles at once. */
+    if (this.reactive && this.trap && S.mode === 'tran') {
+      if (S.trap && this.jumped()) {
+        this.be = 2; S.trap = false;
+        const keep = this.xt && this.xt.length === n ? this.xt : (this.xt = new Float64Array(n));
+        keep.set(x); x.set(xo);
+        r = this.newton();
+        if (r < 0) return false;
+        if (!r) { x.set(keep); S.trap = true; r = this.newton(); if (r < 0) return false; }
+      }
+      for (let i = 0; i < this.nodeRows; i++) { const d = x[i] - xo[i]; this.e1[i] = d - this.d1[i]; this.d1[i] = d; }
+    }
+    if (this.be > 0) this.be--;
+    this.converged = !!r;
+    this.t += h;
+    S.x = x;
+    this.finish(h);
+    return true;
+  }
+  /** Did a node's voltage jump in this step: leave its course by far more than it bent before? */
+  jumped() {
+    const x = this.x, xo = this.xo, d1 = this.d1, e1 = this.e1;
+    for (let i = 0; i < this.nodeRows; i++) {
+      const e = Math.abs(x[i] - xo[i] - d1[i]);
+      if (e > 1e-6 + 1e-3 * Math.max(Math.abs(x[i]), Math.abs(xo[i])) + 4 * Math.max(Math.abs(d1[i]), Math.abs(e1[i]))) return true;
+    }
+    return false;
+  }
+  /** Every part takes the step as worked out. */
+  finish(h) {
+    const S = this.S, net = this.net;
+    /* Starting up, every output begins at 0 and the levels the inputs hold ripple through the logic:
+       a clock that is simply high from the start must not look like it just rose. So until a step
+       changes no output (or for 200 steps, if they never rest) edges don't count. */
+    const sig = () => this.digital.map((el) => el.st.o.map((o) => o.join('')).join()).join('|');
+    S.boot = this.boot > 0;
+    const was = S.boot && this.digital.length ? sig() : '';
+    this.stale = true;
+    S.noisy = !!this.noise;
+    if (!S.quick) this.catchUp();
+    for (const el of this.accepters) el.def.accept(el, S);
+    for (const el of this.takers) el.st.over = !!el.def.over(el, S);     // (more than it takes: it would burn out)
+    if (this.noise) for (const el of net.elements) if (el.st.q === 3) el.st.q = Math.random() < 0.5 ? 0 : 1;
+    if (S.boot) this.boot = this.boot >= 200 || (this.boot > 2 && sig() === was) ? 0 : this.boot + 1;
+    this.resolveDigital();
+    if (this.shared.length) this.checkDrivers();
+    if (this.lights.length) {
+      const k = this.lightTau > 0 ? 1 - Math.exp(-h / this.lightTau) : 1;
+      for (const el of this.lights) {
+        const v = el.def.light(el, S), st = el.st;
+        if (Array.isArray(v)) { if (!Array.isArray(st.lum) || st.lum.length !== v.length) st.lum = v; else for (let j = 0; j < v.length; j++) st.lum[j] += (v[j] - st.lum[j]) * k; }
+        else st.lum = (st.lum || 0) + (v - (st.lum || 0)) * k;
+      }
+    }
+  }
+  /* The board is being shaken: each node is nudged by a random voltage behind 100 kΩ (from where it is,
+     so nothing is loaded down), a new one each step. */
+  kick() {
+    const m = this.nodeRows, k = this.kicks && this.kicks.length === m ? this.kicks : (this.kicks = new Float64Array(m));
+    for (let i = 0; i < m; i++) k[i] = this.x[i] + (Math.random() - 0.5) * this.noise;
+  }
+  /** Newton-Raphson for the step at hand: 1 settled, 0 not within its tries, -1 it can't be solved. */
+  newton() {
+    const net = this.net, n = this.size, S = this.S, lu = this.lu;
     const A = this.A, b = this.b, x = this.x;
     const maxIter = this.nonlinear ? 100 : 1;
-    let ok = false;
     for (let iter = 0; iter < maxIter; iter++) {
-      A.fill(0); b.fill(0);
-      for (let i = 0; i < this.nodeRows; i++) A[i * n + i] = GMIN;
       S.limited = false; S.iter = iter; S.x = x;
-      for (const el of net.elements) el.def.stamp?.(el, S);
-      // Logic inputs hold a net nobody drives half way (10 MΩ to 2.5 V): it reads as undefined.
-      for (const nd of net.biasNodes || []) { S.G(nd, 0, 1e-7); S.Isrc(0, nd, LOGIC_TH * 1e-7); }
-      if (!solve(A, b, n)) {
+      if (iter === 0) {
+        // The linear parts put in the same in every pass of a step: once.
+        A.fill(0); b.fill(0);
+        for (let i = 0; i < this.nodeRows; i++) A[i * n + i] = GMIN;
+        for (const el of this.stampers) el.def.stamp(el, S);
+        // Logic inputs hold a net nobody drives at the threshold (through 10 MΩ): it reads as undefined.
+        for (const nd of net.biasNodes || []) { S.G(nd, 0, 1e-7); S.Isrc(0, nd, LOGIC_TH * 1e-7); }
+        if (this.noise) for (let i = 0; i < this.nodeRows; i++) { S.G(i + 1, 0, 1e-5); S.Isrc(0, i + 1, this.kicks[i] * 1e-5); }
+        if (maxIter > 1) { this.A0.set(A); this.b0.set(b); }
+      } else { A.set(this.A0); b.set(this.b0); }
+      for (const el of this.benders) el.def.stamp(el, S);
+      if (!(lu ? lu.solve(A, b, maxIter === 1) : solve(A, b, n))) {
         this.errorAt = solve.failed;
         this.error = 'The circuit can’t be solved — look for a short circuit across a source, or voltage sources in parallel.';
-        return false;
+        return -1;
       }
-      let conv = true;
+      /* Settled: the last pass changed nothing that matters. With parts that bend gently, a pass that moved
+         every node by less than 0.2 mV has left an error of its square over some 50 mV: under a microvolt. */
+      let conv = true, near = this.smooth;
       for (let i = 0; i < n; i++) {
         const v = b[i];
         if (!Number.isFinite(v) || Math.abs(v) > 1e12) {
           this.errorAt = i;
           this.error = 'The solution diverged — the circuit may contain an unrealistic loop (e.g. ideal sources in parallel).';
-          return false;
+          return -1;
         }
-        if (conv && Math.abs(v - x[i]) > 1e-6 + 1e-5 * Math.abs(v)) conv = false;
+        const d = Math.abs(v - x[i]);
+        if (conv && d > 1e-6 + 1e-5 * Math.abs(v)) conv = false;
+        if (near && i < this.nodeRows && d > 2e-4) near = false;
       }
       x.set(b);
-      if (!this.nonlinear || (conv && !S.limited)) { ok = true; break; }
+      if (!this.nonlinear || ((conv || near) && !S.limited)) return 1;
     }
-    this.converged = ok;
-    this.t += this.dt;
-    S.x = x;
-    for (const el of net.elements) {
-      el.def.accept?.(el, S);
-      el.st.ti = el.ti;
-      if (el.def.over) el.st.over = !!el.def.over(el, S);     // (more than it takes: it would burn out)
-    }
-    this.resolveDigital();
-    return true;
+    return 0;
   }
 
   /** The digital-only bits: each what drives it, floating (2) if nothing does, undefined (3) when drivers disagree. */

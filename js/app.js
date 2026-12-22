@@ -87,6 +87,8 @@ class App {
     this.initPanels();
     this.initTips();
     this.initModules();
+    this.initShake();
+    this.sim.each = (t) => this.scope.sample(t);
     this.loadPartsLibrary().catch((e) => console.warn('the parts library', e));
     this.load()
       .catch((e) => { window.__loadError = e; console.error('restoring the circuit', e); })
@@ -183,6 +185,7 @@ class App {
     const seen = new Set();
     for (const list of [comps, wires, pics]) for (const o of list) { if (seen.has(o.id)) o.id = uid(); seen.add(o.id); }
     this.stack = [];
+    this.phasorF = 0; this.hideResults();
     this.circuit = this.root = { components: comps, wires, pictures: pics, settings: { dt: 5e-6, speed: 10, ...(data.settings || {}) }, board: normalizeBoard(data.board), created: Date.parse(data.created) || Date.now() };
     this.renderCrumbs();
     for (const c of comps) if (!c.name) c.name = this.nextName(c.type);
@@ -219,6 +222,7 @@ class App {
     return pre + n;
   }
   recompile() {
+    setLogicLevels(this.root.settings);
     this.net = buildNetlist(this.root);
     this.sim.dt = this.circuit.settings.dt;
     this.sim.trap = this.circuit.settings.method !== 'be';
@@ -226,7 +230,13 @@ class App {
     this.elById = new Map(this.net.elements.map((e) => [e.id, e]));
     this.sheetLinks = sheetLinks(this.net);
     if (this.scope.sync()) this.renderScopeChips();
+    this.valueErrors = this.net.elements.filter((e) => e.def.misfit && !e.internal).map((e) => {
+      const m = e.def.misfit(e.c), [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y];
+      return m && { msg: `${e.c.name || e.def.name}: the value ${m.value} doesn’t fit in ${m.bits} bits`, places: [{ scope: e.scope, id: e.c.id, x, y }] };
+    }).filter(Boolean);
+    this.clashes = new Map(); this.clashKey = '';
     this.renderErrors();
+    if (this.results) { clearTimeout(this.resT); this.resT = setTimeout(() => this.showResults(), 120); }
     this.editor.dirty = true;
     this.refreshHLock?.();
   }
@@ -277,13 +287,17 @@ class App {
     this.unsaved = true;
     WB.sync?.renderCloud?.();
     clearTimeout(this.galT);
-    if (WB.gallery.ref && this.saveTarget === 'gallery') this.galT = setTimeout(() => this.quietSave(), 1500);
+    this.changedSince ||= Date.now();
+    // Into its gallery file once nothing has changed for a while, or after a few minutes of steady work
+    // (leaving the page saves it too, and so does a cloud sync).
+    if (WB.gallery.ref && this.saveTarget === 'gallery') this.galT = setTimeout(() => this.quietSave(), Math.min(30000, Math.max(1500, this.changedSince + 180000 - Date.now())));
   }
   async quietSave() {
-    if (!this.unsaved) return;
+    if (!this.unsaved || !WB.gallery.ref || this.saveTarget !== 'gallery') return;
+    if (this.editor.drag || document.activeElement === $('#doc-title')) { clearTimeout(this.galT); this.galT = setTimeout(() => this.quietSave(), 5000); return; }     // (not in the middle of a move, or of typing its name)
     try { if (await WB.gallery.quietSave()) this.markSaved(); } catch (e) { console.warn('saving to the gallery', e); }
   }
-  markSaved() { this.unsaved = false; WB.sync?.renderCloud?.(); }
+  markSaved() { this.unsaved = false; this.changedSince = 0; clearTimeout(this.galT); WB.sync?.renderCloud?.(); }
   commitSoon() { clearTimeout(this.commitT); this.commitT = setTimeout(() => this.commit(), 400); }
 
   undo() {
@@ -344,6 +358,7 @@ class App {
   /** a few iterations so a paused circuit shows its new operating point */
   settle() {
     const t = this.sim.t;
+    this.sim.lightTau = 0; this.sim.noise = 0;
     for (let i = 0; i < 3; i++) if (!this.sim.step()) break;
     this.sim.t = t;
     if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
@@ -385,6 +400,8 @@ class App {
   /** Put copies of components/wires/pictures on the board, moved by (dx, dy), selected. */
   insertPieces(data, dx, dy, { group = false } = {}) {
     this.adoptParts(data);
+    if (data.images && typeof data.images === 'object') for (const [k, src] of Object.entries(data.images)) if (typeof src === 'string' && /^data:(image|audio)\//.test(src)) this.addImage(src, k);
+    const names = new Set(this.circuit.components.map((c) => c.name));
     const sel = new Set(), gmap = new Map(), outer = group ? 'g' + uid() : null;
     const regroup = (o, r) => {                     // copies are groups of their own, apart from the originals
       const g = (Array.isArray(r.g) ? r.g : []).map((x) => { if (!gmap.has(x)) gmap.set(x, 'g' + uid()); return gmap.get(x); });
@@ -395,7 +412,8 @@ class App {
       if (TYPES[r.type]?.fixed) continue;           // (a sheet's own pins are never copied)
       const c = this.accept('c', { ...r, id: uid(), x: r.x + dx, y: r.y + dy });
       if (!c) continue;
-      c.name = this.nextName(c.type);
+      if (!c.name || names.has(c.name)) c.name = this.nextName(c.type);     // (its own name, unless that is taken)
+      names.add(c.name);
       regroup(c, r);
       this.circuit.components.push(c); sel.add(c.id);
     }
@@ -418,6 +436,7 @@ class App {
   addWires(segs) {
     const exists = (a) => this.circuit.wires.some((w) => (w.x1 === a[0] && w.y1 === a[1] && w.x2 === a[2] && w.y2 === a[3]) || (w.x1 === a[2] && w.y1 === a[3] && w.x2 === a[0] && w.y2 === a[1]));
     let added = 0;
+    tidyWires(this.circuit, Live.heldByOther);               // (before: a run left in pieces would join a wire laid across it)
     for (const s of segs) {
       if (exists(s)) continue;
       this.circuit.wires.push({ id: uid(), x1: s[0], y1: s[1], x2: s[2], y2: s[3] });
@@ -426,7 +445,8 @@ class App {
     if (added) { this.cleanupWires(); this.commit(); }
   }
   cleanupWires() {
-    const seen = new Set();
+    const seen = new Set(), pre = this.scopePrefix;
+    const shown = this.scope.traces.filter((t) => t.id.startsWith('w:' + pre)).map((t) => [t, this.circuit.wires.find((w) => 'w:' + pre + w.id === t.id)]).filter(([, w]) => w).map(([t, w]) => [t, wireSeg(w)]);
     this.circuit.wires = this.circuit.wires.filter((w) => {
       if (w.x1 === w.x2 && w.y1 === w.y2) return false;
       const k = [[w.x1, w.y1], [w.x2, w.y2]].map((p) => p.join(',')).sort().join('|');
@@ -434,6 +454,15 @@ class App {
       seen.add(k);
       return true;
     });
+    tidyWires(this.circuit, Live.heldByOther);              // (one wire per straight run: js/route.js)
+    const ids = new Set([...this.circuit.components, ...this.circuit.wires, ...this.circuit.pictures].map((o) => o.id));
+    // A wire on the oscilloscope that became part of another: the trace is that one's.
+    for (const [t, s] of shown) {
+      if (ids.has(t.id.slice(2 + pre.length))) continue;
+      const w = this.circuit.wires.find((q) => segHas(wireSeg(q), s[0], s[1]) && segHas(wireSeg(q), s[2], s[3]));
+      if (w && !this.scope.has('w:' + pre + w.id, t.kind)) t.id = 'w:' + pre + w.id;
+    }
+    for (const id of [...this.editor.sel]) if (!ids.has(id)) this.editor.sel.delete(id);
   }
 
   /* ---------- pictures ---------- */
@@ -493,21 +522,32 @@ class App {
         if (inside) { if (this.importCircuit(WB.parse(inside), at)) { added++; continue; } }
         if (IO.isPdf(head)) added += await this.importPdf(file, at);
         else if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|bmp|gif|svg)$/i.test(file.name)) { await this.importPicture(file, at); added++; }
-        else if (/^audio\//.test(file.type) || /\.(mp3|wav|ogg|oga|flac|m4a|aac|opus)$/i.test(file.name)) { await this.importSound(file, at); added++; }
-        else this.toast(`“${file.name}” isn’t a picture or a PDF`);
+        else if (/\.(crctlb|json)$/i.test(file.name) || file.type === 'application/json') {     // another circuit's file: added to this one
+          const d = WB.parse(await file.text());
+          if (!d.title || d.title === 'Untitled') d.title = file.name.replace(/\.[^.]+$/, '');
+          if (this.importCircuit(d, at)) added++; else this.toast(`“${file.name}” is empty`);
+        } else if (/^audio\//.test(file.type) || /\.(mp3|wav|ogg|oga|flac|m4a|aac|opus)$/i.test(file.name)) { await this.importSound(file, at); added++; }
+        else this.toast(`“${file.name}” isn’t a circuit, a picture, a sound or a PDF`);
       } catch (e) { console.warn(e); this.toast(`Couldn’t import “${file.name}”`); }
     }
     return added;
   }
+  /** Around everything among these pieces ({ components, wires, pictures }): [x1, y1, x2, y2], or null. */
+  boxOfPieces(d) {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    const grow = (a, b, c, e) => { x1 = Math.min(x1, a); y1 = Math.min(y1, b); x2 = Math.max(x2, c); y2 = Math.max(y2, e); };
+    for (const r of d.components || []) { const c = this.accept('c', r); if (c) grow(...worldBox(c)); }
+    for (const w of d.wires || []) grow(Math.min(w.x1, w.x2), Math.min(w.y1, w.y2), Math.max(w.x1, w.x2), Math.max(w.y1, w.y2));
+    for (const p of d.pictures || []) grow(p.x, p.y, p.x + p.w, p.y + p.h);
+    return Number.isFinite(x1) ? [x1, y1, x2, y2] : null;
+  }
   /** The parts of another circuit, put on this one as a group around `at` (or the middle of the view). */
   importCircuit(d, at) {
     if (!d || (!d.components?.length && !d.wires?.length)) return false;
-    if (d.images) for (const [k, src] of Object.entries(d.images)) if (typeof src === 'string' && /^data:(image|audio)\//.test(src)) this.addImage(src, k);
-    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     this.adoptParts(d);
-    for (const c of d.components || []) if (TYPES[c.type]) { const b = worldBox(c); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
-    for (const w of d.wires || []) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); x2 = Math.max(x2, w.x1, w.x2); y2 = Math.max(y2, w.y1, w.y2); }
-    if (!Number.isFinite(x1)) return false;
+    const box = this.boxOfPieces(d);
+    if (!box) return false;
+    const [x1, y1, x2, y2] = box;
     const v = this.viewRect(), c = at || [v.x + v.w / 2, v.y + v.h / 2];
     let dx = Math.round(c[0] - (x1 + x2) / 2), dy = Math.round(c[1] - (y1 + y2) / 2);
     [dx, dy] = clampMove(this.circuit.board, [x1, y1, x2, y2], dx, dy);
@@ -583,6 +623,7 @@ class App {
     c.wires = c.wires.filter((o) => !s.has(o.id));
     c.pictures = c.pictures.filter((o) => !s.has(o.id));
     s.clear();
+    this.cleanupWires();                                   // (a run a branch had split becomes one wire again)
     if (kept.length) this.toast('A sheet’s pins can’t be deleted here: remove them on its block, outside');
     this.commit();
     this.selectionChanged();
@@ -590,6 +631,7 @@ class App {
   rotateSelection(dir = 1) {
     const ed = this.editor;
     if (ed.placing && !ed.placing.sticker) { ed.placing.rot = (ed.placing.rot + dir + 4) & 3; ed.dirty = true; return; }
+    if (ed.drag?.kind === 'move' && ed.drag.comps) { for (let i = dir > 0 ? 1 : 3; i > 0; i--) ed.rotateDuring(ed.drag); return; }      // (in the hand: its wires follow)
     const { comps, wires } = this.selectedItems();
     if (!comps.length && !wires.length) return;
     if (comps.length === 1 && !wires.length) {
@@ -611,6 +653,7 @@ class App {
     // A part mirrored on screen: left to right is (-rot, flipped), upside down (2 - rot, flipped).
     const turn = (rot) => (vertical ? 2 - rot : -rot) & 3;
     if (ed.placing && !ed.placing.sticker) { ed.placing.flip = !ed.placing.flip; ed.placing.rot = turn(ed.placing.rot); ed.dirty = true; return; }
+    if (ed.drag?.kind === 'move' && ed.drag.moved) return;                 // (once it is put down)
     const { comps, wires } = this.selectedItems();
     if (!comps.length && !wires.length) return;
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -621,15 +664,43 @@ class App {
     for (const w of wires) { [w.x1, w.y1] = m(w.x1, w.y1); [w.x2, w.y2] = m(w.x2, w.y2); }
     this.commit();
   }
+  /* What is copied goes to the device's clipboard, as text (a small circuit file), so it can be pasted in
+     another window, browser or device sharing the clipboard; and into this browser's storage, for the menus'
+     Paste, which can't read the device's clipboard without asking. */
   copy(cut = false) {
     const { wires, pics } = this.selectedItems(), comps = this.selectedItems().comps.filter((o) => !TYPES[o.type].fixed);
     const n = comps.length + wires.length + pics.length;
     if (!n) return;
-    this.clipboard = JSON.stringify({ components: comps.map((o) => this.plain('c', o)), wires: wires.map((o) => this.plain('w', o)), pictures: pics.map((o) => this.plain('p', o)), ...this.partsOf(comps) });
-    this.pasteCount = 0;
-    try { localStorage.setItem('circuitlab.clipboard', this.clipboard); } catch { /* ignore */ }
+    this.clipboard = this.piecesText(comps, wires, pics);
+    this.pasteCount = 0; this.pasteSpot = '';
+    try { localStorage.setItem('circuitlab.clipboard', this.clipboard); }
+    catch { try { localStorage.removeItem('circuitlab.clipboard'); } catch { /* ignore */ } }     // (too big to keep: this window still has it)
+    this.toClipboard(this.clipboard);
     if (cut) this.deleteSelection();
     else this.toast(`Copied ${n} item${n > 1 ? 's' : ''} — double-tap the board to paste there`);
+  }
+  piecesText(comps, wires, pics) {
+    const keys = new Set(pics.map((p) => p.img)), images = {};
+    const walk = (list) => { for (const c of list) { if (c.props?.sound) keys.add(c.props.sound); if (c.sheet) { for (const p of c.sheet.pictures || []) keys.add(p.img); walk(c.sheet.components); } } };
+    walk(comps);
+    for (const k of keys) { const im = this.images.get(k); if (im?.src) images[k] = im.src; }
+    return JSON.stringify({ app: 'circuitlab', clip: 1, components: comps.map((o) => this.plain('c', o)), wires: wires.map((o) => this.plain('w', o)), pictures: pics.map((o) => this.plain('p', o)), ...(Object.keys(images).length ? { images } : {}), ...this.partsOf(comps) });
+  }
+  /** Text onto the device's clipboard (within a key press or a click). */
+  toClipboard(text) {
+    const old = () => {                                      // (where the page may not write to it: by a copy event)
+      const on = (e) => { e.preventDefault(); e.stopPropagation(); e.clipboardData.setData('text/plain', text); };
+      document.addEventListener('copy', on, true);
+      try { document.execCommand('copy'); } catch { /* ignore */ }
+      document.removeEventListener('copy', on, true);
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(old); else old();
+  }
+  /** What a text from the clipboard holds of a circuit: copied pieces, or a whole circuit file; or null. */
+  clipOf(text) {
+    if (typeof text !== 'string' || !/^\s*\{/.test(text) || !text.includes('"components"')) return null;
+    const d = safeJSON(text);
+    return d && d.app === 'circuitlab' && Array.isArray(d.components) ? d : null;
   }
   /** { parts: { type: file } } for the custom parts among these (and inside their sheets), or nothing. */
   partsOf(comps) {
@@ -638,19 +709,32 @@ class App {
     walk(comps);
     return Object.keys(out).length ? { parts: out } : {};
   }
-  canPaste() { return !!(this.clipboard || localStorage.getItem('circuitlab.clipboard')); }
-  paste({ at } = {}) {
-    const data = safeJSON(this.clipboard || localStorage.getItem('circuitlab.clipboard'));
+  /** The last thing copied, in this window or in another one of this browser. */
+  clipText() {
+    let kept = null;
+    try { kept = localStorage.getItem('circuitlab.clipboard'); } catch { /* ignore */ }
+    return kept || this.clipboard || null;
+  }
+  canPaste() { return !!this.clipText(); }
+  /** Where Ctrl V pastes: under the mouse, when it is over the board (a second time there, a little further on). */
+  pasteAtMouse(data) {
+    const ed = this.editor, m = ed.mouse;
+    if (!m.inside || !Number.isFinite(m.sx)) { this.paste({ data }); return; }
+    const spot = Math.round(m.sx) + ',' + Math.round(m.sy), [x, y] = ed.toWorld(m.sx, m.sy);
+    this.pasteAgain = spot === this.pasteSpot ? (this.pasteAgain || 0) + 1 : 0;
+    this.pasteSpot = spot;
+    this.paste({ data, at: [x + 2 * this.pasteAgain, y + 2 * this.pasteAgain] });
+  }
+  paste({ at, data = safeJSON(this.clipText()) } = {}) {
     if (!data) return;
+    this.adoptParts(data);
     let dx, dy;
     if (at) {
-      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
-      for (const c of data.components || []) if (TYPES[c.type]) { const b = worldBox(c); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
-      for (const w of data.wires || []) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); x2 = Math.max(x2, w.x1, w.x2); y2 = Math.max(y2, w.y1, w.y2); }
-      for (const p of data.pictures || []) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x + p.w); y2 = Math.max(y2, p.y + p.h); }
-      if (!Number.isFinite(x1)) return;
+      const box = this.boxOfPieces(data);
+      if (!box) return;
+      const [x1, y1, x2, y2] = box;
       dx = Math.round(at[0] - (x1 + x2) / 2); dy = Math.round(at[1] - (y1 + y2) / 2);
-      [dx, dy] = clampMove(this.circuit.board, [x1, y1, x2, y2], dx, dy);
+      [dx, dy] = clampMove(this.circuit.board, box, dx, dy);
     } else {
       this.pasteCount = (this.pasteCount || 0) + 1;
       dx = dy = 2 * this.pasteCount;
@@ -658,13 +742,9 @@ class App {
     this.insertPieces(data, dx, dy);
   }
   duplicate() {
-    const prev = this.clipboard, pc = this.pasteCount;
     const { wires, pics } = this.selectedItems(), comps = this.selectedItems().comps.filter((o) => !TYPES[o.type].fixed);
     if (!comps.length && !wires.length && !pics.length) return;
-    this.clipboard = JSON.stringify({ components: comps.map((o) => this.plain('c', o)), wires: wires.map((o) => this.plain('w', o)), pictures: pics.map((o) => this.plain('p', o)) });
-    this.pasteCount = 0;
-    this.paste();
-    this.clipboard = prev; this.pasteCount = pc;
+    this.insertPieces(JSON.parse(this.piecesText(comps, wires, pics)), 2, 2);
   }
   selectAll() {
     const c = this.circuit;
@@ -761,6 +841,7 @@ class App {
   loop(ts) {
     const dt = Math.min(0.05, Math.max(0, (ts - this.last) / 1000));
     this.last = ts;
+    const t0 = performance.now(); this.simMs = 0;
     this.simTick();
     this.syncTicker();
     this.editor.frame(dt);
@@ -769,19 +850,36 @@ class App {
     if (Instruments.panels.size) Instruments.update();         // the instruments' front panels
     Sound.update(this);                                         // buzzers
     if (ts - (this.lastUi || 0) > 120) { this.lastUi = ts; this.updateLive(); }
+    this.drawMs = (this.drawMs || 6) * 0.9 + 0.1 * Math.min(30, performance.now() - t0 - this.simMs);       // (what a frame takes besides)
     requestAnimationFrame((t) => this.loop(t));
   }
   /* One frame of running: as many steps as the speed asks for in the time the frame took (what is
      left of a step carries over). What the computer can't do in the frame's time is let go, not owed;
      how fast it really went shows on the speed slider when it falls behind. */
-  /* Runs the circuit for the real time since it last ran. While a speaker plays, the time of a slow
-     frame (the computer busy with something else) is made up afterwards, up to a quarter of a second,
-     rather than let go: the speaker's buffer bridges it. */
+  /* Runs the circuit for the real time since it last ran (while a speaker plays, for more of a slow
+     frame's: its player has a moment in hand). It never owes time: a circuit that fell behind goes on at
+     the set speed, not faster. How fast it really ran, over the last half second, shows under the clock. */
   simTick() {
     const now = performance.now(), audio = !!Sound.streaming;
-    const dt = Math.min(audio ? 0.25 : 0.05, Math.max(0, (now - (this.lastSim || now)) / 1000));
+    const wall = Math.max(0, (now - (this.lastSim || now)) / 1000), dt = Math.min(audio ? 0.25 : 0.05, wall);
     this.lastSim = now;
-    if (this.running && !this.sim.error) this.runFrame(dt, audio);
+    if (!this.running || this.sim.error) { this.meter = null; return; }
+    const ran = this.runFrame(dt);
+    const m = wall > 3 ? (this.meter = null) : (this.meter ||= { wall: 0, ran: 0, rate: 0 });     // (asleep meanwhile: measured anew)
+    if (!m) return;
+    m.wall += wall; m.ran += ran;
+    if (m.wall < 0.5) return;
+    const set = simRate(this.circuit.settings), got = m.ran / m.wall;
+    m.rate = this.gotRate = Math.abs(got / set - 1) < 0.01 ? set : got;
+    m.wall = m.ran = 0;
+    const behind = got < set * 0.8;
+    if (behind || this.behind) { this.behind = behind; this.updateSpeedTitle(); }
+  }
+  /** The speed it really runs at, under the clock: orange when that is less than the one set. */
+  showRealSpeed() {
+    const out = $('#real-speed'), r = this.running && !this.sim.error ? this.meter?.rate : 0;
+    out.textContent = r > 0 ? `${fmtSI(r, 's', 2)}/s` : '—';
+    out.classList.toggle('behind', r > 0 && r < simRate(this.circuit.settings) * 0.95);
   }
   /* A hidden page gets no frames: while a speaker plays, a worker's timer runs the circuit (and the
      sound) instead, so it goes on playing behind other windows. */
@@ -795,27 +893,38 @@ class App {
       } catch { this.ticker = null; }
     } else if (!want && this.ticker) { this.ticker.terminate(); this.ticker = null; }
   }
-  runFrame(dt, audio = false) {
-    const s = this.circuit.settings, want = simRate(s) * dt / s.dt + (this.stepAcc || 0);
+  /** Returns the circuit time it ran (with the part of a step it carries over). */
+  runFrame(dt) {
+    this.sim.lightTau = 0.04 * simRate(this.circuit.settings);        // (the eye's 40 ms, in circuit time)
+    this.sim.noise = performance.now() < (this.noiseUntil || 0) ? 0.5 : 0;
+    const s = this.circuit.settings, had = this.stepAcc || 0, want = simRate(s) * dt / s.dt + had;
     const n = Math.floor(want);
     const done = n > 0 ? this.runSteps(n) : 0;
-    this.stepAcc = done === n ? want - n : audio ? Math.min(want - done, (simRate(s) * 0.25) / s.dt) : 0;
-    if (dt > 0) {
-      const got = done === n ? simRate(s) : (done * s.dt) / dt, k = Math.min(1, dt * 2);
-      this.gotRate = this.gotRate ? this.gotRate + (got - this.gotRate) * k : got;
-      const behind = this.gotRate < simRate(s) * 0.8;
-      if (behind !== !!this.behind || (behind && performance.now() - (this.behindAt || 0) > 500)) { this.behind = behind; this.behindAt = performance.now(); this.updateSpeedTitle(); }
-    }
+    this.stepAcc = done === n ? want - n : 0;
+    return Math.max(0, done + this.stepAcc - had) * s.dt;
+  }
+  /* How long a frame may spend on the circuit (ms). Normally what leaves room for drawing at the screen's own
+     pace. When that isn't enough, a little more would make the browser miss every other refresh and leave
+     the computer idle half the time; so the circuit gets nearly all of two refreshes (three while sound
+     plays, which matters more than how smoothly things move), less what drawing takes. Not while
+     something is being dragged: then the hand comes first. */
+  budget() {
+    if ((this.tight || 0) < 3 || this.editor.drag || document.hidden) return 14;
+    return clamp((Sound.streaming ? 48 : 32) - (this.drawMs || 6) - 1.5, 14, 42);
   }
   runSteps(n) {
-    const t0 = performance.now();
+    const t0 = performance.now(), most = this.budget();
     let i = 0;
     for (; i < n; i++) {
-      if (!this.sim.step()) { this.failed(); break; }
+      if (!this.sim.step(true)) { this.failed(); break; }
       this.scope.sample(this.sim.t);
-      if ((i & 7) === 7 && performance.now() - t0 > 14) { i++; break; }
+      if ((i & 7) === 7 && performance.now() - t0 > most) { i++; break; }
     }
+    const took = performance.now() - t0;
+    this.tight = i < n ? Math.min(6, (this.tight || 0) + 1) : took < 9 ? 0 : this.tight;     // (frames running that it wasn't enough)
+    this.simMs = took;
     this.simActive = true;
+    this.sim.catchUp();
     if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
     this.sim.wireCurrents();
     this.checkOverloads();
@@ -823,6 +932,7 @@ class App {
   }
   /** Parts given more than they take are marked on the board and listed with the errors, while they are. */
   checkOverloads() {
+    this.checkClashes();
     const ids = this.sim.overloaded(), key = [...ids].sort().join('|');
     if (key === (this.overKey || '')) return;
     this.overKey = key; this.overIds = ids;
@@ -832,6 +942,53 @@ class App {
     });
     this.renderErrors();
     this.editor.dirty = true;
+  }
+  /* Logic outputs that drive one wire or bus to different values: an error, shown until they have
+     agreed for half a second (or, paused, at once). */
+  checkClashes() {
+    const now = performance.now(), m = (this.clashes ||= new Map());
+    for (const els of this.sim.conflicts()) {
+      const own = [...new Set(els.map((el) => (el.internal ? el.id.slice(0, el.id.indexOf('#')) : el.id)))].map((id) => this.elById?.get(id)).filter(Boolean);
+      if (own.length > 1) m.set(own.map((e) => e.id).sort().join('|'), { own, t: now });
+    }
+    for (const [k, c] of m) if (now - c.t > (this.running ? 500 : 0)) m.delete(k);
+    const key = [...m.keys()].join('/');
+    if (key === (this.clashKey || '')) return;
+    this.clashKey = key;
+    this.renderErrors();
+    this.editor.dirty = true;
+  }
+  clashErrors() {
+    return [...(this.clashes?.values() || [])].map(({ own }) => ({
+      msg: `${own[0].c.name || own[0].def.name} and ${own[1].c.name || own[1].def.name} drive the same wire to different values`,
+      places: own.map((e) => { const [x, y] = termPos(e.c)[e.def.outPins ? e.def.outPins(e.c)[0] ?? 0 : 0] || [e.c.x, e.c.y]; return { scope: e.scope, id: e.c.id, x, y }; }),
+    }));
+  }
+  /* The device or the board was shaken: a second of electrical noise on every node, the nudge a real
+     circuit always has (an oscillator that sits on its balance point starts). */
+  shaken() {
+    const now = performance.now();
+    if (!this.running || now < (this.noiseUntil || 0)) return;
+    this.noiseUntil = now + 1000;
+    this.toast('Shaken! The circuit gets a second of electrical noise');
+    try { navigator.vibrate?.([15, 40, 15]); } catch { /* ignore */ }
+  }
+  /** Shaking the device: hard jerks that keep changing direction. (An iPhone or iPad asks first, on Run.) */
+  initShake() {
+    if (typeof DeviceMotionEvent === 'undefined') return;
+    let hits = [], last = 0, sign = [0, 0, 0];
+    const on = (e) => {
+      const a = e.acceleration && e.acceleration.x !== null ? e.acceleration : null;
+      if (!a) return;
+      const v = [a.x || 0, a.y || 0, a.z || 0], k = v.reduce((m, x, i) => (Math.abs(x) > Math.abs(v[m]) ? i : m), 0), s = Math.sign(v[k]), now = performance.now();
+      if (Math.abs(v[k]) < 12 || (sign[k] === s && now - last < 400)) return;
+      sign = [0, 0, 0]; sign[k] = s; last = now;
+      hits = hits.filter((t) => now - t < 1000); hits.push(now);
+      if (hits.length >= 4) { hits = []; this.shaken(); }
+    };
+    const listen = () => { if (!this.shakeOn) { this.shakeOn = true; window.addEventListener('devicemotion', on); } };
+    if (typeof DeviceMotionEvent.requestPermission !== 'function') { listen(); return; }
+    this.askMotion = () => { this.askMotion = null; DeviceMotionEvent.requestPermission().then((r) => { if (r === 'granted') listen(); }, () => {}); };
   }
   failed() {
     this.setRunning(false);
@@ -849,14 +1006,58 @@ class App {
     const a = this.analysisCfg();
     a.mode = mode; this.saveSettings();
     document.body.classList.toggle('an-mode', mode !== 'tran');
-    if (mode !== 'tran') { this.setRunning(false); this.openAnalysis(); }
+    if (!ON_BOARD(mode)) this.hideResults();
+    if (ON_BOARD(mode)) { this.setRunning(false); Instruments.panels.get('__analysis')?.close(); this.showResults(); }
+    else if (mode !== 'tran') { this.setRunning(false); this.openAnalysis(); }
     else { Instruments.panels.get('__analysis')?.close(); this.setRunning(this.running); }
     this.renderModeMenu();
     this.layoutPanels?.();
   }
-  /** The play button: run or pause in time; any other analysis, work it out (in its window). */
+  /** The operating point or the phasors, worked out and shown on the circuit (js/analysis.js, drawResults),
+      with a bar for what they are; kept up to date as the circuit changes, until closed. */
+  showResults() {
+    const mode = this.analysisCfg().mode;
+    clearTimeout(this.resT);
+    try { this.results = Analysis.board(this, mode, this.phasorF); }
+    catch (e) { console.error(e); this.results = { mode, error: `The analysis failed: ${e.message || e}` }; }
+    this.results.for = this.net;
+
+    this.renderResBar();
+    this.editor.dirty = true;
+  }
+  hideResults() { clearTimeout(this.resT); if (!this.results) return; this.results = null; this.renderResBar(); this.editor.dirty = true; }
+  renderResBar() {
+    const bar = $('#res-bar'), r = this.results;
+    bar.classList.toggle('on', !!r); document.body.classList.toggle('has-results', !!r);
+    if (!r) return;
+    $('#res-title').textContent = r.error || ANALYSES.find((a) => a.v === r.mode).label;
+    bar.classList.toggle('bad', !!r.error);
+    $('#res-f').hidden = r.mode !== 'phasor' || !!r.error;
+    if (r.f && document.activeElement !== $('#res-freq')) $('#res-freq').value = fmtSI(r.f, 'Hz');
+    $('#res-table').hidden = !!r.error;
+    // Phasors as amplitude and angle, or as complex numbers: here for the circuit (the table has both).
+    const form = $('#res-form');
+    form.hidden = $('#res-f').hidden; form.textContent = '';
+    form.appendChild(InstrPanel.prototype.seg([{ v: 'polar', label: 'A∠φ', title: 'Amplitude and angle' }, { v: 'complex', label: 'a+bj', title: 'Complex form' }], this.settings.phasorForm === 'complex' ? 'complex' : 'polar',
+      (v) => { this.settings.phasorForm = v; this.saveSettings(); this.renderResBar(); this.editor.dirty = true; }));
+  }
+  initResBar() {
+    $('#res-close').innerHTML = ICONS.close;
+    $('#res-close').onclick = () => this.hideResults();
+    $('#res-table').onclick = () => { const pn = this.openAnalysis(); pn.run(); };
+    const f = $('#res-freq');
+    f.addEventListener('focus', () => f.select());
+    f.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') f.blur(); e.stopPropagation(); });
+    f.addEventListener('change', () => { const v = parseSI(f.value.replace(/hz\s*$/i, '')); if (v > 0) this.phasorF = v; this.showResults(); if (this.results?.f) f.value = fmtSI(this.results.f, 'Hz'); });
+    f.addEventListener('blur', () => this.renderResBar());                 // (as it was taken: "2k" is 2 kHz)
+  }
+  /** What the board shows the voltages of: the results, while they are shown; else the running simulation. */
+  get shown() { const r = this.results; return r && !r.error && r.for === this.net && !this.editor.moving ? r : null; }
+  /** The play button: run or pause in time; any other analysis, work it out (on the circuit, or in its window). */
   runPressed() {
-    if (this.analysisCfg().mode === 'tran') this.setRunning(!this.running);
+    this.askMotion?.();
+    if (ON_BOARD(this.analysisCfg().mode)) this.showResults();
+    else if (this.analysisCfg().mode === 'tran') this.setRunning(!this.running);
     else { const pn = this.openAnalysis(); pn.run(); }
   }
   openAnalysis() {
@@ -894,6 +1095,9 @@ class App {
   }
 
   resetSim() {
+    for (const el of this.net.elements) if (el.c._pressed || el.c._latched) { el.c._pressed = false; el.c._latched = false; }     // (buttons held down come up)
+    this.noiseUntil = 0; this.sim.noise = 0;
+    this.clashes = new Map(); this.clashKey = '';
     this.sim.reset();
     this.simActive = false;
     this.scope.clear();
@@ -906,6 +1110,7 @@ class App {
   }
   stepOnce() {
     if (this.running) this.setRunning(false);
+    this.sim.lightTau = 0; this.sim.noise = 0;
     this.runSteps(1);
     this.editor.dirty = true;
   }
@@ -922,6 +1127,7 @@ class App {
     ic('#btn-inspector', 'inspector').onclick = () => this.togglePanel();
     $('#speed-icon').innerHTML = ICONS.gauge;
     $('#btn-run').onclick = () => this.runPressed();
+    this.initResBar();
     this.renderModeMenu();
     document.body.classList.toggle('an-mode', this.analysisCfg().mode !== 'tran');
     $('#btn-mode').addEventListener('click', () => {
@@ -939,17 +1145,27 @@ class App {
     const span = Math.log10(SIM_RATE_MAX / SIM_RATE_MIN);
     this.slider($('#speed'), {
       get: () => Math.log10(simRate(this.circuit.settings) / SIM_RATE_MIN) / span,
-      set: (t) => { setSimRate(this.circuit.settings, roundRate(SIM_RATE_MIN * Math.pow(10, t * span))); this.behind = false; this.gotRate = 0; this.updateSpeedTitle(); },
+      set: (t) => { setSimRate(this.circuit.settings, roundRate(SIM_RATE_MIN * Math.pow(10, t * span))); this.behind = false; this.gotRate = 0; this.meter = null; this.updateSpeedTitle(); },
       end: () => this.commit(),
     });
     this.initHLock();
     // The name: shown as "Untitled" until it has one; typing it renames the circuit (and its gallery file on the next save).
     const title = $('#doc-title');
-    title.addEventListener('input', () => { const v = title.value.trim(); this.title = v && v !== 'Untitled' ? v.slice(0, 80) : ''; document.title = `${this.shownTitle()} – Circuit Lab`; this.autosave(); this.changed(); Live.changed(true); });
-    title.addEventListener('blur', () => { title.value = this.shownTitle(); });
+    title.addEventListener('input', () => { const v = title.value.trim(); this.title = v && v !== 'Untitled' ? v.slice(0, 80) : ''; document.title = `${this.shownTitle()} – Circuit Lab`; this.autosave(); this.unsaved = true; Live.changed(true); });
+    let named = '';
+    title.addEventListener('focus', () => { named = this.title; });
+    title.addEventListener('blur', () => { title.value = this.shownTitle(); if (this.title !== named) this.changed(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.quietSave(); });
     title.addEventListener('focus', () => title.select());
     title.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') title.blur(); e.stopPropagation(); });
-    window.addEventListener('resize', () => { this.closeMenus(); this.applyPanels(); });
+    let wide = innerWidth;
+    window.addEventListener('resize', () => {
+      // (a phone's keyboard or address bar coming and going changes only the height: what is open stays)
+      if (innerWidth !== wide || !matchMedia('(pointer: coarse)').matches) this.closeMenus();
+      else if ($('#search-menu').classList.contains('open')) this.besidePanel($('#search-menu'), $('#dock').getBoundingClientRect(), $('#dock').dataset.edge || 'bottom', 10);
+      wide = innerWidth;
+      this.applyPanels();
+    });
   }
 
   updateSpeedTitle() {
@@ -1557,43 +1773,57 @@ class App {
   }
   /* A part in the dock (or the search, or the parts browser): dragged out, it lands where it is let go
      and that is all; tapped or clicked, it is put down at every tap or click until cancelled (a tap
-     on it again, the toast's Done, Esc, or a right click). With a finger, a drag across the dock
-     scrolls it; one away from the dock picks the part up. */
+     on it again, the toast's Done, Esc, or a right click). With a finger, a drag along the dock (or up
+     and down the search and the parts browser) scrolls it; one across it, or holding still first, picks
+     the part up. The drag is followed on the whole window: what it began on may close under it. */
   bindPartDrag(el, type) {
+    el.draggable = false;
+    el.addEventListener('dragstart', (e) => e.preventDefault());
+    el.addEventListener('contextmenu', (e) => { if (this.partHeld) e.preventDefault(); });
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      const sx = e.clientX, sy = e.clientY, touch = e.pointerType === 'touch';
-      const along = el.closest('#dock')?.classList.contains('vert') ? 'y' : 'x';
-      let dragging = false, gone = false;
+      const id = e.pointerId, sx = e.clientX, sy = e.clientY, touch = e.pointerType === 'touch', list = el.closest('#parts, #search-results, #pb-grid');
+      const along = !list || (list.id === 'parts' && !el.closest('#dock')?.classList.contains('vert')) ? 'x' : 'y';
+      let dragging = false, gone = false, at = [sx, sy];
+      const pick = () => {
+        dragging = true;
+        clearTimeout(holdT);
+        const browser = el.closest('#partsbrowser');
+        this.startPlacing(type, false);
+        this.closeMenus();
+        if (browser) this.closeSheet('#partsbrowser');
+        document.body.classList.add('dragging-part');
+        this.editor.ghostAt(...at);
+      };
+      // (held still for a moment: picked up, whichever way it then goes)
+      const holdT = touch && list ? setTimeout(() => { if (!gone && !dragging) { this.partHeld = true; try { navigator.vibrate?.(12); } catch { /* ignore */ } pick(); } }, 350) : 0;
       const move = (ev) => {
-        if (gone) return;
+        if (gone || ev.pointerId !== id) return;
+        at = [ev.clientX, ev.clientY];
         const dx = ev.clientX - sx, dy = ev.clientY - sy, a = Math.abs(along === 'x' ? dx : dy), b = Math.abs(along === 'x' ? dy : dx);
         if (!dragging) {
-          if (touch && el.closest('#parts, #search-results, #pb-grid') && a > 10 && a > b) { stop(); gone = true; return; }   // scrolling the list
-          if ((touch && Math.hypot(dx, dy) > 10) || (!touch && Math.hypot(dx, dy) > 6)) {
-            dragging = true;
-            try { el.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
-            this.startPlacing(type, false);
-            this.closeMenus();
-            if (el.closest('#partsbrowser')) this.closeSheet('#partsbrowser');
-            document.body.classList.add('dragging-part');
-          }
+          if (touch && list && a > 10 && a > b * 1.4) { stop(); gone = true; return; }   // scrolling the list
+          if (Math.hypot(dx, dy) > (touch ? 10 : 6)) pick();
         }
         if (dragging) { ev.preventDefault(); this.editor.ghostAt(ev.clientX, ev.clientY); }
       };
+      const noScroll = (ev) => { if (dragging && ev.cancelable) ev.preventDefault(); };
       const stop = () => {
-        el.removeEventListener('pointermove', move);
-        el.removeEventListener('pointerup', up);
-        el.removeEventListener('pointercancel', up);
+        clearTimeout(holdT);
+        window.removeEventListener('pointermove', move, true);
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+        el.removeEventListener('touchmove', noScroll);
         document.body.classList.remove('dragging-part');
+        setTimeout(() => { this.partHeld = false; }, 50);
       };
       const up = (ev) => {
+        if (ev.pointerId !== id) return;
         stop();
         if (gone) return;
         el.blur();                     // (the board's keys are the board's: R turns what was put down, without lighting this button up)
         if (dragging) {
-          const over = document.elementFromPoint(ev.clientX, ev.clientY);
-          if (over === this.editor.cv && ev.type === 'pointerup') this.editor.dropAt(ev.clientX, ev.clientY);
+          if (ev.type === 'pointerup' && this.editor.overBoard(ev.clientX, ev.clientY)) this.editor.dropAt(ev.clientX, ev.clientY);
           else this.editor.cancelPlacing();
         } else if (ev.type === 'pointerup') {
           if (this.editor.placing?.type === type) { this.editor.cancelPlacing(); return; }
@@ -1602,9 +1832,10 @@ class App {
           this.startPlacing(type, true);
         }
       };
-      el.addEventListener('pointermove', move);
-      el.addEventListener('pointerup', up);
-      el.addEventListener('pointercancel', up);
+      window.addEventListener('pointermove', move, true);
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', up, true);
+      el.addEventListener('touchmove', noScroll, { passive: false });
     });
   }
   /** Start putting down parts of a type. sticky: one at every tap or click until cancelled. */
@@ -1624,6 +1855,7 @@ class App {
     const m = $('#search-menu');
     if (m.classList.contains('open')) { this.closeMenus(); return; }
     this.closeMenus();
+    this.setTool('select');                                // (looking for a part ends what was going on: a wire under way, a part being put down, the laser)
     $('#search').value = '';
     this.renderSearch();
     m.classList.add('open');
@@ -1715,7 +1947,9 @@ class App {
     this.selectionChanged();
     if (!this.settings.inspector) this.togglePanel(true);
     this.refreshInspector(true);
-    requestAnimationFrame(() => { const f = $('#insp input:not([type=checkbox]):not([type=range]), #insp select'); if (f && !matchMedia('(pointer: coarse)').matches) { f.focus(); f.select?.(); } });
+    // Its value, when it has one (a resistor's ohms, a constant's number…); else the first there is (its name).
+    const d = TYPES[c.type], main = d.props.find((p) => !p.hidden && !(p.when && !p.when(c.props)) && (p.key === 'value' || (!p.type && !p.int)));
+    requestAnimationFrame(() => { const f = (main && $(`#insp .irow[data-key="${main.key}"] input`)) || $('#insp input:not([type=checkbox]):not([type=range]), #insp select'); if (f && !matchMedia('(pointer: coarse)').matches) { f.focus(); f.select?.(); } });
   }
   refreshInspector(force = false) {
     const host = $('#insp');
@@ -1892,7 +2126,7 @@ class App {
       const t0 = performance.now();
       while (job.done < total && performance.now() - t0 < 40) {
         for (let k = 0; k < 64 && job.done < total; k++, job.done++) {
-          if (!this.sim.step()) { ok = false; break; }
+          if (!this.sim.step(true)) { ok = false; break; }
           this.scope.sample(this.sim.t);
         }
         if (!ok) break;
@@ -1905,6 +2139,7 @@ class App {
     const data = st.cap ? st.cap.slice(0, st.capN) : new Float32Array(0);
     st.cap = null;
     this.simActive = true;
+    this.sim.catchUp();
     if (this.sheetLinks?.length) sheetCurrents(this.sheetLinks);
     this.sim.wireCurrents(); this.checkOverloads();
     this.editor.dirty = true;
@@ -1982,7 +2217,9 @@ class App {
     btn('fwd5', 'Forward 5 s', () => move((p) => p + 5));
     btn('toEnd', 'To the end', () => move((_, sn) => (c.props.reverse ? d.span(c, sn)[0] : d.span(c, sn)[1])));
     const showPlay = () => {
-      const s = st(), on = this.running && s && !s.paused && !s.ended;
+      const s = st(), on = !!(this.running && s && !s.paused && !s.ended);
+      if (play._on === on) return;                     // (remade while it is being pressed, it would miss the click)
+      play._on = on;
       play.innerHTML = on ? ICONS.pause : ICONS.play;
       play.title = on ? 'Pause' : 'Play'; play.setAttribute('aria-label', play.title);
     };
@@ -2006,6 +2243,7 @@ class App {
     for (const p of d.props) {
       if (p.hidden || (p.when && !p.when(c.props))) continue;
       const r = this.row(s1, p.label, this.propControl(c, p));
+      r.dataset.key = p.key;
       if (p.type === 'multiline') r.classList.add('col');
     }
     d.inspect?.(this, host, c);                      // a part's own extra controls (a hierarchical sheet's size and pins)
@@ -2105,10 +2343,23 @@ class App {
     const s1 = this.section(host, 'Simulation');
     this.row(s1, 'Time step', this.numberInput(cs.dt, 's', (v) => { const r = simRate(cs); cs.dt = v; setSimRate(cs, r); this.commit(); this.updateSpeedTitle(); }, { min: 1e-12 }));
     this.row(s1, 'Integration', this.dropdown([{ value: 'trap', label: 'Trapezoidal' }, { value: 'be', label: 'Backward Euler' }], cs.method === 'be' ? 'be' : 'trap', (v) => { if (v === 'be') cs.method = 'be'; else delete cs.method; this.commit(); }));
+    // The logic levels of every digital part in this circuit: what a 1 is, and from where up an input reads as 1.
+    const s2 = this.section(host, 'Logic'), lv = logicLevels(cs);
+    this.row(s2, 'High level', this.numberInput(lv.high, 'V', (v) => {
+      if (v === LOGIC_DEF.high) delete cs.vhigh; else cs.vhigh = v;
+      if (cs.vth >= v) delete cs.vth;
+      this.commit(); this.refreshInspector(true);
+    }, { min: 0.1 }));
+    this.row(s2, 'High from', this.numberInput(lv.th, 'V', (v) => {
+      const hi = logicLevels(cs).high;
+      if (v === hi / 2) delete cs.vth; else cs.vth = clamp(v, hi * 0.02, hi * 0.98);
+      this.commit(); this.refreshInspector(true);
+    }, { min: 0.001 }));
   }
 
   updateLive() {
     $('#clock').textContent = fmtTime(this.sim.t);
+    this.showRealSpeed();
     this.liveExtra?.();
     const lr = this.liveRows;
     if (!lr || !lr.list || !this.settings.inspector) return;
@@ -3000,7 +3251,7 @@ class App {
         if (k === 'a' && !open) { e.preventDefault(); this.selectAll(); return; }
         if (k === 'd' && this.editor.sel.size && !open) { e.preventDefault(); this.duplicate(); return; }
         if ((k === 'c' || k === 'x') && !e.shiftKey && this.editor.sel.size && !open && !String(window.getSelection())) { e.preventDefault(); this.copy(k === 'x'); return; }
-        if (k === 'v' && !open) { clearTimeout(this.keyPasteT); this.keyPasteT = setTimeout(() => this.paste(), 80); return; }   // (a picture in the clipboard cancels this: see 'paste')
+        if (k === 'v' && !open) { clearTimeout(this.keyPasteT); this.keyPasteT = setTimeout(() => this.pasteAtMouse(), 80); return; }   // (the paste event, where there is one, decides: see 'paste')
         const act = e.shiftKey && 'milp'.includes(k) ? null : {
           z: e.shiftKey ? () => this.redo() : () => this.undo(), y: () => this.redo(), s: e.shiftKey ? () => this.saveAs() : () => this.saveDefault(), o: () => this.openFrom(),
           g: this.ACTIONS.gallery, b: this.ACTIONS.nova, e: this.ACTIONS.export, m: this.ACTIONS.stickers, i: this.ACTIONS.import, l: this.ACTIONS.share, p: this.ACTIONS.settings,
@@ -3058,12 +3309,19 @@ class App {
       if (!this.spaceUsed && !this.sheetOpen()) this.runPressed();   // a tap of Space runs or pauses; held, it moves the board
     });
     window.addEventListener('blur', () => { this.editor.spaceDown = false; this.editor.cv.classList.remove('panning'); });
-    // Pasting: a picture from the clipboard goes onto the board; anything else is Circuit Lab's own clipboard.
+    // Pasting: parts copied here (or a whole circuit file's text) come back as parts, whatever window they were
+    // copied in; a picture goes onto the board; with anything else in it, the last parts copied in this browser.
     document.addEventListener('paste', (e) => {
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (this.sheetOpen()) return;
+      clearTimeout(this.keyPasteT);
+      e.preventDefault();
+      const clip = this.clipOf(e.clipboardData?.getData('text/plain'));
+      if (clip) { this.pasteAtMouse(clip); return; }
       const files = [...(e.clipboardData?.files || [])].filter((f) => /^image\//.test(f.type));
-      if (files.length) { clearTimeout(this.keyPasteT); e.preventDefault(); this.importFiles(files); }
+      if (files.length) { const m = this.editor.mouse; this.importFiles(files, m.inside ? this.editor.toWorld(m.sx, m.sy) : undefined); return; }
+      this.pasteAtMouse();
     });
   }
 
@@ -3286,7 +3544,7 @@ class App {
       loadBoard: (text, gref) => this.loadGalleryText(text, gref),
       unsaved: () => this.unsaved,
       offGallery: () => !!this.fileHandle && this.saveTarget === 'file',
-      beforeSync: async () => { if (this.unsaved && WB.gallery.ref && this.saveTarget === 'gallery' && !this.editor.drag) await this.quietSave(); },
+      beforeSync: () => this.quietSave(),
     });
   }
   /** A circuit opened from the gallery. */
@@ -3336,7 +3594,7 @@ class App {
     const c = this.root;
     if (m.settings && typeof m.settings === 'object') {
       const s = m.settings;
-      c.settings = { dt: Number.isFinite(s.dt) && s.dt > 0 ? s.dt : c.settings.dt, speed: Number.isFinite(s.speed) && s.speed >= 1 ? s.speed : c.settings.speed, ...(Number.isFinite(s.rate) && s.rate > 0 ? { rate: s.rate } : {}), ...(s.method === 'be' ? { method: 'be' } : {}) };
+      c.settings = { dt: Number.isFinite(s.dt) && s.dt > 0 ? s.dt : c.settings.dt, speed: Number.isFinite(s.speed) && s.speed >= 1 ? s.speed : c.settings.speed, ...(Number.isFinite(s.rate) && s.rate > 0 ? { rate: s.rate } : {}), ...(s.method === 'be' ? { method: 'be' } : {}), ...(Number.isFinite(s.vhigh) && s.vhigh > 0 ? { vhigh: s.vhigh } : {}), ...(Number.isFinite(s.vth) && s.vth > 0 ? { vth: s.vth } : {}) };
     }
     if (m.board) c.board = normalizeBoard(m.board);
     if (typeof m.title === 'string' && document.activeElement !== $('#doc-title')) { this.title = m.title === 'Untitled' ? '' : m.title.slice(0, 80); this.showTitle(); }
@@ -3388,7 +3646,7 @@ class App {
         : 'Wires of different widths are joined (a bus with a 1-bit wire or an analog part)';
   }
   renderErrors() {
-    const all = [...(this.simErrors || []), ...(this.net?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] })), ...(this.overErrors || [])];
+    const all = [...(this.simErrors || []), ...(this.net?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] })), ...(this.valueErrors || []), ...this.clashErrors(), ...(this.overErrors || [])];
     const b = $('#banner'), menu = $('#err-menu');
     this.errorList = all;
     if (!all.length) { const was = !b.hidden; b.hidden = true; menu.classList.remove('open'); if (was) this.fitSelBar(); return; }

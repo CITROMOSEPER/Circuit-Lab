@@ -89,8 +89,10 @@ Lines \`target = formula\`. A pin name read in a formula is true when its voltag
 is above the threshold. Assigning to a pin drives it: true gives \`high\`, false
 gives \`low\`, \`z\` leaves it undriven (tri-state). Any other name is a value the
 part remembers between steps (a counter, a latch…). Special names, which may
-be set first: \`high\` (default 5), \`low\` (default 0), \`threshold\` (default
-high / 2), \`rout\` the output resistance (default 10 Ω).
+be set first: \`high\` (default: the circuit's logic high level, 5 unless changed),
+\`low\` (default 0), \`threshold\` (default: half way between \`low\` and \`high\` when
+\`high\` is set, else the circuit's threshold), \`rout\` the output resistance
+(default 10 Ω).
 
     high = V(VCC)
     low = V(GND)
@@ -449,7 +451,7 @@ function compilePart(text) {
     if (!ref) { err('Netlist', `“${line}” has no name`); continue; }
     const nodes = rest.filter((w) => !/=/.test(w)), sets = rest.filter((w) => /=/.test(w));
     const nt = d.terms.length;
-    if (nodes.length !== nt) { err('Netlist', `${ref}: a ${tname} has ${nt} terminal${nt === 1 ? '' : 's'} (${(d.termNames || []).join(', ') || 'in order'}), not ${nodes.length}`); continue; }
+    if (nodes.length > nt || nodes.length < nt - (d.optTerms || 0)) { err('Netlist', `${ref}: a ${tname} has ${nt} terminal${nt === 1 ? '' : 's'} (${(d.termNames || []).join(', ') || 'in order'}), not ${nodes.length}`); continue; }
     const vals = [];
     let ok = true;
     for (const st of sets) {
@@ -484,7 +486,9 @@ function compilePart(text) {
       for (const n of nets) {
         const props = {};
         for (const v of n.vals) props[v.k] = v.fn(penv);
-        X.add(n.type, props, n.nodes.map((nm) => X.node(nm)), n.ref);
+        const nodes = n.nodes.map((nm) => X.node(nm));
+        while (nodes.length < TYPES[n.type].terms.length) nodes.push(X.node('0'));      // (pins that may be left out: a flip-flop's CLR)
+        X.add(n.type, props, nodes, n.ref);
       }
     };
   }
@@ -505,15 +509,15 @@ function attachBehaviour(def, { pins, logic, eqs }) {
   const vEqs = eqs.filter((q) => q.kind === 'V'), iEqs = eqs.filter((q) => q.kind === 'I');
   const env = (el, S, over) => {
     const st = el.st, vars = st.vars;
-    const high = () => (Number.isFinite(+vars.high) ? +vars.high : 5), low = () => (Number.isFinite(+vars.low) ? +vars.low : 0);
-    const th = () => (Number.isFinite(+vars.threshold) ? +vars.threshold : (high() + low()) / 2);
+    const high = () => (Number.isFinite(+vars.high) ? +vars.high : LOGIC_HIGH), low = () => (Number.isFinite(+vars.low) ? +vars.low : 0);
+    const th = () => (Number.isFinite(+vars.threshold) ? +vars.threshold : Number.isFinite(+vars.high) ? (high() + low()) / 2 : LOGIC_TH);
     const V = (k) => { const n = el.n[k]; if (over && over.has(n)) return over.get(n); return S ? S.V(n) : 0; };
     return {
       t: S ? S.t : 0, V,
       bool: (k) => (V(k) > th() ? 1 : 0),
       out: (k) => (st.out[k] === Z_STATE ? (V(k) > th() ? 1 : 0) : st.out[k] ? 1 : 0),
-      rising: (k) => (!st.prev[k] && V(k) > th() ? 1 : 0),
-      falling: (k) => (st.prev[k] && !(V(k) > th()) ? 1 : 0),
+      rising: (k) => (!S?.boot && !st.prev[k] && V(k) > th() ? 1 : 0),
+      falling: (k) => (!S?.boot && st.prev[k] && !(V(k) > th()) ? 1 : 0),
       get: (n) => vars[n] ?? 0,
       param: (n) => el.c.props[n] ?? 0,
     };
@@ -528,8 +532,10 @@ function attachBehaviour(def, { pins, logic, eqs }) {
     }
     for (let k = 0; k < N; k++) st.prev[k] = e.bool(k);
   };
+  def.logicOuts = outPins;
+  def.logicCode = (el, k) => (el.st.out[k] === Z_STATE ? 2 : el.st.out[k] ? 1 : 0);
   const G = (el) => 1 / Math.max(1e-3, Number.isFinite(+el.st.vars.rout) ? +el.st.vars.rout : 10);
-  const level = (el, k) => (el.st.out[k] ? (Number.isFinite(+el.st.vars.high) ? +el.st.vars.high : 5) : (Number.isFinite(+el.st.vars.low) ? +el.st.vars.low : 0));
+  const level = (el, k) => (el.st.out[k] ? (Number.isFinite(+el.st.vars.high) ? +el.st.vars.high : LOGIC_HIGH) : (Number.isFinite(+el.st.vars.low) ? +el.st.vars.low : 0));
   def.init = (el) => {
     el.st.vars = {}; el.st.out = new Array(N).fill(0); el.st.prev = new Array(N).fill(0);
     if (logic.length) runLogic(el, null);

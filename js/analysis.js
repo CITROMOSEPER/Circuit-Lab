@@ -8,8 +8,12 @@
 //                     characteristic: an amplifier's, a diode's curve…).
 //   AC sweep          the probes' gain and phase over frequency (a Bode plot), small-signal, around
 //                     the operating point: every function generator and waveform-generator output is
-//                     a 1 V source, so the gain is the transfer from it.
-// The probes are the oscilloscope's traces (a part's or a wire's voltage, or current).
+//                     a 1 V source (an AC current source, 1 A), so the gain is the transfer from it.
+//   AC phasors        amplitude and phase of every voltage and current at one frequency, each generator
+//                     at its own amplitude and phase.
+// The operating point and the phasors are shown on the circuit itself (drawResults), with their figures
+// in a table; the sweeps are plots, of the probes: the oscilloscope's traces (a part's or a wire's
+// voltage, or current).
 //
 // Each analysis builds its own netlist and simulator from the circuit as it is, so the running
 // simulation is never disturbed. The AC sweep linearises the circuit once at its operating point
@@ -21,6 +25,7 @@ const ANALYSES = [
   { v: 'tran', label: 'Time domain', sub: 'Transient: the circuit running in time' },
   { v: 'op', label: 'DC operating point', sub: 'Every voltage and current at rest' },
   { v: 'dc', label: 'DC sweep', sub: 'The probes while a source’s value is swept' },
+  { v: 'phasor', label: 'AC phasors', sub: 'Amplitude and phase at one frequency' },
   { v: 'ac', label: 'AC sweep', sub: 'Gain and phase over frequency (Bode plot)' },
 ];
 const ANALYSIS_ICONS = {
@@ -29,7 +34,11 @@ const ANALYSIS_ICONS = {
   dc: '<svg viewBox="0 0 24 24"><path d="M4 20h16M4 20V4"/><path d="M6 18c4 0 5-1 7-5s3-6 7-6"/></svg>',
   ac: '<svg viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M6 7h6c3 0 4 3 7 9"/></svg>',
 };
-const SWEEP_KEYS = { dc: 'v', rail: 'v', isrc: 'i', ac: 'offset' };
+ANALYSIS_ICONS.phasor = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 12l5-5M13.6 6.8H17v3.4M12 12H7.5"/></svg>';
+const ANALOG = new Set(['Basics', 'Sources', 'Switches', 'Semiconductors', 'Outputs', 'Mixed-signal']);      // (parts whose currents are shown)
+const ON_BOARD = (mode) => mode === 'op' || mode === 'phasor';      // (its results are shown on the circuit)
+const SWEEP_KEYS = { dc: 'v', rail: 'v', isrc: 'i', ac: 'offset', iac: 'offset' };
+const IS_CURRENT = (e) => e.type === 'isrc' || e.type === 'iac';
 
 const Analysis = {
   /** A simulator of its own over the circuit as it is now. */
@@ -85,7 +94,7 @@ const Analysis = {
 
   /** Sources that can be swept (by element id). */
   sources(app) {
-    return (app.net?.elements || []).filter((e) => !e.internal && SWEEP_KEYS[e.type]).map((e) => ({ id: e.id, label: `${e.c.name || e.def.name} (${e.def.name})`, key: SWEEP_KEYS[e.type], unit: e.type === 'isrc' ? 'A' : 'V', type: e.type, value: e.c.props[SWEEP_KEYS[e.type]] }));
+    return (app.net?.elements || []).filter((e) => !e.internal && SWEEP_KEYS[e.type]).map((e) => ({ id: e.id, label: `${e.c.name || e.def.name} (${e.def.name})`, key: SWEEP_KEYS[e.type], unit: IS_CURRENT(e) ? 'A' : 'V', type: e.type, value: e.c.props[SWEEP_KEYS[e.type]] }));
   },
   dc(app, cfg) {
     const srcs = this.sources(app);
@@ -110,6 +119,102 @@ const Analysis = {
     return { src, xs, series: probes.map((p, k) => ({ ...p, y: ys[k] })), bad };
   },
 
+  /** The circuit made linear at its operating point: A0, and what is proportional to ω (Cm: capacitors)
+      and to 1/ω (Lm: inductors, transformers). stampAll(acx, only) → the right-hand side with the AC
+      sources at acx, of all parts or of one alone (its own matrix is then in sim.A). */
+  linear(sim) {
+    const S = sim.S, n = sim.size, A = sim.A, b = sim.b, net = sim.net;
+    const stampAll = (acx, only = null) => {
+      A.fill(0); b.fill(0);
+      if (!only) for (let i = 0; i < sim.nodeRows; i++) A[i * n + i] = GMIN;
+      S.mode = 'ac'; S.acx = acx; S.iter = 1; S.x = sim.x; S.limited = false;
+      for (const el of only ? [only] : net.elements) el.def.stamp?.(el, S);
+      return Float64Array.from(b);
+    };
+    stampAll(0);
+    const A0 = Float64Array.from(A);
+    const stamper = (M) => ({
+      G(a, c, g) { if (a > 0) M[(a - 1) * n + a - 1] += g; if (c > 0) M[(c - 1) * n + c - 1] += g; if (a > 0 && c > 0) { M[(a - 1) * n + c - 1] -= g; M[(c - 1) * n + a - 1] -= g; } },
+      VCCS(a, bb, c, d, g) { const m = (i, j, v) => { if (i > 0 && j > 0) M[(i - 1) * n + j - 1] += v; }; m(a, c, g); m(a, d, -g); m(bb, c, -g); m(bb, d, g); },
+    });
+    const reactive = (only = null) => {
+      const Cm = new Float64Array(n * n), Lm = new Float64Array(n * n), sc = stamper(Cm), sl = stamper(Lm);
+      for (const el of only ? [only] : net.elements) el.def.acStamp?.(el, sc, sl);
+      return { Cm, Lm };
+    };
+    return { n, A0, stampAll, reactive, ...reactive() };
+  },
+  /** Solve (A0 + jωC − j/ω·L)·x = er + j·ei, as a real system of twice the size: [real parts…, imaginary…], or null. */
+  solveAt(n, A0, Cm, Lm, w, er, ei) {
+    const N2 = 2 * n, M2 = new Float64Array(N2 * N2), rhs = new Float64Array(N2);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const ar = A0[i * n + j], ai = w * Cm[i * n + j] - Lm[i * n + j] / w;
+      M2[i * N2 + j] = ar; M2[i * N2 + j + n] = -ai; M2[(i + n) * N2 + j] = ai; M2[(i + n) * N2 + j + n] = ar;
+    }
+    for (let i = 0; i < n; i++) { rhs[i] = er[i]; rhs[i + n] = ei[i]; }
+    return solve(M2, rhs, N2) ? rhs : null;
+  },
+
+  /* ---------- results shown on the circuit ----------
+     { mode, sim, net, volts(node) → value, amps(el, k) → value or null }, a value being [real, imaginary]
+     (at DC, the second is 0). amps: the current into the part at its k-th terminal. */
+  board(app, mode, freq) {
+    const sim = this.make(app), r = this.settle(sim), res = { mode, sim, net: sim.net, by: new Map(sim.net.elements.map((e) => [e.id, e])) };
+    if (!r.ok) return { mode, error: r.error };
+    if (mode === 'op') {
+      res.volts = (k) => [sim.V(k), 0];
+      res.amps = (el, k) => (Number.isFinite(el.ti?.[k]) ? [el.ti[k], 0] : null);
+      return res;
+    }
+    const gens = sim.net.elements.filter((e) => e.def.acSource);
+    if (!gens.length) return { mode, error: 'There is no AC source: put down a function generator or a waveform generator.' };
+    const own = gens.map((e) => (e.type === 'ac' || e.type === 'iac' ? +e.c.props.f : e.type === 'awg' ? num(e.c.props.f1, 1000) : 0)).find((f) => f > 0) || 1000;
+    const f = res.f = freq > 0 ? freq : own, w = 2 * Math.PI * f, S = sim.S;
+    const L = this.linear(sim), { n } = L, er = new Float64Array(n), ei = new Float64Array(n), exOf = new Map();
+    for (const el of gens) {                                        // each generator, at its own amplitude and phase
+      const p = el.c.props, r1 = new Float64Array(n), i1 = new Float64Array(n);
+      const outs = el.type === 'awg' ? [1, 2].map((k) => ({ ch: k, amp: p[`out${k}`] && p[`w${k}`] !== 'dc' ? (num(p[`a${k}`], 2) / 2) * (p[`ld${k}`] === '50' && num(p[`z${k}`], 50) === 50 ? 2 : 1) : 0, ph: num(p[`ph${k}`], 0) })) : [{ amp: +p.amp || 0, ph: +p.phase || 0 }];
+      const b0 = L.stampAll(0, el);
+      for (const o of outs) {
+        S.ach = o.ch;
+        const b1 = L.stampAll(1, el), a = (o.ph * Math.PI) / 180;
+        for (let i = 0; i < n; i++) { const d = (b1[i] - b0[i]) * o.amp; r1[i] += d * Math.cos(a); i1[i] += d * Math.sin(a); }
+      }
+      S.ach = undefined;
+      exOf.set(el, [r1, i1]);
+      for (let i = 0; i < n; i++) { er[i] += r1[i]; ei[i] += i1[i]; }
+    }
+    const x = this.solveAt(n, L.A0, L.Cm, L.Lm, w, er, ei);
+    if (!x) { S.mode = 'dc'; S.acx = 0; return { mode, error: 'The circuit can’t be solved at this frequency.' }; }
+    res.volts = (k) => (k > 0 ? [x[k - 1], x[n + k - 1]] : [0, 0]);
+    // What flows into a part: what it alone adds to its nodes' equations.
+    for (const el of sim.net.elements) {
+      if (el.internal || !el.n || !el.def.stamp || !ANALOG.has(el.def.cat)) continue;
+      const ks = el.n.map((q, k) => k).filter((k) => el.n[k] > 0 && el.n.filter((q) => q === el.n[k]).length === 1);
+      if (!ks.length) continue;
+      L.stampAll(0, el);
+      const { Cm, Lm } = L.reactive(el), ex = exOf.get(el), out = el.n.map(() => null);
+      for (const k of ks) {
+        const i = el.n[k] - 1;
+        let a = 0, c = 0;
+        for (let j = 0; j < n; j++) {
+          const gr = sim.A[i * n + j], gi = w * Cm[i * n + j] - Lm[i * n + j] / w;
+          if (gr || gi) { a += gr * x[j] - gi * x[n + j]; c += gr * x[n + j] + gi * x[j]; }
+        }
+        out[k] = [a - (ex ? ex[0][i] : 0), c - (ex ? ex[1][i] : 0)];
+      }
+      if (out.length === 2 && el.n[0] !== el.n[1]) { if (!out[0]) out[0] = out[1].map((v) => -v); if (!out[1]) out[1] = out[0].map((v) => -v); }
+      else if (el.def.cat === 'Semiconductors') {                  // (a grounded end: what the others bring)
+        const nil = out.map((z, k) => k).filter((k) => !out[k]);
+        if (nil.length === 1 && el.type !== 'opamp') out[nil[0]] = out.reduce((s, z) => (z ? [s[0] - z[0], s[1] - z[1]] : s), [0, 0]);
+      }
+      el.ph = out;
+    }
+    S.mode = 'dc'; S.acx = 0;
+    res.amps = (el, k) => el.ph?.[k] || null;
+    return res;
+  },
+
   ac(app, cfg) {
     const probes = this.probes(app).filter((p) => p.kind === 'v');
     const sim = this.make(app), r = this.settle(sim);
@@ -117,41 +222,19 @@ const Analysis = {
     const net = sim.net;
     if (!net.elements.some((e) => e.def.acSource)) return { error: 'There is no AC source: put down a function generator or a waveform generator. Each one is a 1 V source for this sweep.' };
     if (!probes.length) return { error: 'No voltage probes yet. Select a part or a wire and choose Scope voltage: those are what the sweep plots.' };
-    const S = sim.S, n = sim.size, A = sim.A, b = sim.b;
-    // The linearisation at the operating point, and the excitation (what the AC sources add, at 1 V).
-    const stampAll = (acx) => {
-      A.fill(0); b.fill(0);
-      for (let i = 0; i < sim.nodeRows; i++) A[i * n + i] = GMIN;
-      S.mode = 'ac'; S.acx = acx; S.iter = 1; S.x = sim.x; S.limited = false;
-      for (const el of net.elements) el.def.stamp?.(el, S);
-    };
-    stampAll(0);
-    const A0 = Float64Array.from(A), b0 = Float64Array.from(b);
-    stampAll(1);
-    const ex = Float64Array.from(b, (v, i) => v - b0[i]);
-    S.mode = 'dc'; S.acx = 0;
-    // What is proportional to ω (capacitors) and to 1/ω (inductors, transformers).
-    const Cm = new Float64Array(n * n), Lm = new Float64Array(n * n);
-    const stamper = (M) => ({
-      G(a, c, g) { if (a > 0) M[(a - 1) * n + a - 1] += g; if (c > 0) M[(c - 1) * n + c - 1] += g; if (a > 0 && c > 0) { M[(a - 1) * n + c - 1] -= g; M[(c - 1) * n + a - 1] -= g; } },
-      VCCS(a, bb, c, d, g) { const m = (i, j, v) => { if (i > 0 && j > 0) M[(i - 1) * n + j - 1] += v; }; m(a, c, g); m(a, d, -g); m(bb, c, -g); m(bb, d, g); },
-    });
-    const sc = stamper(Cm), sl = stamper(Lm);
-    for (const el of net.elements) el.def.acStamp?.(el, sc, sl);
+    const { n, A0, Cm, Lm, stampAll } = this.linear(sim), b0 = stampAll(0);
+    const ex = stampAll(1).map((v, i) => v - b0[i]);
+    sim.S.mode = 'dc'; sim.S.acx = 0;
     const f0 = Math.max(1e-3, num(cfg.f0, 10)), f1 = Math.max(f0 * 1.001, num(cfg.f1, 1e6)), ppd = clamp(Math.round(num(cfg.ppd, 20)), 2, 200);
     const N = Math.min(4000, Math.max(2, Math.round(Math.log10(f1 / f0) * ppd) + 1));
     const freqs = [], mags = probes.map(() => []), phs = probes.map(() => []);
-    const N2 = 2 * n, M2 = new Float64Array(N2 * N2), rhs = new Float64Array(N2);
+    const none = new Float64Array(n);
     const els = new Map(net.elements.map((e) => [e.id, e]));
     for (let q = 0; q < N; q++) {
       const f = f0 * Math.pow(f1 / f0, q / (N - 1)), w = 2 * Math.PI * f;
-      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-        const ar = A0[i * n + j], ai = w * Cm[i * n + j] - Lm[i * n + j] / w;
-        M2[i * N2 + j] = ar; M2[i * N2 + j + n] = -ai; M2[(i + n) * N2 + j] = ai; M2[(i + n) * N2 + j + n] = ar;
-      }
-      for (let i = 0; i < n; i++) { rhs[i] = ex[i]; rhs[i + n] = 0; }
       freqs.push(f);
-      if (!solve(M2, rhs, N2)) { probes.forEach((_, k) => { mags[k].push(NaN); phs[k].push(NaN); }); continue; }
+      const rhs = this.solveAt(n, A0, Cm, Lm, w, ex, none);
+      if (!rhs) { probes.forEach((_, k) => { mags[k].push(NaN); phs[k].push(NaN); }); continue; }
       const Sr = { V: (k) => (k > 0 ? rhs[k - 1] : 0), I: (r) => rhs[r] }, Si = { V: (k) => (k > 0 ? rhs[n + k - 1] : 0), I: (r) => rhs[n + r] };
       probes.forEach((p, k) => {
         let re = NaN, im = NaN;
@@ -162,9 +245,9 @@ const Analysis = {
           const el = els.get(p.id);
           if (el && el.def.measure) { try { re = el.def.measure(el, Sr).v; im = el.def.measure(el, Si).v; } catch { /* ignore */ } }
         }
-        const a = Math.hypot(re, im), none = !(a > 1e-10);          // (below −200 dB: nothing of the source gets there)
-        mags[k].push(none ? NaN : 20 * Math.log10(a));
-        phs[k].push(none ? NaN : (Math.atan2(im, re) * 180) / Math.PI);
+        const a = Math.hypot(re, im), nil = !(a > 1e-10);          // (below −200 dB: nothing of the source gets there)
+        mags[k].push(nil ? NaN : 20 * Math.log10(a));
+        phs[k].push(nil ? NaN : (Math.atan2(im, re) * 180) / Math.PI);
       });
     }
     // phase: unwrapped along the frequencies
@@ -174,6 +257,154 @@ const Analysis = {
     return { freqs, series: probes.map((p, k) => ({ ...p, mag: mags[k], ph: phs[k] })), skipped, silent };
   },
 };
+
+/* A phasor's text: its amplitude and its angle. */
+const angleOf = (z) => { const a = Math.round((Math.atan2(z[1], z[0]) * 1800) / Math.PI) / 10; return a === -180 ? 180 : a || 0; };
+const phasorText = (z, unit) => { const m = Math.hypot(...z); return m > 1e-12 ? `${fmtSI(m, unit)} ∠ ${String(angleOf(z)).replace('-', '−')}°` : fmtSI(0, unit); };
+
+/* The same in complex form: 1.2 + 0.35j mV (both parts in one unit). */
+const complexText = (z, unit) => {
+  const m = Math.max(Math.abs(z[0]), Math.abs(z[1]));
+  if (!(m > 1e-12)) return fmtSI(0, unit);
+  const p = PREFIX.find(([k]) => m >= k * 0.99995) || PREFIX[PREFIX.length - 1], top = Math.floor(Math.log10((m / p[0]) * 1.00005)), d = Math.max(0, 2 - top);
+  const n = (v) => String(+(Math.abs(v) / p[0]).toFixed(d)), re = n(z[0]), im = n(z[1]), neg = (v, t) => v < 0 && +t !== 0;
+  return `${neg(z[0], re) ? '−' : ''}${re} ${neg(z[1], im) ? '−' : '+'} ${im}j ${p[1]}${unit}`;
+};
+
+/* The results on the circuit, over it: each node's voltage on its longest wire; beside each two-ended
+   part an arrow for its voltage (from + to −; for phasors, a small dial with both) and the figures; an
+   arrowhead on a lead for the way the current flows (for phasors, the way that counts as positive). */
+function drawResults(ed, ctx, res) {
+  const app = ed.app, s = ed.scale, live = !ed.print, pre = app.scopePrefix || '', ac = res.mode === 'phasor';
+  if (live && s < 7) return;
+  const size = live ? clamp(s * 0.5, 9.5, 14) : s * 0.5, lh = size * 1.25;
+  const light = ed.print || document.documentElement.dataset.theme !== 'dark';
+  const VC = light ? '#b45309' : '#ffb340', IC = light ? '#0060d0' : '#5cb3ff';
+  const phasor = app.settings.phasorForm === 'complex' ? complexText : phasorText;
+  const text = (z, unit) => (ac ? phasor(z, unit) : fmtSI(Math.abs(z[0]) < 1e-12 ? 0 : Math.abs(z[0]), unit));
+  const scr = (c, x, y) => ed.toScreen(...xf(c, x, y));
+  const write = (t, x, y, col, bold) => {
+    ctx.font = `${bold ? 600 : 500} ${size}px ${FONT}`;
+    ctx.lineJoin = 'round'; ctx.lineWidth = size * 0.3; ctx.strokeStyle = ed.colors.bg; ctx.strokeText(t, x, y);     // (readable over a wire)
+    ctx.fillStyle = col; ctx.fillText(t, x, y);
+  };
+  const head = (x, y, a, r, col) => {
+    ctx.beginPath(); ctx.moveTo(x + r * Math.cos(a), y + r * Math.sin(a));
+    for (const d of [2.5, -2.5]) ctx.lineTo(x + r * Math.cos(a + d), y + r * Math.sin(a + d));
+    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+  };
+  const arrow = (p, q, col, w, r) => {
+    const a = Math.atan2(q[1] - p[1], q[0] - p[0]);
+    ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0] - r * Math.cos(a), q[1] - r * Math.sin(a));
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.stroke();
+    head(q[0] - r * 0.6 * Math.cos(a), q[1] - r * 0.6 * Math.sin(a), a, r, col);
+  };
+  ctx.save();
+  const parts = [];
+  for (const c of app.circuit.components) {
+    const el = res.by.get(pre + c.id), d = TYPES[c.type];
+    if (!el || !el.n || d.annotation || !ANALOG.has(d.cat) || c.type === 'ground') continue;
+    const t = termsOf(c);
+    parts.push({ c, el, d, t, two: t.length === 2 && el.n.length === 2 });
+  }
+  // the longest phasors of the lot fill their dials
+  let vm = 0, im = 0;
+  if (ac) for (const p of parts) if (p.two) {
+    const a = res.volts(p.el.n[0]), b = res.volts(p.el.n[1]), i = res.amps(p.el, 0);
+    vm = Math.max(vm, Math.hypot(a[0] - b[0], a[1] - b[1])); if (i) im = Math.max(im, Math.hypot(...i));
+  }
+  // nodes
+  const best = new Map(), taken = [];              // (taken: what is there already, on screen: [who, x1, y1, x2, y2])
+  for (const w of app.circuit.wires) {
+    const p = res.net.points.get(pre + w.x1 + ',' + w.y1);
+    if (!p || p.g || !(p.node > 0)) continue;
+    const l = Math.abs(w.x2 - w.x1) + Math.abs(w.y2 - w.y1) + (w.y1 === w.y2 ? 0.5 : 0);
+    if (!(best.get(p.node)?.l >= l)) best.set(p.node, { l, w });
+  }
+  for (const [node, { w }] of best) {
+    const [x, y] = ed.toScreen((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2), v = res.volts(node);
+    const t = ac ? phasor(v, 'V') : fmtSI(Math.abs(v[0]) < 1e-12 ? 0 : v[0], 'V');
+    ctx.font = `600 ${size}px ${FONT}`;
+    const W = ctx.measureText(t).width + size * 0.9, H = size * 1.45;
+    taken.push([null, x - W / 2, y - H / 2, x + W / 2, y + H / 2]);
+    ctx.beginPath(); ctx.roundRect(x - W / 2, y - H / 2, W, H, H / 2);
+    ctx.fillStyle = ed.colors.bg; ctx.fill(); ctx.strokeStyle = VC; ctx.lineWidth = Math.max(1, s * 0.05); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = VC; ctx.fillText(t, x, y + size * 0.05);
+  }
+  for (const c of app.circuit.components) { const b = worldBox(c), p = ed.toScreen(b[0], b[1]), q = ed.toScreen(b[2], b[3]); taken.push([c, ...p, ...q]); }
+  const crowd = (c, r) => taken.reduce((sum, [who, x1, y1, x2, y2]) => sum + (who === c ? 0 : Math.max(0, Math.min(r[2], x2) - Math.max(r[0], x1)) * Math.max(0, Math.min(r[3], y2) - Math.max(r[1], y1))), 0);
+  const lw = Math.max(1.2, s * 0.08), hr = clamp(s * 0.3, 4, live ? 9 : 1e9);
+  for (const { c, el, d, t, two } of parts) {
+    const b = boxOf(c);
+    if (!two) {                                   // each terminal's current, on its lead
+      if (res.mode === 'op' ? !el.ti : !el.ph) continue;
+      t.forEach(([x, y], k) => {
+        const i = res.amps(el, k);
+        if (!i || !(Math.hypot(...i) > 1e-12)) return;
+        const sides = [[x - b[0], 1, 0], [b[2] - x, -1, 0], [y - b[1], 0, 1], [b[3] - y, 0, -1]].sort((p, q) => p[0] - q[0])[0];
+        const at = scr(c, x + sides[1] * 0.45, y + sides[2] * 0.45), o = scr(c, x, y);
+        let a = Math.atan2(at[1] - o[1], at[0] - o[0]);
+        const flat = Math.abs(Math.cos(a)) > 0.5;
+        if (!ac && i[0] < 0) a += Math.PI;
+        head(at[0], at[1], a, hr, IC);
+        if (flat) { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; write(text(i, 'A'), o[0], o[1] - s * 0.35, IC); }
+        else { ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; write(text(i, 'A'), o[0] + s * 0.4, at[1], IC); }
+      });
+      continue;
+    }
+    // Along the part, on the side away from its name (or on the other, when that is much the emptier).
+    const [p0, p1] = t, across = Math.abs(p1[0] - p0[0]) >= Math.abs(p1[1] - p0[1]);
+    const off = (typeof d.labelOff === 'function' ? d.labelOff(c) : d.labelOff) || [0, -1.2];
+    let side = across ? (off[1] <= 0 ? 1 : -1) : (off[0] >= 0 ? -1 : 1), edge = 0;
+    const face = (k) => { side = k; edge = across ? (side > 0 ? b[3] : b[1]) : (side > 0 ? b[2] : b[0]); };
+    face(side);
+    const at = (u, v) => (across ? scr(c, p0[0] + (p1[0] - p0[0]) * u, edge + side * v) : scr(c, edge + side * v, p0[1] + (p1[1] - p0[1]) * u));
+    const va = res.volts(el.n[0]), vb = res.volts(el.n[1]), i0 = res.amps(el, 0);
+    const v = [va[0] - vb[0], va[1] - vb[1]];
+    // (a source delivers its current: counted out of its first end)
+    const gives = ac && d.cat === 'Sources', i = i0 && (gives ? i0.map((x) => -x) : i0);
+    let base = 0.35;
+    ctx.font = `600 ${size}px ${FONT}`;
+    const wide = Math.max(ctx.measureText(text(v, 'V')).width, i ? ctx.measureText(text(i, 'A')).width : 0), tall = lh * (i ? 2.2 : 1.2);
+    const room = () => {
+      const a = at(0.5, 0), z = at(0.5, ac ? 2.05 : 0.7), ux = Math.sign(Math.round(z[0] - a[0])), uy = Math.sign(Math.round(z[1] - a[1]));
+      const e = [z[0] + ux * wide, z[1] + uy * tall], hw = Math.max(ac ? s * 0.8 : 0, ux ? tall / 2 : wide / 2);
+      return ux ? [Math.min(a[0], e[0]), a[1] - hw, Math.max(a[0], e[0]), a[1] + hw] : [a[0] - hw, Math.min(a[1], e[1]), a[0] + hw, Math.max(a[1], e[1])];
+    };
+    const r0 = room(), c0 = crowd(c, r0), first = side;
+    let mine = r0;
+    if (c0 > 0) { face(-first); const r1 = room(); if (crowd(c, r1) + (r0[2] - r0[0]) * (r0[3] - r0[1]) * 0.25 < c0) mine = r1; else face(first); }
+    taken.push([null, ...mine]);
+    const o = at(0.5, 0), out = at(0.5, 1), dx = Math.sign(Math.round(out[0] - o[0])), dy = Math.sign(Math.round(out[1] - o[1]));
+    if (ac) {
+      const R = s * 0.8, m = at(0.5, 1.05);
+      ctx.beginPath(); ctx.arc(m[0], m[1], R, 0, Math.PI * 2); ctx.fillStyle = ed.colors.bg; ctx.globalAlpha = 0.75; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.strokeStyle = ed.colors.muted; ctx.lineWidth = Math.max(0.75, s * 0.03); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(m[0], m[1]); ctx.lineTo(m[0] + R, m[1]); ctx.globalAlpha = 0.5; ctx.stroke(); ctx.globalAlpha = 1;     // (0°)
+      for (const [z, max, col] of [[v, vm, VC], [i, im, IC]]) {
+        const q = z ? Math.hypot(...z) : 0;
+        if (!(q > 1e-12)) continue;
+        const L = R * (0.35 + 0.65 * Math.min(1, q / max)), a = -Math.atan2(z[1], z[0]);
+        arrow(m, [m[0] + L * Math.cos(a), m[1] + L * Math.sin(a)], col, lw, hr * 0.8);
+      }
+      base = 2.05;
+    } else if (Math.abs(v[0]) > 1e-9) {
+      arrow(at(v[0] > 0 ? 0.15 : 0.85, base), at(v[0] > 0 ? 0.85 : 0.15, base), VC, lw, hr);
+      base += 0.35;
+    }
+    const q = at(0.5, base), lines = [[text(v, 'V'), VC]];
+    if (i) lines.push([text(i, 'A'), IC]);
+    ctx.textAlign = dx ? (dx > 0 ? 'left' : 'right') : 'center'; ctx.textBaseline = 'middle';
+    lines.forEach(([tx, col], k) => write(tx, q[0], dx ? q[1] + (k - (lines.length - 1) / 2) * lh : dy > 0 ? q[1] + (k + 0.6) * lh : q[1] - (lines.length - 1 - k + 0.6) * lh, col, true));
+    if (i && Math.hypot(...i) > 1e-12) {
+      const a0 = scr(c, ...p0), a1 = scr(c, ...p1), k = across ? 0.12 : 0.14;
+      let a = Math.atan2(a1[1] - a0[1], a1[0] - a0[0]);
+      if (ac ? gives : i[0] < 0) a += Math.PI;
+      head(a0[0] + (a1[0] - a0[0]) * k, a0[1] + (a1[1] - a0[1]) * k, a, hr, IC);
+    }
+  }
+  ctx.restore();
+}
 
 /* A sheet's path, by its blocks' names (for parts inside hierarchical sheets). */
 function sheetPathName(app, scope) {
@@ -221,6 +452,9 @@ class AnalysisPanel extends InstrPanel {
     const g = this.group(this.body);
     if (this.mode === 'op') {
       this.note(g, 'Capacitors open, inductors shorted, every source at its DC value (a function generator at its offset).');
+    } else if (this.mode === 'phasor') {
+      this.row(g, 'Frequency', this.number(app.results?.f || app.phasorF || 0, 'Hz', (v) => { app.phasorF = v; app.showResults(); this.build(); this.run(); }, { min: 1e-3 }));
+      this.note(g, 'Every generator is a sine at this frequency, of its own amplitude and phase; parts such as transistors are linear around the operating point. Amplitudes are peak values.');
     } else if (this.mode === 'dc') {
       const srcs = Analysis.sources(app);
       if (srcs.length) {
@@ -244,12 +478,26 @@ class AnalysisPanel extends InstrPanel {
   run() {
     const t0 = performance.now();
     let res;
-    try { res = this.mode === 'op' ? Analysis.op(this.app) : this.mode === 'dc' ? Analysis.dc(this.app, { src: this.cfg.dcSrc, start: this.cfg.dcStart, stop: this.cfg.dcStop, n: this.cfg.dcN }) : this.mode === 'ac' ? Analysis.ac(this.app, { f0: this.cfg.acF0, f1: this.cfg.acF1, ppd: this.cfg.acPpd }) : null; }
+    try { res = this.mode === 'op' ? Analysis.op(this.app) : this.mode === 'phasor' ? this.phasors() : this.mode === 'dc' ? Analysis.dc(this.app, { src: this.cfg.dcSrc, start: this.cfg.dcStart, stop: this.cfg.dcStop, n: this.cfg.dcN }) : this.mode === 'ac' ? Analysis.ac(this.app, { f0: this.cfg.acF0, f1: this.cfg.acF1, ppd: this.cfg.acPpd }) : null; }
     catch (e) { console.error(e); res = { error: `The analysis failed: ${e.message || e}` }; }
     if (res) { res.ms = performance.now() - t0; res.mode = this.mode; }
     this.result = res;
     this.net = this.app.net;
     if (this.out) this.showResult();
+  }
+  phasors() {
+    const app = this.app, r = Analysis.board(app, 'phasor', app.phasorF);
+    if (r.error) return r;
+    const row = (k, z, unit) => [k, phasorText(z, unit), complexText(z, unit)], parts = [];
+    for (const el of r.net.elements) {
+      if (el.internal || !el.ph || el.type === 'ground') continue;
+      const rows = [];
+      if (el.n.length === 2) { const a = r.volts(el.n[0]), b = r.volts(el.n[1]); rows.push(row('Voltage', [a[0] - b[0], a[1] - b[1]], 'V')); if (el.ph[0]) rows.push(row('Current', el.def.cat === 'Sources' ? el.ph[0].map((x) => -x) : el.ph[0], 'A')); }      // (a source's: what it gives, as on the circuit)
+      else el.ph.forEach((z, k) => { if (z) rows.push(row(termName(el.c, k) || String(k + 1), z, 'A')); });
+      const path = el.scope ? sheetPathName(app, el.scope) : '';
+      if (rows.length) parts.push({ name: (el.c.name || el.def.name) + (path ? `  ·  ${path}` : ''), type: el.type, rows });
+    }
+    return { parts, probes: [], f: r.f };
   }
   showResult() {
     const r = this.result, out = this.out;
@@ -258,7 +506,7 @@ class AnalysisPanel extends InstrPanel {
     this.cv = null;
     if (!r || r.mode !== this.mode) return;
     if (r.error) { const p = document.createElement('p'); p.className = 'an-msg'; p.textContent = r.error; out.appendChild(p); return; }
-    if (this.mode === 'op') {
+    if (ON_BOARD(this.mode)) {
       if (r.probes.length) {
         const g = this.group(out, 'Probes');
         for (const p of r.probes) {
@@ -270,7 +518,12 @@ class AnalysisPanel extends InstrPanel {
       for (const part of r.parts) {
         const h = document.createElement('div'); h.className = 'an-part'; h.textContent = part.name;
         g.appendChild(h);
-        for (const [k, v] of part.rows) this.row(g, k, Object.assign(document.createElement('b'), { className: 'an-val', textContent: v }));
+        for (const [k, v, cx] of part.rows) {
+          const b = Object.assign(document.createElement('b'), { className: 'an-val', textContent: v });
+          if (cx === undefined) { this.row(g, k, b); continue; }
+          const two = document.createElement('span'); two.className = 'an-two';          // (a phasor: both ways of writing it)
+          two.append(b, Object.assign(document.createElement('b'), { className: 'an-val', textContent: cx })); this.row(g, k, two);
+        }
       }
       return;
     }
@@ -307,7 +560,7 @@ class AnalysisPanel extends InstrPanel {
     const r = this.result;
     if (!r || r.error) return;
     let rows;
-    if (this.mode === 'op') rows = [['Part', 'Quantity', 'Value'], ...r.probes.map((p) => ['Probe', p.label, p.value]), ...r.parts.flatMap((p) => p.rows.map(([k, v]) => [p.name, k, v]))];
+    if (ON_BOARD(this.mode)) rows = [['Part', 'Quantity', 'Value', ...(this.mode === 'phasor' ? ['Complex form'] : [])], ...r.probes.map((p) => ['Probe', p.label, p.value]), ...r.parts.flatMap((p) => p.rows.map((q) => [p.name, ...q]))];
     else if (this.mode === 'dc') rows = [[r.src.label, ...r.series.map((s) => s.label)], ...r.xs.map((x, i) => [x, ...r.series.map((s) => s.y[i])])];
     else rows = [['Frequency (Hz)', ...r.series.flatMap((s) => [`${s.label} (dB)`, `${s.label} (°)`])], ...r.freqs.map((x, i) => [x, ...r.series.flatMap((s) => [s.mag[i], s.ph[i]])])];
     const text = rows.map((row) => row.map((v) => (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(',')).join('\n');

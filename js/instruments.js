@@ -759,7 +759,7 @@ def('awg', {
     const p = el.c.props, gnd = el.n[3];
     for (let n = 1; n <= 2; n++) {
       if (!p[`out${n}`]) continue;                        // (the output relay is open)
-      const e = S.mode === 'tran' ? awgEmf(el, n, S.t, S.dt) : { v: num(p[`o${n}`], 0) * (p[`ld${n}`] === '50' && num(p[`z${n}`], 50) === 50 ? 2 : 1) + S.acx }, Z = num(p[`z${n}`], 50) > 0 ? 50 : 1e-3;
+      const e = S.mode === 'tran' ? awgEmf(el, n, S.t, S.dt) : { v: num(p[`o${n}`], 0) * (p[`ld${n}`] === '50' && num(p[`z${n}`], 50) === 50 ? 2 : 1) + (S.ach && S.ach !== n ? 0 : S.acx) }, Z = num(p[`z${n}`], 50) > 0 ? 50 : 1e-3;
       S.G(el.n[n - 1], gnd, 1 / Z); S.Isrc(gnd, el.n[n - 1], e.v / Z);
     }
     const s = S.mode === 'tran' ? awgEmf(el, 1, S.t, S.dt) : { sync: 0 };
@@ -1078,7 +1078,7 @@ class DmmPanel extends InstrPanel {
     if (on === !!this.tone) return;
     if (on) {
       try {
-        const ac = Instruments.audio || (Instruments.audio = new (window.AudioContext || window.webkitAudioContext)());
+        const ac = Sound.ctx();
         const o = ac.createOscillator(), g = ac.createGain();
         o.frequency.value = 2730; g.gain.value = 0.04;
         o.connect(g).connect(ac.destination); o.start();

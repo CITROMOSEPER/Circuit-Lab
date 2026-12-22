@@ -27,7 +27,7 @@
     sBuiltIn: 'Built-in stickers', sBuiltInNoSave: 'Stickers can’t be saved into the built-in folder. Pick another folder.',
     sBuiltInNote: 'Part of the app: always here.', sSaving: 'Choose a folder for the sticker',
     sSetup: 'Choose where your stickers live. A folder named “Circuit Lab stickers” is created there. Browsers do not allow selecting Documents itself: open it and choose or create a folder inside.',
-    bBasics: 'Basics', bPower: 'Power', bSignals: 'Signals', bLogic: 'Logic',
+    bBasics: 'Basics', bPower: 'Power', bFilters: 'Filters', bOpamps: 'Op-amps', bSignals: 'Signals', bLogic: 'Logic',
     syncBoardChanged: 'This circuit was changed on another device.', syncCancelled: 'Sign-in cancelled.', syncClose: 'Connected. You can close this window.',
     syncConnected: 'Connected to {p}. Syncing your gallery…', syncCopyName: '{t} (other device)', syncDisconnect: 'Disconnect',
     syncDisconnected: 'Disconnected from {p}. Your circuits stay on this device and in {p}.', syncDone: 'Synced {t}',

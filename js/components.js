@@ -9,9 +9,23 @@ const SYMBOLS = { iec: false, gates: 'ansi' };
 
 const VT = 0.025852;
 const GON = 1e3;          // closed-switch conductance (1 mΩ)
-const LOGIC_HIGH = 5;
-const LOGIC_TH = 2.5;
-const LOGIC_X = 0.3;       // within this of the threshold a logic level is undefined (a net nobody drives sits there)
+/* The logic levels, set for each circuit (side panel, Simulation): what a 1 is driven to, and the
+   voltage above which an input reads 1. */
+let LOGIC_HIGH = 5;
+let LOGIC_TH = 2.5;
+let LOGIC_X = 0.3;         // within this of the threshold a logic level is undefined (a net nobody drives sits there)
+const LOGIC_DEF = { high: 5 };
+/** The levels a circuit's settings ask for: { high, th } (the threshold: half the high level unless set). */
+function logicLevels(s) {
+  const high = Number.isFinite(+s?.vhigh) && +s.vhigh > 0 ? clamp(+s.vhigh, 0.1, 1000) : LOGIC_DEF.high;
+  const th = Number.isFinite(+s?.vth) && +s.vth > 0 ? clamp(+s.vth, high * 0.02, high * 0.98) : high / 2;
+  return { high, th };
+}
+function setLogicLevels(s) {
+  const { high, th } = logicLevels(s);
+  LOGIC_HIGH = high; LOGIC_TH = th;
+  LOGIC_X = Math.min(0.06 * high, 0.4 * th, 0.4 * (high - th));
+}
 const LOGIC_G = 1 / 10;  // logic output impedance 10 Ω
 
 /* ------------------------------------------------------------------ */
@@ -74,36 +88,39 @@ function pnjlim(vnew, vold, vt, vcrit) {
 }
 const exp = (x) => Math.exp(Math.min(x, 80));
 
-/* A junction with a resistance rs in series (its leads and bulk), v across both: its current and
-   di/dv. The junction's own voltage u is found from v = u + rs·i(u) (Newton, kept inside a bracket
-   that holds the answer). With rs the current never runs away: put straight across a source, the
-   part takes (v − Vf) / rs, as a real one does (until it burns out: see over in the types). */
-function junction(v, Is, nVt, vz, rs) {
-  const at = (u) => {
-    const e = Is * exp(u / nVt);
-    let i = e - Is, g = e / nVt;
-    if (vz) { const r = Is * exp(-(u + vz) / nVt); i -= r; g += r / nVt; }
-    return [i, g];
-  };
-  if (!rs || v === 0) return at(v);
-  let lo = Math.min(v, 0), hi = Math.max(v, 0);
-  // (start where the junction alone would carry v / rs: the exponential's own scale, never out on its flat clamp)
-  let u = v > 0 ? Math.min(v, nVt * Math.log1p(v / (rs * Is))) : vz ? Math.max(v, -vz - nVt * Math.log1p(-v / (rs * Is))) : v;
-  for (let k = 0; k < 200; k++) {
-    const [i, g] = at(u), f = u + rs * i - v;
-    if (f > 0) hi = u; else lo = u;
-    let un = u - f / (1 + rs * g);
-    if (!(un > lo && un < hi)) un = (lo + hi) / 2;
-    const done = Math.abs(un - u) < 1e-12 + 1e-10 * Math.abs(u);
-    u = un;
-    if (done || hi - lo < 1e-13) break;
+/* w where w + ln w = L (the Wright omega function): two steps of Newton on the logarithm from a close start. */
+function omega(L) {
+  if (L < -30) return Math.exp(L);
+  let w = L > 1.5 ? L - Math.log(L) : Math.exp(L) / (1 + Math.exp(L) * (L > -1 ? 0.6 : 1));
+  for (let k = 0; k < 6; k++) {
+    const r = L - w - Math.log(w), d = (w * r) / (1 + w) * (1 + r / (2 * (1 + w) * (1 + w)));
+    w += d;
+    if (Math.abs(d) <= 1e-13 * w) break;
   }
-  const [i, g] = at(u);
-  return [i, g / (1 + rs * g)];
+  return w;
 }
+/* A junction with a resistance rs in series (its leads and bulk), v across both: its current (JI) and
+   di/dv (JG). The junction's own voltage u solves v = u + rs·Is·(e^(u/nVt) − 1), which the omega function
+   answers at once; a Zener's breakdown is the same the other way round. With rs the current never runs
+   away: put straight across a source, the part takes (v − Vf) / rs, as a real one does (until it burns
+   out: see over in the types). */
+let JI = 0, JG = 0;
+function junctionAt(v, Is, nVt, vz, rs) {
+  if (!rs || v === 0) {
+    const e = Is * exp(v / nVt);
+    JI = e - Is; JG = e / nVt;
+    if (vz) { const r = Is * exp(-(v + vz) / nVt); JI -= r; JG += r / nVt; }
+    return;
+  }
+  const back = vz && v < 0, K = (rs * Is) / nVt, c = back ? -(v + vz) / nVt : v / nVt + K, w = omega(c + Math.log(K));
+  const e = (w * nVt) / rs, g = w / rs;                    // (the exponential's current, and its slope inside)
+  JI = back ? -e - Is : e - Is;
+  JG = g / (1 + w);
+}
+function junction(v, Is, nVt, vz, rs) { junctionAt(v, Is, nVt, vz, rs); return [JI, JG]; }
 
 function diodeI(v, Is, nVt, vz, rs) {
-  if (rs) return junction(v, Is, nVt, vz, rs)[0];
+  if (rs) { junctionAt(v, Is, nVt, vz, rs); return JI; }
   let i = Is * (exp(v / nVt) - 1);
   if (vz) i -= Is * exp(-(v + vz) / nVt);
   return i;
@@ -114,7 +131,8 @@ function diodeStamp(el, S, Is, nVt, vz, rs) {
   const [a, c] = el.n;
   let v = S.V(a) - S.V(c);
   if (rs) {
-    const [i, g0] = junction(v, Is, nVt, vz, rs), g = g0 + 1e-12;
+    junctionAt(v, Is, nVt, vz, rs);
+    const i = JI, g = JG + 1e-12;
     st.vd = v;
     S.G(a, c, g); S.Isrc(a, c, i - g * v);
     return;
@@ -154,6 +172,9 @@ function wave(shape, t, f, phaseDeg = 0, duty = 0.5) {
     default: return Math.sin(2 * Math.PI * ph);
   }
 }
+
+/** A two-ended part's currents: i in at its first end, out at the other (into the array it has). */
+const put2 = (el, i) => { const t = el.ti; if (t && t.length === 2) { t[0] = i; t[1] = -i; } else el.ti = [i, -i]; };
 
 /* Shared measurement for 2-terminal parts */
 const TWO_TERM = {
@@ -236,18 +257,23 @@ def('resistor', {
   label: (c) => fmtSI(c.props.r, 'Ω'),
   draw(g) { g.line(-2, 0, -1, 0, g.tc(0)); g.line(1, 0, 2, 0, g.tc(1)); resistorBody(g); },
   stamp(el, S) { S.G(el.n[0], el.n[1], 1 / el.c.props.r); },
-  accept(el, S) { const i = (S.V(el.n[0]) - S.V(el.n[1])) / el.c.props.r; el.ti = [i, -i]; },
+  accept(el, S) { const i = (S.V(el.n[0]) - S.V(el.n[1])) / el.c.props.r; put2(el, i); },
   ...TWO_TERM,
 });
 
+/* How much of its resistance is before a potentiometer's wiper: as far as it is turned (linear); little at
+   first and most at the end (log: 10% at the middle, as volume controls are); or the other way round (antilog). */
+const TAPERS = ['linear', 'log', 'antilog'];
+const potPart = (p) => { const x = Math.min(1, Math.max(0, +p.pos || 0)), lg = (u) => (81 ** u - 1) / 80; return p.taper === 'log' ? lg(x) : p.taper === 'antilog' ? 1 - lg(1 - x) : x; };
 def('pot', {
   name: 'Potentiometer', cat: 'Basics', prefix: 'RV', terms: [[-2, 0], [2, 0], [0, -2]], box: [-2, -2, 2, 0.6], labelOff: [0, 0.9],
   desc: 'Scroll over it to turn the wiper.',
   props: [
     { key: 'r', label: 'Resistance', unit: 'Ω', def: 10000, min: 1e-3 },
     { key: 'pos', label: 'Wiper', type: 'range', def: 0.5, min: 0, max: 1, step: 0.01 },
+    { key: 'taper', label: 'Taper', type: 'select', def: 'linear', options: TAPERS },
   ],
-  label: (c) => `${fmtSI(c.props.r, 'Ω')} · ${Math.round(c.props.pos * 100)}%`,
+  label: (c) => `${fmtSI(c.props.r, 'Ω')} · ${Math.round(c.props.pos * 100)}%${c.props.taper === 'log' ? ' · log' : c.props.taper === 'antilog' ? ' · antilog' : ''}`,
   draw(g, c) {
     g.line(-2, 0, -1, 0, g.tc(0)); g.line(1, 0, 2, 0, g.tc(1));
     resistorBody(g);
@@ -257,18 +283,19 @@ def('pot', {
   },
   wheel(c, d) { c.props.pos = Math.min(1, Math.max(0, Math.round((c.props.pos - d * 0.02) * 100) / 100)); return true; },
   stamp(el, S) {
-    const { r, pos } = el.c.props;
+    const r = el.c.props.r, pos = potPart(el.c.props);
     S.G(el.n[0], el.n[2], 1 / Math.max(r * pos, 1e-3));
     S.G(el.n[2], el.n[1], 1 / Math.max(r * (1 - pos), 1e-3));
   },
   accept(el, S) {
-    const { r, pos } = el.c.props;
+    const r = el.c.props.r, pos = potPart(el.c.props);
     const v0 = S.V(el.n[0]), v1 = S.V(el.n[1]), v2 = S.V(el.n[2]);
     const i0 = (v0 - v2) / Math.max(r * pos, 1e-3), i1 = (v1 - v2) / Math.max(r * (1 - pos), 1e-3);
     el.ti = [i0, i1, -(i0 + i1)];
   },
   paths: () => [{ pts: [[-2, 0], [2, 0]], k: 0 }, { pts: [[0, -2], [0, -1.3]], k: 2 }],
   ...TWO_TERM,
+  readout(el, S) { const r = +el.c.props.r, f = potPart(el.c.props); return [...TWO_TERM.readout.call(this, el, S), ['Left of the wiper', fmtSI(r * f, 'Ω')], ['Right of the wiper', fmtSI(r * (1 - f), 'Ω')]]; },
 });
 
 def('capacitor', {
@@ -295,7 +322,7 @@ def('capacitor', {
   accept(el, S) {
     const v = S.V(el.n[0]) - S.V(el.n[1]);
     const i = el.geq * v + el.ih;
-    el.st.v = v; el.st.i = i; el.ti = [i, -i];
+    el.st.v = v; el.st.i = i; put2(el, i);
   },
   ...TWO_TERM,
 });
@@ -324,7 +351,7 @@ def('inductor', {
   accept(el, S) {
     const v = S.V(el.n[0]) - S.V(el.n[1]);
     const i = el.geq * v + el.ih;
-    el.st.v = v; el.st.i = i; el.ti = [i, -i];
+    el.st.v = v; el.st.i = i; put2(el, i);
   },
   ...TWO_TERM,
 });
@@ -407,17 +434,17 @@ def('lamp', {
     { key: 'p', label: 'Rated power', unit: 'W', def: 5, min: 1e-6 },
   ],
   label: (c) => `${fmtSI(c.props.v, 'V')} ${fmtSI(c.props.p, 'W')}`,
+  light: (el, S) => (el.ti ? Math.min(1, Math.abs((S.V(el.n[0]) - S.V(el.n[1])) * el.ti[0]) / el.c.props.p) : 0),
   draw(g, c, el, S) {
     g.line(-2, 0, -0.9, 0, g.tc(0)); g.line(0.9, 0, 2, 0, g.tc(1));
-    let b = 0;
-    if (el && S && el.ti) { const v = S.V(el.n[0]) - S.V(el.n[1]); b = Math.min(1, Math.abs(v * el.ti[0]) / c.props.p); }
+    const b = el && S ? seen(el) : 0;
     if (b > 0.01) g.glow(0, 0, 0.9 + 1.4 * b, `255,196,64`, b);
     g.circle(0, 0, 0.9, g.fg, b > 0.01 ? `rgba(255,204,80,${0.25 + 0.75 * b})` : g.bg);
     const d = 0.62;
     g.line(-d, -d, d, d, g.fg); g.line(-d, d, d, -d, g.fg);
   },
   stamp(el, S) { const { v, p } = el.c.props; S.G(el.n[0], el.n[1], p / (v * v)); },
-  accept(el, S) { const { v, p } = el.c.props; const i = ((S.V(el.n[0]) - S.V(el.n[1])) * p) / (v * v); el.ti = [i, -i]; },
+  accept(el, S) { const { v, p } = el.c.props; const i = ((S.V(el.n[0]) - S.V(el.n[1])) * p) / (v * v); put2(el, i); },
   ...TWO_TERM,
 });
 
@@ -433,7 +460,7 @@ def('dc', {
     plus(g, 0, -0.45, 0.24, g.fg); minus(g, 0, 0.5, 0.24, g.fg);
   },
   stamp(el, S) { S.VS(el.vrow, el.n[0], el.n[1], el.c.props.v); },
-  accept(el, S) { const i = S.I(el.vrow); el.ti = [i, -i]; },
+  accept(el, S) { const i = S.I(el.vrow); put2(el, i); },
   ...TWO_TERM,
 });
 
@@ -458,7 +485,35 @@ def('ac', {
   },
   value(c, t) { const p = c.props; return p.offset + p.amp * wave(p.wave, t, p.f, p.phase, p.duty ?? 0.5); },
   stamp(el, S) { S.VS(el.vrow, el.n[0], el.n[1], S.mode === 'tran' ? this.value(el.c, S.t) : el.c.props.offset + S.acx); },
-  accept(el, S) { const i = S.I(el.vrow); el.ti = [i, -i]; },
+  accept(el, S) { const i = S.I(el.vrow); put2(el, i); },
+  acSource: true,
+  ...TWO_TERM,
+});
+
+def('iac', {
+  name: 'AC Current Source', cat: 'Sources', prefix: 'I', terms: VERT, box: [-1, -2, 1, 2], labelOff: [1.3, 0],
+  desc: 'Sine, square, triangle, sawtooth or pulse current source: while its current is positive, it comes out of the top terminal.',
+  props: [
+    { key: 'wave', label: 'Waveform', type: 'select', def: 'sine', options: ['sine', 'square', 'triangle', 'sawtooth', 'pulse'] },
+    { key: 'amp', label: 'Amplitude', unit: 'A', def: 0.01 },
+    { key: 'f', label: 'Frequency', unit: 'Hz', def: 50, min: 1e-6 },
+    { key: 'offset', label: 'DC offset', unit: 'A', def: 0 },
+    { key: 'phase', label: 'Phase', unit: '°', def: 0 },
+    { key: 'duty', label: 'Duty cycle', type: 'range', def: 0.5, min: 0.01, max: 0.99, step: 0.01, when: (p) => p.wave === 'square' || p.wave === 'pulse' },
+  ],
+  label: (c) => `${fmtSI(c.props.amp, 'A')} ${fmtSI(c.props.f, 'Hz')}`,
+  draw(g, c) {
+    sourceCircle(g);
+    const w = c.props.wave, pts = [];
+    for (let i = 0; i <= 24; i++) { const t = i / 24; pts.push([-0.68 + 0.8 * t, -0.34 * wave(w === 'pulse' ? 'square' : w, t, 1, 0, c.props.duty ?? 0.5)]); }
+    g.poly(pts, g.fg);
+    g.line(0.48, 0.5, 0.48, -0.2, g.fg);
+    arrowHead(g, 0.48, -0.55, -Math.PI / 2, g.fg, 0.32);
+  },
+  /** the current out of its first terminal (as the function generator's voltage) */
+  now(el, S) { return S.mode === 'tran' ? TYPES.ac.value(el.c, S.t) : +el.c.props.offset + S.acx; },
+  stamp(el, S) { S.Isrc(el.n[1], el.n[0], this.now(el, S)); },
+  accept(el, S) { const i = this.now(el, S); el.ti = [-i, i]; },
   acSource: true,
   ...TWO_TERM,
 });
@@ -510,7 +565,7 @@ def('switch', {
   },
   interact(c, phase) { if (phase === 'click') { c.props.closed = !c.props.closed; return true; } return false; },
   stamp(el, S) { if (el.c.props.closed) S.G(el.n[0], el.n[1], GON); },
-  accept(el, S) { const i = el.c.props.closed ? (S.V(el.n[0]) - S.V(el.n[1])) * GON : 0; el.ti = [i, -i]; },
+  accept(el, S) { const i = el.c.props.closed ? (S.V(el.n[0]) - S.V(el.n[1])) * GON : 0; put2(el, i); },
   ...TWO_TERM,
 });
 
@@ -557,7 +612,7 @@ function pushButton(nc) {
       return false;
     },
     stamp(el, S) { if (!!el.c._pressed !== !!el.c.props.nc) S.G(el.n[0], el.n[1], GON); },
-    accept(el, S) { const i = !!el.c._pressed !== !!el.c.props.nc ? (S.V(el.n[0]) - S.V(el.n[1])) * GON : 0; el.ti = [i, -i]; },
+    accept(el, S) { const i = !!el.c._pressed !== !!el.c.props.nc ? (S.V(el.n[0]) - S.V(el.n[1])) * GON : 0; put2(el, i); },
     ...TWO_TERM,
   };
 }
@@ -600,7 +655,7 @@ def('diode', {
   draw(g) { diodeSymbol(g); g.line(0.6, -0.7, 0.6, 0.7, g.fg); },
   init(el) { el.st.vd = 0; },
   stamp(el, S) { diodeStamp(el, S, el.c.props.is, el.c.props.n * VT, 0, DIODE_RS); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), el.c.props.is, el.c.props.n * VT, 0, DIODE_RS); el.ti = [i, -i]; },
+  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), el.c.props.is, el.c.props.n * VT, 0, DIODE_RS); put2(el, i); },
   over: (el) => Math.abs(el.ti?.[0] || 0) > DIODE_IMAX,
   ...TWO_TERM,
 });
@@ -612,7 +667,7 @@ def('zener', {
   draw(g) { diodeSymbol(g); g.poly([[0.32, -0.88], [0.6, -0.7], [0.6, 0.7], [0.88, 0.88]], g.fg); },
   init(el) { el.st.vd = 0; },
   stamp(el, S) { diodeStamp(el, S, 1e-14, VT, el.c.props.vz, DIODE_RS); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), 1e-14, VT, el.c.props.vz, DIODE_RS); el.ti = [i, -i]; el.st.p = Math.abs(i * (S.V(el.n[0]) - S.V(el.n[1]))); },
+  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), 1e-14, VT, el.c.props.vz, DIODE_RS); put2(el, i); el.st.p = Math.abs(i * (S.V(el.n[0]) - S.V(el.n[1]))); },
   over: (el) => (el.st.p || 0) > ZENER_PMAX,
   ...TWO_TERM,
 });
@@ -622,6 +677,10 @@ def('zener', {
    over 1 W. An LED's Vf is its whole voltage at 10 mA, rs included. */
 const DIODE_RS = 0.05, LED_RS = 10, LED_IMAX = 0.03, DIODE_IMAX = 1, ZENER_PMAX = 1;
 const ledIs = (vf) => 0.01 / Math.exp((Math.max(vf - 0.01 * LED_RS, 0.2)) / (2 * VT));
+/* How bright a light looks: the simulator averages what each part gives off (its light(), one number or
+   one for each of its LEDs) over what the eye blurs together (st.lum, js/sim.js), so an LED driven with
+   PWM shines steadily instead of flashing with the screen. */
+const seen = (el, j) => { const l = el?.st?.lum; return (j === undefined ? l : l?.[j]) || 0; };
 const LED_COLORS = { red: '255,59,48', orange: '255,149,0', yellow: '255,214,10', green: '52,199,89', blue: '10,132,255', white: '255,255,255', purple: '191,90,242' };
 def('led', {
   name: 'LED', cat: 'Semiconductors', key: 'e', prefix: 'D', terms: TWO, box: [-2, -1.5, 2, 0.8], labelOff: [0, 1], nonlinear: true,
@@ -631,9 +690,10 @@ def('led', {
     { key: 'vf', label: 'Forward voltage @10 mA', unit: 'V', def: 2, min: 0.5 },
   ],
   label: (c) => fmtSI(c.props.vf, 'V'),
+  light: (el) => Math.min(1, Math.max(0, el.ti?.[0] || 0) / 0.02),
   draw(g, c, el) {
     const rgb = LED_COLORS[c.props.color] || LED_COLORS.red;
-    const b = el && el.ti ? Math.min(1, Math.max(0, el.ti[0]) / 0.02) : 0;
+    const b = seen(el);
     if (b > 0.02) g.glow(0, 0, 1.2 + 1.8 * b, rgb, b);
     diodeSymbol(g, b > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * b})` : g.bg);
     g.line(0.6, -0.7, 0.6, 0.7, g.fg);
@@ -646,7 +706,7 @@ def('led', {
   isOf: (c) => ledIs(+c.props.vf),
   init(el) { el.st.vd = 0; },
   stamp(el, S) { diodeStamp(el, S, this.isOf(el.c), 2 * VT, 0, LED_RS); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), this.isOf(el.c), 2 * VT, 0, LED_RS); el.ti = [i, -i]; },
+  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), this.isOf(el.c), 2 * VT, 0, LED_RS); put2(el, i); },
   over: (el) => (el.ti?.[0] || 0) > LED_IMAX,
   ...TWO_TERM,
 });
@@ -818,12 +878,26 @@ def('opamp', {
   },
   stamp(el, S) {
     const [nm, np, no] = el.n, r = el.vrow;
+    /* The input difference this Newton pass works at. The op-amp is linear only within microvolts, so a
+       plain Newton step leaps from one rail to the other and back for ever (an integrator leaving
+       saturation). So the answer is kept in a bracket: where the circuit asked for more than was tried
+       the answer lies above it, where for less, below; a step that would leave the bracket goes to its
+       middle instead (on a scale that is fine near the linear region and coarse far from it). */
+    const st = el.st, p = el.c.props;
     let vd = S.V(np) - S.V(nm);
-    // keep Newton steps sane in the high-gain region
-    const old = el.st.vd ?? 0;
-    const lim = 20 / el.c.props.gain + 0.05;
-    if (Math.abs(vd - old) > lim && S.iter > 0) { vd = old + Math.sign(vd - old) * lim; S.limited = true; }
-    el.st.vd = vd;
+    if (S.iter === 0 || S.mode === 'ac') { st.lo = -Infinity; st.hi = Infinity; st.same = 0; }
+    else {
+      const half = Math.max((p.vmax - p.vmin) / 2, 1e-3), w = half / p.gain, c0 = (p.vmax + p.vmin) / 2 / p.gain, used = st.vd ?? 0, tol = 1e-3 * w;
+      if (vd > used) st.lo = Math.max(st.lo, used); else if (vd < used) st.hi = Math.min(st.hi, used);
+      if (st.hi - st.lo < tol) { st.lo = -Infinity; st.hi = Infinity; }      // (the rest of the circuit moved meanwhile: start over)
+      const u = (x) => Math.asinh((x - c0) / w), lo = Number.isFinite(st.lo) ? u(st.lo) : null, hi = Number.isFinite(st.hi) ? u(st.hi) : null;
+      if ((lo !== null && hi !== null) && (vd <= st.lo || vd >= st.hi || (++st.same % 4 === 0 && Math.abs(vd - used) > tol))) {
+        const m = c0 + w * Math.sinh((lo + hi) / 2);
+        if (Math.abs(m - vd) > tol) S.limited = true;
+        vd = m;
+      }
+    }
+    st.vd = vd;
     const [fv, fp] = this.f(el.c, vd);
     if (no > 0) { S.M(no - 1, r, 1); S.M(r, no - 1, 1); }
     if (np > 0) S.M(r, np - 1, -fp);
@@ -1030,7 +1104,7 @@ def('ammeter', {
     g.text('A', 0, 0.02, { size: 1, weight: 600 });
   },
   stamp(el, S) { S.VS(el.vrow, el.n[0], el.n[1], 0); },
-  accept(el, S) { const i = S.I(el.vrow); el.ti = [i, -i]; },
+  accept(el, S) { const i = S.I(el.vrow); put2(el, i); },
   ...TWO_TERM,
 });
 

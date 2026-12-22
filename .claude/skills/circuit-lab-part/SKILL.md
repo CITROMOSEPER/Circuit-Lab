@@ -120,6 +120,7 @@ current ones):
     dc          2 terminals; values: v [V]
     ac          2 terminals; values: amp [V], f [Hz], offset [V], phase [°]
     isrc        2 terminals; values: i [A]
+    iac         2 terminals; values: amp [A], f [Hz], offset [A], phase [°]
     rail        1 terminal; values: v [V]
     vcvs vccs ccvs cccs   4 terminals (+, −, C+, C−); values: gain [V/V, S, Ω, A/A]
     switch      2 terminals
@@ -147,11 +148,12 @@ current ones):
     not buf     2 terminals (A, Y)
     and nand or nor xor xnor   3 terminals (A, B, Y)
     tribuf triinv   3 terminals (A, EN, Y)
-    dff         4 terminals (D, CLK, Q, Q̅)
-    srff        5 terminals (S, CLK, R, Q, Q̅)
-    srlatch     4 terminals (S̅, R̅, Q, Q̅)
-    tff         4 terminals (T, CLK, Q, Q̅)
-    jkff        5 terminals (J, CLK, K, Q, Q̅)
+    dff         5 terminals (D, CLK, Q, Q̅, CLR)      CLR may be left out, in all of these
+    srff        6 terminals (S, CLK, R, Q, Q̅, CLR)
+    srlatchh    5 terminals (S, R, Q, Q̅, CLR)
+    srlatch     5 terminals (S̅, R̅, Q, Q̅, CLR)
+    tff         5 terminals (T, CLK, Q, Q̅, CLR)
+    jkff        6 terminals (J, CLK, K, Q, Q̅, CLR)
     clock       1 terminal; values: f [Hz]
     voltmeter   2 terminals
     ammeter     2 terminals
@@ -163,8 +165,10 @@ Lines `target = formula`. A pin name read in a formula is true when its voltage
 is above the threshold. Assigning to a pin drives it: true gives `high`, false
 gives `low`, `z` leaves it undriven (tri-state). Any other name is a value the
 part remembers between steps (a counter, a latch…). Special names, which may
-be set first: `high` (default 5), `low` (default 0), `threshold` (default
-high / 2), `rout` the output resistance (default 10 Ω).
+be set first: `high` (default: the circuit's logic high level, 5 unless changed),
+`low` (default 0), `threshold` (default: half way between `low` and `high` when
+`high` is set, else the circuit's threshold), `rout` the output resistance
+(default 10 Ω).
 
     high = V(VCC)
     low = V(GND)

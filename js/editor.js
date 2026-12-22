@@ -493,7 +493,7 @@ class Editor {
     clearTimeout(this.holdT); clearTimeout(this.adjustT);
     const d = this.drag;
     if (!d) return;
-    if (d.kind === 'move' && d.moved) { this.res.x.set(0); this.res.y.set(0); if (d.ends?.some((o) => o.extra?.length)) { this.mergeBends(d); this.app.cleanupWires(); } this.app.commit(); }
+    if (d.kind === 'move' && d.moved) { this.res.x.set(0); this.res.y.set(0); if (d.tied) this.app.cleanupWires(); this.app.commit(); }
     if (d.kind === 'endpoint') { this.app.cleanupWires(); this.app.commit(); }
     if (d.kind === 'resize') this.app.commit();
     if (d.holding) Live.release();
@@ -570,7 +570,7 @@ class Editor {
     if (!d.moved && d.sx !== undefined && Math.hypot(sx - d.sx, sy - d.sy) > thresh) {
       d.moved = true;
       clearTimeout(this.holdT); clearTimeout(this.adjustT);
-      if (d.kind === 'move') this.beginMove(d);
+      if (d.kind === 'move') { d.detach = !!e.altKey; this.beginMove(d); }
       else if (!this.holdFor(d)) return;
       if (!this.drag) return;                    // (someone else is working on it)
     }
@@ -582,6 +582,7 @@ class Editor {
           d.ox += l[0] - sx; d.oy += l[1] - sy;          // a glitch: re-anchor, don't jump
         }
         this.ox = d.ox + sx - d.sx; this.oy = d.oy + sy - d.sy;
+        this.shakeWatch(d, sx, sy);
         d.hist.push([sx, sy, e.timeStamp]);
         if (d.hist.length > 8) d.hist.shift();
         this.app.viewChanged?.();
@@ -607,13 +608,13 @@ class Editor {
       case 'endpoint': {
         const t = this.hitTerminal(wx, wy, d.touch);
         const [x, y] = t ? [t.x, t.y] : clampPoint(this.app.circuit.board, Math.round(wx), Math.round(wy));
-        if (d.end === 1) { d.w.x1 = x; d.w.y1 = y; } else { d.w.x2 = x; d.w.y2 = y; }
+        this.dragEnd(d, x, y);
         this.app.live();
         break;
       }
       case 'move': {
         if (!d.moved) break;
-        const rx = wx - d.wx, ry = wy - d.wy;
+        const rx = d.axis === 'h' ? 0 : wx - d.wx, ry = d.axis === 'v' ? 0 : wy - d.wy;
         let dx = Math.round(rx / d.snap) * d.snap, dy = Math.round(ry / d.snap) * d.snap;
         [dx, dy] = clampMove(this.app.circuit.board, d.box, dx, dy);
         if (dx !== d.dx || dy !== d.dy) {
@@ -621,8 +622,9 @@ class Editor {
           this.applyMove(d, dx, dy);
           this.app.live();
         }
-        // 1:1 tracking: the residual sub-grid offset follows the pointer exactly
-        const cl = confined(this.app.circuit.board);
+        // 1:1 tracking: the residual sub-grid offset follows the pointer exactly (with wires attached, it
+        // goes by whole steps: the wires stay on the grid and at right angles)
+        const cl = confined(this.app.circuit.board) || d.tied;
         this.res.x.set(cl ? 0 : clamp(rx - dx, -0.5, 0.5)); this.res.y.set(cl ? 0 : clamp(ry - dy, -0.5, 0.5));
         Live.moveHeld(dx + this.res.x.value, dy + this.res.y.value);     // (the others see it glide along)
         break;
@@ -649,6 +651,18 @@ class Editor {
         break;
       }
     }
+  }
+
+  /* The board shaken: pulled quickly to and fro (five turns in a second, each after 40 px or more). */
+  shakeWatch(d, sx, sy) {
+    const s = d.shake ||= { x: { far: sx, dir: 0 }, y: { far: sy, dir: 0 }, turns: [] }, now = performance.now();
+    for (const [a, v] of [[s.x, sx], [s.y, sy]]) {
+      const by = v - a.far;
+      if (!a.dir || Math.sign(by) === a.dir) { if (a.dir || Math.abs(by) > 40) { a.dir = Math.sign(by) || a.dir; a.far = v; } continue; }
+      if (Math.abs(by) > 40) { a.dir = -a.dir; a.far = v; s.turns.push(now); }
+    }
+    s.turns = s.turns.filter((t) => now - t < 1000);
+    if (s.turns.length >= 5) { s.turns = []; this.app.shaken(); }
   }
 
   onUp(e, cancelled) {
@@ -802,7 +816,7 @@ class Editor {
         if (tapped && d.held) { const [wx, wy] = this.toWorld(d.sx, d.sy); this.app.contextMenu(e.clientX, e.clientY, this.hitAt(wx, wy, true)); return; }
         if (d.moved) {
           this.res.x.to(0); this.res.y.to(0);
-          if (d.ends?.some((o) => o.extra?.length)) { this.mergeBends(d); this.app.cleanupWires(); }   // (routed wires tidied: one per straight run)
+          if (d.tied || d.wires?.length) this.app.cleanupWires();          // (one wire per straight run)
           this.app.commit();
         } else {
           if (t.type && TYPES[t.type].interactive) {
@@ -870,9 +884,10 @@ class Editor {
       px = Math.round((Math.min(...xs) + Math.max(...xs)) / 2); py = Math.round((Math.min(...ys) + Math.max(...ys)) / 2);
     }
     const r = (x, y) => [px - (y - py), py + (x - px)];
+    if (d.turns) d.turns.push([px, py]);
+    d.axis = null;
     for (const o of d.comps) { [o.x, o.y] = r(o.x, o.y); o.c.rot = (o.c.rot + 1) & 3; }
     for (const o of d.wires) { [o.x1, o.y1] = r(o.x1, o.y1); [o.x2, o.y2] = r(o.x2, o.y2); }
-    for (const o of d.ends) { if (o.a) [o.x1, o.y1] = r(o.x1, o.y1); if (o.b) [o.x2, o.y2] = r(o.x2, o.y2); }
     d.box = this.boundsOfMove(d);
     this.applyMove(d, d.dx, d.dy);
     this.app.live();
@@ -910,7 +925,7 @@ class Editor {
     this.hover = h;
     let cur = 'default';
     if (this.tool === 'laser') cur = 'none';                 // the laser's dot is the pointer
-    else if (this.placing) cur = 'copy';
+    else if (this.placing) cur = 'default';                  // (the part itself follows the pointer)
     else if (this.tool === 'hand') cur = 'grab';
     else if (this.hitHandle(this.mouse.sx, this.mouse.sy, pen)) cur = 'nwse-resize';
     else if (this.tool === 'wire' || h?.kind === 'term') cur = 'crosshair';
@@ -926,7 +941,7 @@ class Editor {
     const d = TYPES[type];
     this.app.setTool('select');
     this.placing = { type, x: 0, y: 0, rot: d.defRot || 0, flip: false, props: defaultProps(type) };
-    this.cv.style.cursor = 'copy';
+    this.cv.style.cursor = 'default';
     this.dirty = true;
   }
   startPlacingSticker(st) {
@@ -937,7 +952,7 @@ class Editor {
     for (const w of data.wires || []) { x1 = Math.min(x1, w.x1, w.x2); y1 = Math.min(y1, w.y1, w.y2); x2 = Math.max(x2, w.x1, w.x2); y2 = Math.max(y2, w.y1, w.y2); }
     if (!Number.isFinite(x1)) return;
     this.placing = { sticker: st, data, cx: Math.round((x1 + x2) / 2), cy: Math.round((y1 + y2) / 2), box: [x1, y1, x2, y2], x: 0, y: 0 };
-    this.cv.style.cursor = 'copy';
+    this.cv.style.cursor = 'default';
     this.dirty = true;
   }
   ghostTo(wx, wy) {
@@ -962,8 +977,13 @@ class Editor {
     const r = this.cv.getBoundingClientRect();
     const [wx, wy] = this.toWorld(cx - r.left, cy - r.top);
     this.mouse.sx = cx - r.left; this.mouse.sy = cy - r.top;
-    this.mouse.inside = document.elementFromPoint(cx, cy) === this.cv;
+    this.mouse.inside = this.overBoard(cx, cy);
     this.ghostTo(wx, wy);
+  }
+  /** Is this point of the screen the board: the canvas, or something that only floats over it (a message)? */
+  overBoard(cx, cy) {
+    const o = document.elementFromPoint(cx, cy);
+    return o === this.cv || !!o?.closest('#toast, #sel-bar, #banner, .laser');
   }
   dropAt(cx, cy) {
     this.ghostAt(cx, cy);
@@ -1031,6 +1051,8 @@ class Editor {
     const d = this.drag?.kind === 'wire' ? this.drag : this.route;
     if (!d || !d.dir) return;
     const joint = this.isJoint(d.x1, d.y1);
+    // Paused on the middle of a wire it is only crossing: no corner there, it would join it.
+    if (joint && this.app.circuit.wires.some((w) => pointOnWire(w, d.x1, d.y1))) return;
     this.app.addWires(this.wireSegs(d));
     try { navigator.vibrate?.(10); } catch { /* ignore */ }
     this.cornerPulse = { x: d.x1, y: d.y1, t: performance.now() };
@@ -1039,12 +1061,26 @@ class Editor {
     this.dirty = true;
   }
 
+  /* The wire under way as pieces: an L (its first piece the way it set out). Its corner is nobody's
+     choice, so when it would land on another wire or a pin (and join it), the L goes the other way
+     round, or as a Z. */
   wireSegs(d) {
-    const { x0, y0, x1, y1 } = d;
-    const mid = d.dir === 'h' ? [x1, y0] : [x0, y1];
+    const { x0, y0, x1, y1 } = d, h = d.dir === 'h';
+    const a = [x1, y0], b = [x0, y1], first = h ? a : b, second = h ? b : a;
+    let pts = [[x0, y0], first, [x1, y1]];
+    if (x0 !== x1 && y0 !== y1 && this.isJoint(...first)) {
+      if (!this.isJoint(...second)) pts = [[x0, y0], second, [x1, y1]];
+      else {
+        const lo = h ? Math.min(x0, x1) : Math.min(y0, y1), hi = h ? Math.max(x0, x1) : Math.max(y0, y1), mid = Math.round((lo + hi) / 2);
+        for (let o = 0; o < hi - lo; o++) for (const v of [mid + o, mid - o]) {
+          if (v <= lo || v >= hi || pts.length > 3) continue;
+          const p = h ? [v, y0] : [x0, v], q = h ? [v, y1] : [x1, v];
+          if (!this.isJoint(...p) && !this.isJoint(...q)) pts = [[x0, y0], p, q, [x1, y1]];
+        }
+      }
+    }
     const segs = [];
-    if (mid[0] !== x0 || mid[1] !== y0) segs.push([x0, y0, mid[0], mid[1]]);
-    if (mid[0] !== x1 || mid[1] !== y1) segs.push([mid[0], mid[1], x1, y1]);
+    for (let i = 0; i + 1 < pts.length; i++) if (pts[i][0] !== pts[i + 1][0] || pts[i][1] !== pts[i + 1][1]) segs.push([...pts[i], ...pts[i + 1]]);
     return segs;
   }
 
@@ -1054,46 +1090,47 @@ class Editor {
     const comps = circ.components.filter((c) => this.sel.has(c.id));
     const wires = circ.wires.filter((w) => this.sel.has(w.id));
     const pics = (circ.pictures || []).filter((p) => this.sel.has(p.id));
-    const pts = new Set();
-    for (const c of comps) for (const [x, y] of termPos(c)) pts.add(x + ',' + y);
-    for (const w of wires) { pts.add(w.x1 + ',' + w.y1); pts.add(w.x2 + ',' + w.y2); }
-    const ends = [];
-    for (const w of circ.wires) {
-      if (this.sel.has(w.id)) continue;
-      const a = pts.has(w.x1 + ',' + w.y1), b = pts.has(w.x2 + ',' + w.y2);
-      if (a || b) ends.push({ w, a, b, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 });
-    }
-    /* A straight wire with one end on what moves is routed, not tilted (routeEnd): it goes on the way it
-       went (dir). Its fixed end is a plain bend when nothing but one other wire, across it, ends there. */
-    const pinAt = new Set();
-    for (const c of circ.components) if (!this.sel.has(c.id)) for (const [x, y] of termPos(c)) pinAt.add(x + ',' + y);
-    for (const o of ends) {
-      if (o.a === o.b) continue;
-      const h = o.y1 === o.y2, v = o.x1 === o.x2;
-      if (h === v) continue;                                   // (tilted already, or no length)
-      o.dir = h ? 'h' : 'v'; o.extra = [];
-      const [fx, fy] = o.a ? [o.x2, o.y2] : [o.x1, o.y1], k = fx + ',' + fy;
-      const others = circ.wires.filter((q) => q !== o.w && ((q.x1 === fx && q.y1 === fy) || (q.x2 === fx && q.y2 === fy)));
-      o.bend = !pinAt.has(k) && others.length === 1 && !this.sel.has(others[0].id) && (h ? others[0].x1 === others[0].x2 : others[0].y1 === others[0].y2);
-      if (o.bend) o.other = others[0];
-    }
-    d.comps = comps.map((c) => ({ c, x: c.x, y: c.y }));
+    // The wires that touch what moves come along (js/route.js); with Alt held, they stay where they are.
+    d.plan = planMove(circ, d.detach ? new Set() : this.sel);
+    if (d.detach) { d.plan.comps = comps; d.plan.wires = wires; }
+    d.comps = comps.map((c) => ({ c, x: c.x, y: c.y, rot: c.rot }));
     d.wires = wires.map((w) => ({ w, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }));
     d.pics = pics.map((p) => ({ p, x: p.x, y: p.y }));
-    d.ends = ends;
+    d.turns = [];                                              // the quarter turns made on the way: each about its own point
+    d.extra = [];                                              // the wires the route needs besides those there are
+    d.tied = !!(d.plan.ends.length || d.plan.leads.length || d.plan.carry.length);
+    // One wire on its own, held at an end: it moves across, not along itself.
+    d.axis = !comps.length && !pics.length && wires.length === 1 && d.tied ? wireDir(wires[0]) : null;
     d.dx = 0; d.dy = 0;
     d.snap = !comps.length && !wires.length ? 0.25 : 1;
     d.box = this.boundsOfMove(d);
     // On a live circuit what moves is mine until I let go: nobody else can take it meanwhile.
-    if (!Live.holdMove([...comps, ...wires, ...pics].map((o) => o.id), ends.map((o) => o.w.id))) {
+    const ends = [...d.plan.touched];
+    if (!Live.holdMove([...comps, ...wires, ...pics].map((o) => o.id), ends)) {
       this.drag = null;
       this.app.toast('Someone else is working on that');
       return;
     }
     d.holding = true;
-    this.moving = { comps: new Set(comps.map((c) => c.id)), wires: new Set(wires.map((w) => w.id)), pics: new Set(pics.map((p) => p.id)), ends: new Map(ends.map((o) => [o.w.id, o])) };
+    this.moving = { comps: new Set(comps.map((c) => c.id)), wires: new Set(wires.map((w) => w.id)), pics: new Set(pics.map((p) => p.id)) };
   }
 
+  /* A wire's end pulled about: the wire stays at right angles, with a corner when it needs one. */
+  dragEnd(d, x, y) {
+    const w = d.w, wires = this.app.circuit.wires;
+    if (!d.from) d.from = { F: d.end === 1 ? [w.x2, w.y2] : [w.x1, w.y1], dir: wireDir(w) || 'h' };
+    const { F, dir } = d.from;
+    for (const o of d.pieces || []) { const j = wires.indexOf(o); if (j >= 0) wires.splice(j, 1); }
+    d.pieces = [];
+    // (this wire is not in its own way)
+    const i = wires.indexOf(w); wires.splice(i, 1);
+    const segs = this.wireSegs({ x0: F[0], y0: F[1], x1: x, y1: y, dir });
+    wires.splice(i, 0, w);
+    const last = segs.pop() || [...F, ...F];
+    if (d.end === 1) [w.x1, w.y1, w.x2, w.y2] = [last[2], last[3], last[0], last[1]]; else [w.x1, w.y1, w.x2, w.y2] = last;
+    d.pieces = segs.map((s) => ({ id: uid(), x1: s[0], y1: s[1], x2: s[2], y2: s[3] }));
+    wires.push(...d.pieces);
+  }
   boundsOfMove(d) {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     for (const o of d.comps) { const b = worldBox({ ...o.c, x: o.x, y: o.y }); x1 = Math.min(x1, b[0]); y1 = Math.min(y1, b[1]); x2 = Math.max(x2, b[2]); y2 = Math.max(y2, b[3]); }
@@ -1106,72 +1143,22 @@ class Editor {
     for (const o of d.comps) { o.c.x = o.x + dx; o.c.y = o.y + dy; }
     for (const o of d.wires) { o.w.x1 = o.x1 + dx; o.w.y1 = o.y1 + dy; o.w.x2 = o.x2 + dx; o.w.y2 = o.y2 + dy; }
     for (const o of d.pics || []) { o.p.x = o.x + dx; o.p.y = o.y + dy; }
-    for (const o of d.ends) {
-      if (o.dir) { this.routeEnd(o, dx, dy); continue; }
-      if (o.a) { o.w.x1 = o.x1 + dx; o.w.y1 = o.y1 + dy; }
-      if (o.b) { o.w.x2 = o.x2 + dx; o.w.y2 = o.y2 + dy; }
-    }
+    this.setRoutes(d, dx, dy);
   }
-  /* A straight wire whose one end moves, kept to right angles: in line, it just stretches; else from
-     its fixed end it goes on its way to half way, across, and on into where its end now is (a Z); from a
-     plain bend it goes across first, on along the wire there (an L). The wire itself is the piece at
-     the moving end; the pieces before it are wires of their own (o.extra), made and taken away as the
-     route needs them. */
-  /** At the end of a move: an L's first piece runs along the wire at its bend, so the two become one
-      (that wire grows, or shrinks back) — no piece doubling back over it. */
-  mergeBends(d) {
-    const wires = this.app.circuit.wires;
-    for (const o of d.ends || []) {
-      if (!o.bend || o.extra?.length !== 1) continue;
-      const L = o.extra[0], Q = o.other, [fx, fy] = o.a ? [o.x2, o.y2] : [o.x1, o.y1];
-      if (Q.x1 === fx && Q.y1 === fy) { Q.x1 = L.x2; Q.y1 = L.y2; } else if (Q.x2 === fx && Q.y2 === fy) { Q.x2 = L.x2; Q.y2 = L.y2; } else continue;
-      const i = wires.indexOf(L); if (i >= 0) wires.splice(i, 1);
-      if (Q.x1 === Q.x2 && Q.y1 === Q.y2) { const j = wires.indexOf(Q); if (j >= 0) wires.splice(j, 1); o.other = null; }   // (shrunk to nothing)
-      o.extra = [];
+  /** The wires that follow, as they are with the move at (dx, dy). */
+  setRoutes(d, dx, dy) {
+    if (!d.tied) return;
+    let pos = null;
+    if (d.turns.length) {
+      const pt = ([x, y]) => { for (const [px, py] of d.turns) [x, y] = [px - (y - py), py + (x - px)]; return [x + dx, y + dy]; };
+      pos = { pt, seg: (s) => [...pt([s[0], s[1]]), ...pt([s[2], s[3]])], comp: (c) => c };
     }
-    // A routed wire and one going on in the same line from a plain point (no pin, no other wire) become one.
-    const pins = new Set();
-    for (const c of this.app.circuit.components) for (const [x, y] of termPos(c)) pins.add(x + ',' + y);
-    const straight = (w) => w.x1 === w.x2 || w.y1 === w.y2, sameLine = (p, q) => (p.x1 === p.x2 && q.x1 === q.x2 && p.x1 === q.x1) || (p.y1 === p.y2 && q.y1 === q.y2 && p.y1 === q.y1);
-    for (const o of d.ends || []) {
-      if (!o.dir) continue;
-      for (const w of [o.w, ...(o.other ? [o.other] : [])]) {
-        for (let guard = 0; guard < 8 && wires.includes(w) && straight(w); guard++) {
-          let joined = false;
-          for (const e of [1, 2]) {
-            const ex = e === 1 ? w.x1 : w.x2, ey = e === 1 ? w.y1 : w.y2;
-            if (pins.has(ex + ',' + ey)) continue;
-            const at = wires.filter((q) => q !== w && ((q.x1 === ex && q.y1 === ey) || (q.x2 === ex && q.y2 === ey)));
-            const through = wires.some((q) => q !== w && !at.includes(q) && pointOnWire(q, ex, ey));
-            if (at.length !== 1 || through || !sameLine(w, at[0])) continue;
-            const q = at[0], [fx, fy] = q.x1 === ex && q.y1 === ey ? [q.x2, q.y2] : [q.x1, q.y1];
-            if (e === 1) { w.x1 = fx; w.y1 = fy; } else { w.x2 = fx; w.y2 = fy; }
-            wires.splice(wires.indexOf(q), 1);
-            joined = true;
-            break;
-          }
-          if (!joined) break;
-        }
-      }
-    }
-  }
-  routeEnd(o, dx, dy) {
-    const F = o.a ? [o.x2, o.y2] : [o.x1, o.y1], M0 = o.a ? [o.x1, o.y1] : [o.x2, o.y2], M = [M0[0] + dx, M0[1] + dy];
-    let pts;
-    if (M[0] === F[0] || M[1] === F[1]) pts = [F, M];
-    else if (o.dir === 'h') {
-      const mx = Math.round((F[0] + M[0]) / 2);
-      pts = o.bend || mx === F[0] ? [F, [F[0], M[1]], M] : mx === M[0] ? [F, [M[0], F[1]], M] : [F, [mx, F[1]], [mx, M[1]], M];
-    } else {
-      const my = Math.round((F[1] + M[1]) / 2);
-      pts = o.bend || my === F[1] ? [F, [M[0], F[1]], M] : my === M[1] ? [F, [F[0], M[1]], M] : [F, [F[0], my], [M[0], my], M];
-    }
-    const n = pts.length, P = pts[n - 2], wires = this.app.circuit.wires;
-    if (o.a) { o.w.x1 = M[0]; o.w.y1 = M[1]; o.w.x2 = P[0]; o.w.y2 = P[1]; }
-    else { o.w.x1 = P[0]; o.w.y1 = P[1]; o.w.x2 = M[0]; o.w.y2 = M[1]; }
-    while (o.extra.length > n - 2) { const w = o.extra.pop(), i = wires.indexOf(w); if (i >= 0) wires.splice(i, 1); }
-    while (o.extra.length < n - 2) { const w = { id: uid(), x1: 0, y1: 0, x2: 0, y2: 0 }; o.extra.push(w); wires.push(w); }
-    o.extra.forEach((w, i) => { [w.x1, w.y1] = pts[i]; [w.x2, w.y2] = pts[i + 1]; });
+    const r = routeMove(d.plan, dx, dy, pos), wires = this.app.circuit.wires;
+    for (const [w, s] of r.set) [w.x1, w.y1, w.x2, w.y2] = s;
+    for (const [w, s] of d.plan.orig) if (!r.set.has(w) && d.plan.touched.has(w.id)) [w.x1, w.y1, w.x2, w.y2] = s;
+    while (d.extra.length > r.add.length) { const w = d.extra.pop(), i = wires.indexOf(w); if (i >= 0) wires.splice(i, 1); }
+    while (d.extra.length < r.add.length) { const w = { id: uid(), x1: 0, y1: 0, x2: 0, y2: 0 }; d.extra.push(w); wires.push(w); }
+    d.extra.forEach((w, i) => { [w.x1, w.y1, w.x2, w.y2] = r.add[i]; });
   }
 
   /* A gesture that changes one thing (a wire's end, a picture's or a sheet's size, a sheet pin):
@@ -1187,7 +1174,7 @@ class Editor {
   yieldHold() {
     const d = this.drag;
     if (!d) return;
-    if (d.kind === 'move' && d.comps) { this.applyMove(d, 0, 0); this.res.x.set(0); this.res.y.set(0); this.moving = null; }
+    if (d.kind === 'move' && d.comps) { d.turns = []; for (const o of d.comps) { o.c.rot = o.rot; } this.applyMove(d, 0, 0); this.res.x.set(0); this.res.y.set(0); this.moving = null; }
     this.drag = null;
     this.app.recompile();
     this.dirty = true;
@@ -1206,29 +1193,37 @@ class Editor {
     this.dirty = true;
   }
 
+  /* As in KiCad, the way the box is drawn says what it takes. From left to right (yellow): what is
+     entirely inside it. From right to left (blue): everything it touches. */
   boxSelect(d) {
     const x1 = Math.min(d.x1, d.x2), x2 = Math.max(d.x1, d.x2), y1 = Math.min(d.y1, d.y2), y2 = Math.max(d.y1, d.y2);
-    const inside = (x, y) => x >= x1 && x <= x2 && y >= y1 && y <= y2;
+    const whole = d.x2 >= d.x1;
+    const take = (a, b, c, e) => (whole ? a >= x1 && c <= x2 && b >= y1 && e <= y2 : a <= x2 && c >= x1 && b <= y2 && e >= y1);
+    // (a wire: whether it runs through the box)
+    const cuts = (w) => {
+      let t0 = 0, t1 = 1;
+      for (const [p, q, lo, hi] of [[w.x1, w.x2, x1, x2], [w.y1, w.y2, y1, y2]]) {
+        const v = q - p;
+        if (!v) { if (p < lo || p > hi) return false; continue; }
+        const a = (lo - p) / v, b = (hi - p) / v;
+        t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+      }
+      return t0 <= t1;
+    };
     this.sel = new Set(d.base);
-    for (const c of this.app.circuit.components) {
-      if (Live.heldByOther(c.id)) continue;
-      const b = worldBox(c);
-      if (b[0] <= x2 && b[2] >= x1 && b[1] <= y2 && b[3] >= y1) this.sel.add(c.id);
-    }
+    for (const c of this.app.circuit.components) if (!Live.heldByOther(c.id) && take(...worldBox(c))) this.sel.add(c.id);
     for (const w of this.app.circuit.wires) {
       if (Live.heldByOther(w.id)) continue;
-      if (inside(w.x1, w.y1) || inside(w.x2, w.y2) || inside((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2)) this.sel.add(w.id);
+      if (whole ? take(Math.min(w.x1, w.x2), Math.min(w.y1, w.y2), Math.max(w.x1, w.x2), Math.max(w.y1, w.y2)) : cuts(w)) this.sel.add(w.id);
     }
-    for (const p of this.app.circuit.pictures || []) {
-      if (!p.locked && !Live.heldByOther(p.id) && p.x >= x1 && p.x + p.w <= x2 && p.y >= y1 && p.y + p.h <= y2) this.sel.add(p.id);
-    }
+    for (const p of this.app.circuit.pictures || []) if (!p.locked && !Live.heldByOther(p.id) && take(p.x, p.y, p.x + p.w, p.y + p.h)) this.sel.add(p.id);
     this.sel = this.app.withGroups(this.sel);
   }
 
   /* ---------------- rendering ---------------- */
 
   vcol(v) {
-    if (!this.app.settings.voltColors || !this.app.simActive || this.print) return this.colors.wire;
+    if (!this.app.settings.voltColors || !(this.app.simActive || this.app.shown) || this.print) return this.colors.wire;
     let t = clamp(v / this.vr, -1, 1);
     const tgt = t >= 0 ? this.rgb.pos : this.rgb.neg;
     t = Math.pow(Math.abs(t), 0.75);
@@ -1253,7 +1248,7 @@ class Editor {
       tc(k) {
         if (g.sel) return g.fg;
         if (!g.el || !g.el.n || g.el.n[k] === undefined) return ed.colors.wire;
-        return ed.vcol(ed.app.sim.V(g.el.n[k]));
+        return ed.vcol((ed.app.shown || ed.app).sim.V(g.el.n[k]));
       },
       grad(x1, y1, x2, y2, k1, k2) {
         const a = g.tc(k1), b = g.tc(k2);
@@ -1361,7 +1356,7 @@ class Editor {
     g.sel = this.sel.has(c.id);
     g.fg = g.sel ? this.colors.accent : this.colors.fg;
     g.pinSel = this.pinSel && this.pinSel.comp === c ? this.pinSel.id : null;
-    TYPES[c.type].draw(g, c, el, el ? this.app.sim : null);
+    TYPES[c.type].draw(g, c, el, el ? (this.app.shown || this.app).sim : null);
     if (el && this.app.overIds?.has(el.id) && !this.print) this.drawOverload(g, c);
     ctx.restore();
   }
@@ -1409,7 +1404,7 @@ class Editor {
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     const back = this.shiftPeerMoves();
     try { this.renderScene(this.ctx, { dpr: this.dpr, W: this.W, H: this.H, dt, running: this.app.running, live: true }); }
-    finally { for (const [o, was] of back) Object.assign(o, was); }
+    finally { for (const [o, was] of back.reverse()) Object.assign(o, was); this.peerAt = null; }
     const now = performance.now();
     if (this.laser.trail.length) this.drawLaser(now);
     this.drawPointers(now);
@@ -1422,27 +1417,49 @@ class Editor {
     const back = [];
     if (!Live.on()) return back;
     const c = this.app.circuit;
+    this.peerAt = null;                                       // wires drawn elsewhere than they are: where they are (their colour)
+    const plans = this.peerPlans ||= new Map(), seen = new Set();
     for (const h of Live.held()) {
       if (!h.dx && !h.dy) continue;
-      const comps = c.components.filter((o) => h.ids.has(o.id) && !h.ends.has(o.id));
-      const wires = c.wires.filter((o) => h.ids.has(o.id) && !h.ends.has(o.id));
-      const pics = (c.pictures || []).filter((o) => h.ids.has(o.id));
-      const pts = new Set();
-      for (const o of comps) for (const [x, y] of termPos(o)) pts.add(x + ',' + y);
-      for (const w of wires) { pts.add(w.x1 + ',' + w.y1); pts.add(w.x2 + ',' + w.y2); }
-      for (const w of c.wires) {
-        if (!h.ends.has(w.id)) continue;
-        const a = pts.has(w.x1 + ',' + w.y1), b = pts.has(w.x2 + ',' + w.y2);
-        if (!a && !b) continue;
-        back.push([w, { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }]);
-        if (a) { w.x1 += h.dx; w.y1 += h.dy; }
-        if (b) { w.x2 += h.dx; w.y2 += h.dy; }
+      const sel = new Set([...h.ids].filter((id) => !h.ends.has(id)));
+      const comps = c.components.filter((o) => sel.has(o.id)), wires = c.wires.filter((o) => sel.has(o.id));
+      const pics = (c.pictures || []).filter((o) => sel.has(o.id));
+      // the same router as theirs, from the same circuit
+      const key = [...h.ids].join() + '|' + c.wires.length + '|' + (c.wires.reduce((a, w) => (a * 31 + w.x1 * 7 + w.y1 * 13 + w.x2 * 17 + w.y2) | 0, 0)) + '|' + comps.map((o) => [o.x, o.y, o.rot]).join();
+      seen.add(key);
+      let q = plans.get(key);
+      if (!q) { q = { plan: planMove(c, h.ends.size || !wires.length ? sel : new Set()), at: '', r: null }; plans.set(key, q); }
+      const P = q.plan, tied = P.ends.length || P.leads.length || P.carry.length;
+      const dx = tied ? Math.round(h.dx) : h.dx, dy = tied ? Math.round(h.dy) : h.dy;
+      if (tied) {
+        if (q.at !== dx + ',' + dy) { q.at = dx + ',' + dy; q.r = routeMove(P, dx, dy); }
+        this.peerAt ||= new Map();
+        for (const [w, s] of q.r.set) { back.push([w, { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }]); this.peerAt.set(w, [w.x1, w.y1]); [w.x1, w.y1, w.x2, w.y2] = s; }
+        if (q.r.add.length) {
+          const was = c.wires, o = [...P.ends, ...P.leads][0].m;
+          back.push([c, { wires: was }]);
+          const extra = q.r.add.map((s, i) => ({ id: '_peer' + i, x1: s[0], y1: s[1], x2: s[2], y2: s[3] }));
+          for (const w of extra) this.peerAt.set(w, o);
+          c.wires = [...was, ...extra];
+        }
       }
-      for (const o of comps) { back.push([o, { x: o.x, y: o.y }]); o.x += h.dx; o.y += h.dy; }
-      for (const w of wires) { back.push([w, { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }]); w.x1 += h.dx; w.y1 += h.dy; w.x2 += h.dx; w.y2 += h.dy; }
+      this.peerAt ||= new Map();
+      for (const o of comps) { back.push([o, { x: o.x, y: o.y }]); o.x += dx; o.y += dy; }
+      for (const w of wires) { back.push([w, { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }]); this.peerAt.set(w, [w.x1, w.y1]); w.x1 += dx; w.y1 += dy; w.x2 += dx; w.y2 += dy; }
       for (const o of pics) { back.push([o, { x: o.x, y: o.y }]); o.x += h.dx; o.y += h.dy; }
     }
+    for (const k of plans.keys()) if (!seen.has(k)) plans.delete(k);
     return back;
+  }
+  /** The junctions and open ends of the circuit as it is drawn now: { x, y, deg } (as js/sim.js counts them). */
+  dotsNow() {
+    const c = this.app.circuit, at = new Map();
+    const p = (x, y) => { const k = x + ',' + y; let q = at.get(k); if (!q) at.set(k, q = { x, y, deg: 0 }); return q; };
+    for (const o of c.components) if (TYPES[o.type]) for (const [x, y] of termPos(o)) p(x, y).deg++;
+    const ws = c.wires.filter((w) => w.x1 !== w.x2 || w.y1 !== w.y2);
+    for (const w of ws) { p(w.x1, w.y1).deg++; p(w.x2, w.y2).deg++; }
+    for (const w of ws) for (const q of at.values()) if (!(q.x === w.x1 && q.y === w.y1) && !(q.x === w.x2 && q.y === w.y2) && segHas(wireSeg(w), q.x, q.y)) q.deg += 2;
+    return at.values();
   }
   /* What others are working on (moving, reshaping, resizing): a dashed frame in their colour, with their name. */
   drawHeld(ctx) {
@@ -1523,7 +1540,7 @@ class Editor {
    */
   renderScene(ctx, o) {
     const dpr = o.dpr || 1, s = this.scale, W = o.W, H = o.H;
-    const app = this.app, sim = app.sim, net = app.net, settings = app.settings;
+    const app = this.app, res = app.shown, sim = (res || app).sim, net = app.net, settings = app.settings;
     const C = this.colors;
     const live = !!o.live;
     const board = app.circuit.board;
@@ -1609,20 +1626,21 @@ class Editor {
     const pre = app.scopePrefix || '';            // (inside a sheet: its parts and points carry the sheet's path)
     const nodeAt = (x, y) => net?.points.get(pre + x + ',' + y)?.node ?? 0;
 
+    // what the oscilloscope shows, in its traces' colours: a wire's whole node (for its current, the wire), or the part
+    if (live && settings.scope && app.scope?.traces.length) this.drawScoped(ctx, pre, net);
+
     // wires
     for (const w of app.circuit.wires) {
       let x1 = w.x1, y1 = w.y1, x2 = w.x2, y2 = w.y2;
       if (this.moving) {
         if (this.moving.wires.has(w.id)) { x1 += rx; y1 += ry; x2 += rx; y2 += ry; }
-        const e = this.moving.ends.get(w.id);
-        if (e) { if (e.a) { x1 += rx; y1 += ry; } if (e.b) { x2 += rx; y2 += ry; } }
       }
       const selW = this.sel.has(w.id);
       if (selW) {
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
         ctx.strokeStyle = C.accent; ctx.globalAlpha = 0.25; ctx.lineWidth = 0.4; ctx.stroke(); ctx.globalAlpha = 1;
       }
-      const pt = net?.points.get(pre + w.x1 + ',' + w.y1);
+      const at = this.peerAt?.get(w) || [w.x1, w.y1], pt = net?.points.get(pre + at[0] + ',' + at[1]);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
       if (pt && (pt.g || pt.werr)) {
         // a bus: thick; blue while nothing drives it, orange when some bit is undefined; red: widths that don't match
@@ -1631,13 +1649,13 @@ class Editor {
         ctx.stroke();
         continue;
       }
-      ctx.strokeStyle = selW ? C.accent : this.vcol(sim.V(nodeAt(w.x1, w.y1)));
+      ctx.strokeStyle = selW ? C.accent : this.vcol(sim.V(nodeAt(at[0], at[1])));
       ctx.lineWidth = 0.1; ctx.stroke();
     }
 
     // components
     for (const c of app.circuit.components) {
-      const el = app.elOf(c);
+      const el = res ? res.by.get(pre + c.id) : app.elOf(c);
       if (this.sel.has(c.id)) {
         const b = boxOf(c);
         ctx.save();
@@ -1676,20 +1694,28 @@ class Editor {
     }
 
     // current dots
-    if (settings.showCurrents && app.simActive && net && !this.moving && !this.print) this.drawCurrents(ctx, o.dt || 0, !!o.running);
+    if (settings.showCurrents && app.simActive && !res && net && !this.moving && !this.print) this.drawCurrents(ctx, o.dt || 0, !!o.running);
 
     // junctions & open ends
-    if (net && !this.moving) {
+    const dot = (x, y, deg, v) => {
+      if (deg >= 3) {
+        ctx.beginPath(); ctx.arc(x, y, 0.2, 0, Math.PI * 2);
+        ctx.fillStyle = this.vcol(v); ctx.fill();
+      } else if (deg === 1 && live) {
+        ctx.beginPath(); ctx.arc(x, y, 0.16, 0, Math.PI * 2);
+        ctx.fillStyle = page ? C.paper : C.bg; ctx.fill();
+        ctx.strokeStyle = C.muted; ctx.lineWidth = 0.06; ctx.stroke();
+      }
+    };
+    if (live && this.peerAt) for (const p of this.dotsNow()) dot(p.x, p.y, p.deg, 0);      // (someone else is moving things: by what is drawn)
+    else if (net) {
+      const own = this.moving && (rx || ry) ? new Set() : null;
+      if (own) for (const c of app.circuit.components) if (this.moving.comps.has(c.id)) for (const [x, y] of termPos(c)) own.add(x + ',' + y);
+      if (own) for (const w of app.circuit.wires) if (this.moving.wires.has(w.id)) { own.add(w.x1 + ',' + w.y1); own.add(w.x2 + ',' + w.y2); }
       for (const p of net.list) {
         if ((p.scope || '') !== pre || p.internal) continue;
-        if (p.deg >= 3) {
-          ctx.beginPath(); ctx.arc(p.x, p.y, 0.2, 0, Math.PI * 2);
-          ctx.fillStyle = this.vcol(sim.V(p.node)); ctx.fill();
-        } else if (p.deg === 1 && live) {
-          ctx.beginPath(); ctx.arc(p.x, p.y, 0.16, 0, Math.PI * 2);
-          ctx.fillStyle = page ? C.paper : C.bg; ctx.fill();
-          ctx.strokeStyle = C.muted; ctx.lineWidth = 0.06; ctx.stroke();
-        }
+        const m = own?.has(p.x + ',' + p.y);
+        dot(p.x + (m ? rx : 0), p.y + (m ? ry : 0), p.deg, sim.V(p.node));
       }
     }
 
@@ -1736,18 +1762,50 @@ class Editor {
       if (d?.kind === 'box' && (d.moved || d.held)) {
         const x = Math.min(d.x1, d.x2), y = Math.min(d.y1, d.y2);
         ctx.beginPath(); ctx.roundRect(x, y, Math.max(Math.abs(d.x2 - d.x1), 0.01), Math.max(Math.abs(d.y2 - d.y1), 0.01), 0.2);
-        ctx.fillStyle = C.accent; ctx.globalAlpha = 0.08; ctx.fill(); ctx.globalAlpha = 0.6;
-        ctx.strokeStyle = C.accent; ctx.lineWidth = 1 / s; ctx.stroke(); ctx.globalAlpha = 1;
+        const col = d.x2 >= d.x1 ? '#ffcc00' : C.accent;                    // (yellow: only what is entirely inside)
+        ctx.fillStyle = col; ctx.globalAlpha = 0.1; ctx.fill(); ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = col; ctx.lineWidth = 1.5 / s; ctx.stroke(); ctx.globalAlpha = 1;
       }
     }
 
     // labels (screen space)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (settings.showValues && (s >= 9 || !live)) this.drawLabels(ctx, live);
+    if (res) drawResults(this, ctx, res);
     if (live) {
       this.drawHeld(ctx);
       if (h && !d && !this.placing && settings.tooltips) this.drawTooltip(ctx, h);
     }
+  }
+
+  drawScoped(ctx, pre, net) {
+    const app = this.app, c = app.circuit, rx = this.res.x.value, ry = this.res.y.value;
+    const by = new Map(c.components.map((o) => [pre + o.id, o])), wires = new Map(c.wires.map((w) => ['w:' + pre + w.id, w]));
+    const keyAt = (w) => { const [x, y] = this.peerAt?.get(w) || [w.x1, w.y1], p = net?.points.get(pre + x + ',' + y); return p ? (p.g ? 'g' + p.g[0] : p.node) : null; };
+    ctx.save();
+    let n = 0;
+    for (const t of app.scope.traces) {
+      ctx.strokeStyle = ctx.fillStyle = t.color;
+      const w = wires.get(t.id), o = by.get(t.id);
+      if (w) {
+        const k = t.kind === 'v' ? keyAt(w) : null;
+        ctx.globalAlpha = 0.45; ctx.lineWidth = 0.42;
+        ctx.beginPath();
+        for (const q of c.wires) if (q === w || (k !== null && k !== 0 && keyAt(q) === k)) { ctx.moveTo(q.x1, q.y1); ctx.lineTo(q.x2, q.y2); }
+        ctx.stroke();
+      } else if (o) {
+        const b = boxOf(o), mv = this.moving?.comps.has(o.id), pad = 0.25 + (n++ % 3) * 0.12;
+        ctx.save();
+        ctx.translate(o.x + (mv ? rx : 0), o.y + (mv ? ry : 0));
+        ctx.rotate((o.rot & 3) * Math.PI / 2);
+        if (o.flip) ctx.scale(-1, 1);
+        ctx.beginPath(); ctx.roundRect(b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad, 0.35);
+        ctx.globalAlpha = 0.14; ctx.fill();
+        ctx.globalAlpha = 0.8; ctx.lineWidth = 0.09; ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
   }
 
   drawGhost(g) {
@@ -1883,17 +1941,17 @@ class Editor {
       } else lines.push(['Wire', '']);
       if (p.werr) lines.push(['Widths', 'don’t match']);
       if (p.g) lines.push(['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => app.sim.S.code(g)))]);
-      else lines.push(['Node voltage', p.node === 0 ? '0 V (ground)' : fmtSI(app.sim.V(p.node), 'V')]);
+      else lines.push(['Node voltage', p.node === 0 ? '0 V (ground)' : fmtSI((app.shown || app).sim.V(p.node), 'V')]);
       if (h.kind === 'wire') {
         const e = app.net.edges.find((q) => q.w === h.wire);
-        if (e && !p.g) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
+        if (e && !p.g && !app.shown) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
       }
     } else if (h.kind === 'comp') {
-      const el = app.elOf(h.comp);
+      const el = app.shown ? app.shown.by.get((app.scopePrefix || '') + h.comp.id) : app.elOf(h.comp);
       const def = TYPES[h.comp.type];
       lines.push([h.comp.name ? `${h.comp.name} · ${def.name}` : def.name, '']);
       if (el && app.overIds?.has(el.id)) lines.push(['Overloaded', 'it would burn out']);
-      if (el && def.readout) for (const r of def.readout(el, app.sim)) lines.push(r);
+      if (el && def.readout) for (const r of def.readout(el, (app.shown || app).sim)) lines.push(r);
     } else return;
     if (lines.length < 2 && h.kind !== 'comp') return;
     const pad = 8, lh = 17;

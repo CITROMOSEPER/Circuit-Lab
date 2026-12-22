@@ -37,6 +37,8 @@
 <script defer src="js/analysis.js"></script>
 <script defer src="js/files.js"></script>
 <script defer src="js/sim.js"></script>
+<script defer src="js/route.js"></script>
+<script defer src="js/autobuild.js"></script>
 <script defer src="js/board.js"></script>
 <script defer src="js/editor.js"></script>
 <script defer src="js/scope.js"></script>
@@ -55,6 +57,7 @@
 <script defer src="js/picker.js"></script>
 <script defer src="js/sheets.js"></script>
 <script defer src="js/parts.js"></script>
+<script defer src="js/richtext.js"></script>
 <script defer src="js/nova.js"></script>
 <script defer src="js/app.js"></script>
 </head>
@@ -82,7 +85,7 @@
   <button class="ibtn" id="btn-step" title="Single step (.)" aria-label="Single step"></button>
   <button class="ibtn" id="btn-reset" title="Reset simulation" aria-label="Reset simulation"></button>
   <div class="fslider" id="speed" role="slider" tabindex="0" aria-label="Simulation speed" aria-valuemin="0" aria-valuemax="100"><div class="fslider-fill"></div><span class="fslider-icon" id="speed-icon"></span><output id="speed-label"></output></div>
-  <output id="clock" class="clock" title="Simulated time">0.000 s</output>
+  <div class="clocks"><output id="clock" class="clock" title="Simulated time">0.000 s</output><output id="real-speed" class="clock" title="Actual simulation speed">—</output></div>
   <span class="sep"></span>
   <button class="ibtn" id="btn-scope" title="Oscilloscope (O)" aria-label="Oscilloscope" aria-pressed="false"></button>
   <button class="ibtn" id="btn-inspector" title="Parameters (I)" aria-label="Parameters" aria-pressed="false"></button>
@@ -200,6 +203,15 @@
   <button class="sel-btn" id="sel-sticker" title="Save as sticker"></button>
   <button class="sel-btn icon" id="sel-ai" title="Ask Nova — about what is selected (Ctrl B)" aria-label="Ask Nova"></button>
   <button id="sel-delete">Delete</button>
+</div>
+
+<!-- What the results shown on the circuit are (the operating point, the phasors) -->
+<div class="glass" id="res-bar" role="status">
+  <span id="res-title"></span>
+  <label id="res-f"><input class="field" id="res-freq" type="text" autocomplete="off" spellcheck="false" aria-label="Frequency" title="Frequency"></label>
+  <span id="res-form" hidden></span>
+  <button class="sel-btn" id="res-table" title="All the results in a table">Table</button>
+  <button class="ibtn sm" id="res-close" title="Close"></button>
 </div>
 
 <!-- The oscilloscope -->
@@ -393,7 +405,7 @@
       </div>
       <div class="row col">
         <div class="row-top"><label for="ai-key">API key</label><a id="ai-key-link" target="_blank" rel="noopener">Get a key ↗</a></div>
-        <input class="field" id="ai-key" type="password" spellcheck="false" autocomplete="off" autocapitalize="off" data-lpignore="true">
+        <input class="field masked" id="ai-key" type="text" data-1p-ignore data-form-type="other" spellcheck="false" autocomplete="off" autocapitalize="off" data-lpignore="true">
       </div>
       <div class="row col">
         <div class="row-top"><label for="ai-model">Model</label><button class="pill-btn quiet" id="ai-list">Show available</button></div>
@@ -420,7 +432,7 @@
       </div>
       <div class="row col">
         <label for="turn-pass">TURN password</label>
-        <input class="field" id="turn-pass" type="password" spellcheck="false" autocomplete="off" autocapitalize="off" data-lpignore="true">
+        <input class="field masked" id="turn-pass" type="text" data-1p-ignore data-form-type="other" spellcheck="false" autocomplete="off" autocapitalize="off" data-lpignore="true">
         <p class="note">Only needed on networks that block direct connections (some schools, universities and mobile networks). Use your own TURN server; it is only used for live boards and stays on this device.</p>
       </div>
     </div>
@@ -428,7 +440,7 @@
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.21.02.</p>
+      <p id="app-version">version: 2026.12.22.01.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>
@@ -739,7 +751,7 @@
 <div class="glass" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-action" hidden></button></div>
 <div id="drop-zone" aria-hidden="true"><div>Drop circuits, pictures or PDFs</div></div>
 <input type="file" id="file-input" accept=".crctlb,.CRCTLB,.json,application/json,.png,.svg,.pdf,image/png,image/svg+xml,application/pdf" hidden>
-<input type="file" id="import-input" accept="image/*,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.pdf,application/pdf" multiple hidden>
+<input type="file" id="import-input" accept=".crctlb,.json,application/json,audio/*,.mp3,.wav,.ogg,.flac,.m4a,image/*,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.pdf,application/pdf" multiple hidden>
 <input type="file" id="addboards-input" accept=".crctlb,.CRCTLB,.json,application/json" multiple hidden>
 <input type="file" id="restore-input" accept=".crctlbgallery,.crctlbstickers,.crctlbparts,.json,application/json" hidden>
 <input type="file" id="part-input" accept=".crctlbpart,.md,text/markdown,text/plain" hidden>

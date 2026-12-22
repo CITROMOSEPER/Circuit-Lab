@@ -34,7 +34,7 @@ class Scope {
     return true;
   }
   remove(i) { this.traces.splice(i, 1); this.dirty = true; }
-  clear() { this.n = 0; this.head = 0; this.lastT = -Infinity; for (const t of this.traces) t.data.fill(0); this.dirty = true; }
+  clear() { this.n = 0; this.head = 0; this.lastT = -Infinity; this.b0 = undefined; for (const t of this.traces) t.data.fill(0); this.dirty = true; }
 
   serialize() { return { timeDiv: this.timeDiv, ...(this.split ? { split: true } : {}), traces: this.traces.map((t) => ({ id: t.id, kind: t.kind })) }; }
   load(s) {
@@ -77,25 +77,46 @@ class Scope {
     return false;
   }
 
+  /* The screen is as wide as about a thousand moments. With more steps than that on it, each of them
+     keeps the lowest and the highest value the trace reached in its time (as a real scope's peak
+     detection does), so a wave too fast for the screen shows as a band, never as a slower wave that
+     isn't there. */
   sample(time) {
     if (this.frozen || !this.traces.length) return;
-    const minDt = (this.timeDiv * 10) / (this.cap * 0.45);
-    if (time - this.lastT < minDt) return;
+    const bin = (this.timeDiv * 10) / (this.cap * 0.45);
+    if (time < this.lastT) { this.lastT = -Infinity; this.b0 = undefined; }
+    if (time - this.lastT < bin / 12) return;                  // (a dozen looks at each moment are plenty)
     this.lastT = time;
     const app = this.app;
-    const i = this.head;
-    this.t[i] = time;
+    app.sim.catchUp();
     if (this.traces.some((t) => t.kind === 'i' && t.id.startsWith('w:'))) app.sim.wireCurrents();   // (wire currents, fresh for this moment)
+    if (this.b0 === undefined) { this.b0 = time; this.bn = 0; }
     for (const tr of this.traces) {
       let v = 0;
-      if (tr.id.startsWith('w:')) { tr.data[i] = this.wireValue(tr.id, tr.kind); continue; }
-      const el = app.elById.get(tr.id);
-      if (el) { const m = el.def.measure(el, app.sim); v = tr.kind === 'v' ? m.v : m.i; }
-      tr.data[i] = v;
+      if (tr.id.startsWith('w:')) v = this.wireValue(tr.id, tr.kind);
+      else { const el = app.elById.get(tr.id); if (el) { const m = el.def.measure(el, app.sim); v = tr.kind === 'v' ? m.v : m.i; } }
+      if (!this.bn || v < tr.lo) { tr.lo = v; tr.tlo = time; }
+      if (!this.bn || v > tr.hi) { tr.hi = v; tr.thi = time; }
+      tr.last = v;
     }
+    this.bn++;
+    const next = time + (app.sim.dt || 0) / (app.sim.sub || 1);
+    if (next - this.b0 < bin * 0.999) return;                  // (this moment isn't over)
+    if (this.bn === 1) this.push(time, (tr) => tr.last);
+    else {
+      const w = time - this.b0;
+      this.push(this.b0 + w * 0.25, (tr) => (tr.tlo <= tr.thi ? tr.lo : tr.hi));
+      this.push(this.b0 + w * 0.75, (tr) => (tr.tlo <= tr.thi ? tr.hi : tr.lo));
+    }
+    this.b0 = undefined;
+    this.dirty = true;
+  }
+  push(time, of) {
+    const i = this.head;
+    this.t[i] = time;
+    for (const tr of this.traces) tr.data[i] = of(tr);
     this.head = (i + 1) % this.cap;
     if (this.n < this.cap) this.n++;
-    this.dirty = true;
   }
 
   labelOf(tr) {

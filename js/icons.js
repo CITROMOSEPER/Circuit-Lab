@@ -11,7 +11,7 @@ const ICONS = {
   redo: s('<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>'),
   play: s(`<path ${fill} d="M7.5 4.8c0-.8.9-1.3 1.6-.9l10.4 6.4c.7.4.7 1.4 0 1.8L9.1 18.5c-.7.4-1.6-.1-1.6-.9z"/>`),
   pause: s(`<rect ${fill} x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect ${fill} x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/>`),
-  step: s(`<path ${fill} d="M5.5 5.6c0-.8.9-1.3 1.6-.9l8.2 5.4c.6.4.6 1.4 0 1.8l-8.2 5.4c-.7.4-1.6-.1-1.6-.9z"/><path d="M18.5 5v14"/>`),
+  step: s(`<path ${fill} d="M5.5 6.6c0-.8.9-1.3 1.6-.9l8.2 5.4c.6.4.6 1.4 0 1.8l-8.2 5.4c-.7.4-1.6-.1-1.6-.9z"/><path d="M18.5 5.6v12.8"/>`),
   reset: s('<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4.5H9"/>'),
   /* a sound file part's transport (js/devices.js, soundfile) */
   toStart: s(`<path ${fill} d="M18.5 6.4c0-.8-.9-1.3-1.6-.9L9.3 10.3c-.6.4-.6 1.4 0 1.8l7.6 4.8c.7.4 1.6-.1 1.6-.9z"/><path d="M5.5 5.5v13"/>`),

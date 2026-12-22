@@ -8,7 +8,7 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
 - **Real simulation, not animation** — modified nodal analysis with Newton–Raphson for non-linear parts and
   trapezoidal (or backward-Euler) transient integration, every time step.
 - **Parts**: resistor, potentiometer, capacitor, inductor, transformer, lamp · DC / function generator
-  (sine, square, triangle, sawtooth, pulse) / current source / voltage rail · switch, push button, changeover
+  (sine, square, triangle, sawtooth, pulse) / current source / AC current source / voltage rail · switch, push button, changeover
   switch · diode, Zener, LED, NPN/PNP (Ebers–Moll), N/P-MOSFET (square-law), op-amp with rail clamping ·
   NOT/AND/NAND/OR/NOR/XOR/XNOR, D flip-flop, clock, logic input/output · voltmeter, ammeter · net labels (KiCad's
   shapes), text notes. Resistors and logic gates in US/ANSI or IEC symbols (Settings).
@@ -32,13 +32,20 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
 - **Nova**, the AI that knows your circuit (with your own key, Settings → AI): ask about the selected parts
   (Ask Nova in the selection bar) or the whole circuit (menu → Nova, Ctrl B). It sees the circuit and its live
   values, explains, finds faults, and builds or changes parts and wires for you (one undo step per answer).
+  It only names the parts and what is joined to what: the app tries that out, sends back what would not work,
+  and draws the schematic itself.
   Its chats are saved in the circuit's file.
 - **Laser pointer** (L), as in Whiteboard: others on a live board see where you point.
 - **Wiring by clicks**: click a terminal, click to put corners down, click a connection to finish; holding still
   puts a corner down too (Settings). With a finger, a drag on the board selects (two fingers move it), a long
   press opens the menu (or stops putting parts down), and a tap with another finger resting toggles selection.
-- **Analyses** (the play button's menu): time domain, DC operating point, DC sweep and AC sweep (Bode plot,
-  small-signal around the operating point), plotting the oscilloscope's probes, which can be wires too.
+- **Analyses** (the play button's menu): time domain, DC operating point and AC phasors (voltages, currents and
+  their arrows on the circuit itself), DC sweep and AC sweep (Bode plot, small-signal around the operating
+  point), plotting the oscilloscope's probes, which can be wires too.
+- **Wires that follow**: dragged parts keep their wires at right angles, routed clear of other nets. A box drawn
+  left to right selects what is wholly inside it, right to left whatever it touches (as in KiCad).
+- **Logic levels** per circuit (high level and threshold); an error when two outputs fight over a wire.
+- **Shake it**: shaking the phone or the board gives the circuit a second of noise (to start a ring oscillator).
 - **14 languages**, Whiteboard's: Arabic (right to left), Chinese, English, French, German, Hindi, Hungarian,
   Italian, Japanese, Portuguese, Russian, Spanish, Turkish and Ukrainian (Settings → Language).
 - **Visualisation**: voltage-colored wires, animated current flow, glowing LEDs and lamps, hover probes,
@@ -58,7 +65,7 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
   menu); resize, fade or lock them to trace a schematic.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
-  again; imported, its parts come onto the board as a group.
+  again; imported, its parts come onto the board as a group (so do `.crctlb` files).
 - **Files**: circuits are `.crctlb` files (readable JSON). Save to gallery, Save as… and Open from… use the
   browser's file dialogs where it has them, as in Whiteboard.
 - **Gallery** (Whiteboard's): folders, previews, rename / duplicate / move / delete, backup and restore, kept
@@ -112,11 +119,13 @@ Circuit Lab part file.
 | `js/sim.js` | Netlist extraction (union-find over wires) and the MNA / Newton–Raphson solver |
 | `js/components.js` | Every part: terminals, schematic symbol, and its device model (`stamp` / `accept`) |
 | `js/files.js` | The `.crctlb` file format and the built-in stickers |
+| `js/route.js` | Routes wires: when parts are dragged, and for the circuits Nova lays out |
+| `js/autobuild.js` | Circuits from a list of parts and nets (what Nova builds): read, checked by simulating them, and drawn as a schematic |
 | `js/board.js` | Board sizes: paper catalogue, sheets, keeping parts on the sheet |
 | `js/editor.js` | Canvas rendering, hit-testing, touch / pen / mouse gestures, export rendering |
 | `js/scope.js` | Oscilloscope (the panel at the bottom) |
 | `js/instruments.js` | Bench instruments: multimeter, oscilloscope, waveform generator, and their front panels |
-| `js/analysis.js` | The analyses besides time domain: DC operating point, DC sweep, AC sweep, and their window |
+| `js/analysis.js` | The analyses besides time domain: DC operating point, AC phasors, DC sweep, AC sweep, and what they show |
 | `js/lang.js`, `js/lang-data.js` | The interface's languages: translates what the page shows, by its English text |
 | `js/app.js` | Bars, dock, parameters, menus and windows, per-object undo, files, import / export, sharing |
 | `js/io.js` | Export writers (raster, BMP, vector SVG and PDF via a recording canvas), picture import, embedded circuits |
@@ -127,6 +136,7 @@ Circuit Lab part file.
 | `js/sheets.js` | Hierarchical sheets: the block, its pins, opening and leaving sheets |
 | `js/parts.js` | Custom parts: the `.crctlbpart` format (`PART_SPEC`), its formula language, the part editor, making parts with AI |
 | `js/ai.js`, `js/picker.js` | From Whiteboard: AI with your own key (Settings → AI); the colour picker |
+| `js/richtext.js` | Nova's text: Markdown, and maths in LaTeX (typeset as in Whiteboard) |
 | `js/nova.js` | Nova: the AI side panel, its chats, what it sees of the circuit and the changes it makes |
 | `build.py`, `sw.js` | The build (single file, website, skill zip); offline support for the website |
 | `icons/`, `manifest.webmanifest` | The app's icon and install manifest |

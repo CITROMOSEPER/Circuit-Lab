@@ -3,8 +3,9 @@
 // splitters, gates of any width, flip-flops, plexers, arithmetic, memory and digital inputs.
 //
 // A bit is 0, 1, 2 (floating: nothing drives it) or 3 (undefined: drivers disagree, or an undefined
-// input). A 1-bit pin sits on an ordinary node: it is driven as a 5 V logic output (2.5 V for
-// undefined, nothing when floating) and read by its voltage, so logic and analog parts mix freely; a
+// input). A 1-bit pin sits on an ordinary node: it is driven as a logic output (LOGIC_HIGH, 5 V unless
+// the circuit says otherwise; the threshold for undefined, nothing when floating) and read by its
+// voltage against the threshold, so logic and analog parts mix freely; a
 // net nobody drives reads as undefined (see js/sim.js). The bits of a bus are digital only.
 
 const CODE_CH = ['0', '1', 'Z', 'X'];
@@ -42,7 +43,7 @@ const DIO = {
   open(k) { const p = this.el.pts[k]; return !!p && p.deg <= 1 && !this.el.internal; },
   /** a 1-bit control input: its default when nothing is wired to it, else 0, 1 or 3 */
   ctl(k, def) { if (this.open(k)) return def; const c = this.b(k); return c === 2 ? 3 : c; },
-  rise(k) { return this.el.st.pv[k] === 0 && this.b(k) === 1; },
+  rise(k) { return !this.S.boot && this.el.st.pv[k] === 0 && this.b(k) === 1; },      // (starting up, levels only find their places: see js/sim.js, finish)
   V(k) { return this.S.V(this.el.n[k]); },
   out(k, v, x = 0, z = 0) {
     const o = this.el.st.o[k];
@@ -85,28 +86,45 @@ function ddef(type, d) {
   d.shapeOk = (el) => { const l = L(el.c), o = el.st.o; return !!o && o.length === l.pins.length && l.pins.every((p, k) => o[k].length === p.w); };
   d.stamp = (el, S) => {
     if (!el.aouts) return;
-    const o = el.st.o, a = el.aouts;
+    const o = el.st.o, a = el.aouts, sc = el.sc ||= new Uint8Array(a.length / 3);      // (sc: what it drives in this step; its currents go by that)
     for (let j = 0; j < a.length; j += 3) {
-      const c = o[a[j]][a[j + 1]];
+      const c = sc[j / 3] = o[a[j]][a[j + 1]];
       if (c === 2) continue;
       S.G(a[j + 2], 0, LOGIC_G);
       S.Isrc(0, a[j + 2], (c === 1 ? LOGIC_HIGH : c === 3 ? LOGIC_TH : 0) * LOGIC_G);
     }
     d.astamp?.(el, S);
   };
+  /* Its outputs from its inputs, once a step. One whose inputs have been the same for two steps running has
+     settled and has nothing to do (but a memory, whose words can be edited, or one that reads voltages). */
+  const eager = type === 'ram' || type === 'rom' || type === 'adc';
   d.accept = (el, S) => {
+    if (!S.quick) d.currents(el, S);
+    if (!el.g) return;
+    const l = L(el.c);
+    if (!eager && !S.boot && !(S.noisy)) {
+      const was = el.seen ||= l.pins.map((p) => new Uint8Array(p.w).fill(9));
+      let same = true;
+      for (let k = 0; k < l.pins.length; k++) {
+        if (l.pins[k].o) continue;
+        const g = el.g[k], w = was[k];
+        for (let i = 0; i < g.length; i++) { const c = S.code(g[i]); if (w[i] !== c) { w[i] = c; same = false; } }
+      }
+      el.still = same ? el.still + 1 : 0;
+      if (el.still >= 2) return;
+    } else el.still = 0;
+    DIO.el = el; DIO.S = S;
+    d.eval(el, DIO);
+    for (let k = 0; k < l.pins.length; k++) if (!l.pins[k].o && l.pins[k].w === 1) el.st.pv[k] = S.code(el.g[k][0]);
+  };
+  d.currents = (el, S) => {
     const o = el.st.o, a = el.aouts || [], ti = new Array(el.n.length).fill(0);
     for (let j = 0; j < a.length; j += 3) {
-      const k = a[j], c = o[k][a[j + 1]];
+      const k = a[j], c = el.sc ? el.sc[j / 3] : o[k][a[j + 1]];
       if (c !== 2 && el.n[k] === a[j + 2]) ti[k] += (S.V(a[j + 2]) - (c === 1 ? LOGIC_HIGH : c === 3 ? LOGIC_TH : 0)) * LOGIC_G;
     }
     d.aaccept?.(el, S, ti);
     el.ti = ti;
-    if (!el.g) return;
-    DIO.el = el; DIO.S = S;
-    d.eval(el, DIO);
-    const l = L(el.c);
-    for (let k = 0; k < l.pins.length; k++) if (!l.pins[k].o && l.pins[k].w === 1) el.st.pv[k] = S.code(el.g[k][0]);
   };
   d.measure ??= (el, S) => { const k = L(el.c).outs[0] ?? 0; return { v: S.V(el.n[k]), i: el.ti ? -(el.ti[k] || 0) : 0 }; };
   d.readout ??= (el, S) => {
@@ -253,7 +271,7 @@ function gateDef(name, kind, invd, single) {
   const nIn = (c) => (single ? 1 : pv(c, 'inputs', 2, 2, 8));
   return {
     name, cat: 'Logic', prefix: 'U', props, labelOff: [0, -1.8],
-    desc: `Logic ${name.split(' ')[0]} gate (5 V CMOS-like, 2.5 V threshold).`,
+    desc: `Logic ${name.split(' ')[0]} gate, at the circuit’s logic levels.`,
     lkey: (c) => nIn(c) + '/' + pv(c, 'bits', 1, 1, 32),
     layout(c) {
       const n = nIn(c), w = pv(c, 'bits', 1, 1, 32), ys = gateYs(n);
@@ -361,12 +379,15 @@ ddef('splitter', {
 });
 
 const parseNum = (s) => { s = String(s ?? '').trim().replace(/_/g, ''); const v = /^0x/i.test(s) ? parseInt(s.slice(2), 16) : /^0b/i.test(s) ? parseInt(s.slice(2), 2) : parseInt(s, 10); return Number.isFinite(v) ? v : 0; };
-const constText = (c) => { const w = pv(c, 'bits', 1, 1, 32), v = parseNum(c.props.value) % (wmask(w) + 1); return w <= 4 ? String(v >>> 0) : '0x' + (v >>> 0).toString(16).toUpperCase(); };
+const constText = (c) => { const w = pv(c, 'bits', 1, 1, 32), m = wmask(w) + 1, v = ((parseNum(c.props.value) % m) + m) % m; return w <= 4 ? String(v) : '0x' + v.toString(16).toUpperCase(); };
+/* A part whose value needs more bits than it has says so (def.misfit): { value, bits }. */
+const misfitOf = (v, w) => (v > wmask(w) || v < -(2 ** (w - 1)) ? { value: v, bits: w } : null);
 ddef('const', {
   name: 'Constant', cat: 'Logic', prefix: 'K', labelOff: [-1.6, 0],
   desc: 'A fixed value: decimal, 0x… hexadecimal or 0b… binary.',
   props: [BITS(), { key: 'value', label: 'Value', type: 'text', def: '1' }],
-  lkey: constText,
+  lkey: (c) => pv(c, 'bits', 1, 1, 32) + '/' + constText(c),
+  misfit: (c) => misfitOf(parseNum(c.props.value), pv(c, 'bits', 1, 1, 32)),
   layout(c) {
     const w = pv(c, 'bits', 1, 1, 32), tw = Math.max(1.2, textW(constText(c), 0.8, 600) + 0.6);
     return { pins: [{ x: 2, y: 0, w, o: true, name: 'Y' }], box: [0.8 - tw, -0.8, 2, 0.8], tw };
@@ -390,7 +411,7 @@ function inGeom(w) {
 ddef('logicin', {
   name: 'Logic Input', cat: 'Logic', key: 'h', prefix: 'IN', interactive: true,
   labelOff: (c) => [pv(c, 'bits', 1, 1, 32) === 1 ? -1.6 : inGeom(pv(c, 'bits', 1, 1, 32)).x0 - 0.3, 0],
-  desc: 'Click to toggle between 0 and 5 V. With more bits, click a bit to toggle it.',
+  desc: 'Click to toggle between 0 and 1. With more bits, click a bit to toggle it.',
   props: [
     { key: 'high', label: 'High', type: 'bool', def: false, when: (p) => (+p.bits || 1) === 1 },
     BITS(),
@@ -399,6 +420,7 @@ ddef('logicin', {
   ],
   label: (c) => c.props.label || '',
   lkey: (c) => pv(c, 'bits', 1, 1, 32),
+  misfit: (c) => { const w = pv(c, 'bits', 1, 1, 32); return w === 1 ? null : misfitOf(+c.props.value || 0, w); },
   layout(c) {
     const w = pv(c, 'bits', 1, 1, 32);
     if (w === 1) return { pins: [{ x: 2, y: 0, w: 1, o: true, name: 'Y' }], box: [-1.4, -0.8, 2, 0.8] };
@@ -476,10 +498,10 @@ ddef('logicout', {
   draw(g, c, el, S) {
     const w = pv(c, 'bits', 1, 1, 32), codes = el && S && el.g ? el.g[0].map((q) => S.code(q)) : null;
     if (w === 1) {
-      const code = codes ? codes[0] : 0, on = code === 1, und = code > 1;
+      const b = codes ? seen(el) : 0, code = !codes ? 0 : codes[0] > 1 ? codes[0] : b > 0.5 ? 1 : 0, on = code === 1, und = code > 1;
       lead(g, -2, 0, -0.75, 0, 0, 1);
-      if (on) g.glow(0, 0, 1.4, '52,199,89', 0.8);
-      g.circle(0, 0, 0.75, g.fg, on ? 'rgb(52,199,89)' : und ? 'rgba(10,132,255,0.25)' : g.bg);
+      if (b > 0.02) g.glow(0, 0, 1.4, '52,199,89', 0.8 * b);
+      g.circle(0, 0, 0.75, g.fg, und ? 'rgba(10,132,255,0.25)' : b > 0.02 ? `rgba(52,199,89,${b})` : g.bg);
       g.text(CODE_CH[code], 0, 0, { size: 0.85, weight: 600, color: on ? '#fff' : g.fg });
       return;
     }
@@ -488,6 +510,7 @@ ddef('logicout', {
     g.roundRect(-0.75, -0.7, l.tw, 1.4, 0.25, g.fg, g.bg);
     g.text(codes ? probeText(codes, c.props.radix || 'hex') : '?', -0.75 + l.tw / 2, 0, { size: 0.8, weight: 600, color: g.fg, rotate: true });
   },
+  light: (el, S) => (el.g?.[0]?.length === 1 && S.code(el.g[0][0]) === 1 ? 1 : 0),
   eval() {},
   measure: (el, S) => ({ v: S.V(el.n[0]), i: 0 }),
   readout(el, S) {
@@ -501,20 +524,20 @@ ddef('logicout', {
 /* Flip-flops and latches                                              */
 /* ------------------------------------------------------------------ */
 
+/* Every one has a CLR pin on its bottom, the last of its pins: 1 clears it at once (not wired: 0). */
 function ffDef(name, ins, desc, next, opts = {}) {
   return {
-    name, cat: 'Logic', prefix: 'U', labelOff: [0, -2.3], desc,
+    name, cat: 'Logic', prefix: 'U', labelOff: [0, -2.3], desc: `${desc} CLR clears it at once.`, optTerms: 1,
     layout() {
       const pins = ins.map((n, i) => ({ name: n, side: 'l', w: 1, clk: n === 'CLK', neg: opts.neg, label: opts.neg ? n : undefined, row: ins.length === 2 ? i * 2 : i }));
-      return blockLayout({ hw: 2, sp: ins.length === 2 ? 1 : 1, rows: 3, center: false, pins: [...pins, { name: 'Q', side: 'r', o: true, w: 1, row: 0 }, { name: 'Q̅', side: 'r', o: true, w: 1, row: 2 }] });
+      return blockLayout({ hw: 2, sp: ins.length === 2 ? 1 : 1, rows: 3, center: false, pins: [...pins, { name: 'Q', side: 'r', o: true, w: 1, row: 0 }, { name: 'Q̅', side: 'r', o: true, w: 1, row: 2 }, { name: 'CLR', side: 'b', w: 1 }] });
     },
     draw(g, c) { drawBlock(g, this.lay(c), opts.title || ''); },
     setup(el) { el.st.q = 0; },
     eval(el, D) {
-      const q = next(el, D, el.st.q);
+      const o = el.st.o, n = ins.length, clr = D.ctl(n + 2, 0) === 1, q = clr ? 0 : next(el, D, el.st.q);
       if (q !== undefined) el.st.q = q;
-      const o = el.st.o, n = ins.length;
-      if (opts.both && el.st.both) { o[n][0] = 1; o[n + 1][0] = 1; return; }
+      if (opts.both !== undefined && el.st.both && !clr) { o[n][0] = o[n + 1][0] = opts.both; return; }
       o[n][0] = el.st.q; o[n + 1][0] = inv(el.st.q);
     },
     more: (el) => [['State', CODE_CH[el.st?.q ?? 0]]],
@@ -524,21 +547,7 @@ function ffDef(name, ins, desc, next, opts = {}) {
 const onClock = (ck, fn) => (el, D, q) => (D.rise(ck) ? fn(D, q) : undefined);
 const und = (...cs) => cs.some((c) => c > 1);
 
-ddef('dff', {
-  ...ffDef('D Flip-Flop', ['D', 'CLK'], 'Rising-edge triggered D flip-flop.', onClock(1, (D) => { const d = D.b(0); return d > 1 ? 3 : d; })),
-  layout() { return { pins: [{ x: -3, y: -1, w: 1, name: 'D' }, { x: -3, y: 1, w: 1, name: 'CLK' }, { x: 3, y: -1, w: 1, o: true, name: 'Q' }, { x: 3, y: 1, w: 1, o: true, name: 'Q̅' }], box: [-3, -2, 3, 2] }; },
-  draw(g) {
-    const f = g.fg;
-    g.line(-3, -1, -2, -1, g.tc(0)); g.line(-3, 1, -2, 1, g.tc(1));
-    g.line(2, -1, 3, -1, g.tc(2)); g.line(2, 1, 3, 1, g.tc(3));
-    g.poly([[-2, -2], [2, -2], [2, 2], [-2, 2]], f, true, g.bg);
-    g.poly([[-2, 0.65], [-1.55, 1], [-2, 1.35]], f);
-    g.text('D', -1.55, -1, { size: 0.7, align: 'left' });
-    g.text('Q', 1.55, -1, { size: 0.7, align: 'right' });
-    g.text('Q̅', 1.55, 1, { size: 0.7, align: 'right' });
-  },
-  paths: () => [{ pts: [[3, -1], [2, -1]], k: 2 }, { pts: [[3, 1], [2, 1]], k: 3 }],
-});
+ddef('dff', ffDef('D Flip-Flop', ['D', 'CLK'], 'Rising-edge triggered D flip-flop.', onClock(1, (D) => { const d = D.b(0); return d > 1 ? 3 : d; })));
 ddef('srff', ffDef('SR Flip-Flop', ['S', 'CLK', 'R'], 'On a rising clock: S sets, R resets; both: undefined.', onClock(1, (D, q) => {
   const s = D.b(0), r = D.b(2);
   if (und(s, r)) return 3;
@@ -550,8 +559,14 @@ ddef('srlatch', {
     el.st.both = s === 0 && r === 0;
     if (und(s, r)) return 3;
     return s === 0 && r === 1 ? 1 : s === 1 && r === 0 ? 0 : s === 0 ? 1 : q;
-  }, { neg: true, both: true }),
+  }, { neg: true, both: 1 }),
 });
+ddef('srlatchh', ffDef('SR Latch', ['S', 'R'], 'Set-reset latch without a clock, as two NOR gates make it: S sets, R resets; both: both outputs 0.', (el, D, q) => {
+  const s = D.b(0), r = D.b(1);
+  el.st.both = s === 1 && r === 1;
+  if (und(s, r)) return 3;
+  return s === 1 && r === 0 ? 1 : r === 1 ? 0 : q;
+}, { both: 0 }));
 ddef('tff', ffDef('T Flip-Flop', ['T', 'CLK'], 'On a rising clock: toggles while T is 1.', onClock(1, (D, q) => { const t = D.b(0); return t > 1 || q > 1 ? 3 : t ? 1 - q : q; })));
 ddef('jkff', ffDef('JK Flip-Flop', ['J', 'CLK', 'K'], 'On a rising clock: J sets, K resets, both toggle.', onClock(1, (D, q) => {
   const j = D.b(0), k = D.b(2);
@@ -862,17 +877,19 @@ ddef('register', {
   more: (el) => [['Stored', '0x' + (el.st?.v ?? 0).toString(16).toUpperCase()]],
 });
 ddef('counter', {
-  name: 'Counter', cat: 'Memory', prefix: 'U', labelOff: [0, -2.6], desc: 'Counts on each rising clock while EN is 1 (or not wired). LD loads D; CLR clears; C is 1 at the end of the count.',
+  name: 'Counter', cat: 'Memory', prefix: 'U', labelOff: [0, -2.6], desc: 'Counts on each rising clock while EN is 1 (or not wired), down while DN is 1. LD loads D; CLR clears; C is 1 at the end of the count.',
+  optTerms: 1,
+  misfit: (c) => misfitOf(+c.props.max || 0, pv(c, 'bits', 4, 1, 32)),
   props: [BITS(4), { key: 'max', label: 'Maximum value', def: 0, min: 0, hint: '0: all ones' }, { key: 'dir', label: 'Direction', type: 'select', def: 'up', options: ['up', 'down'] }],
   lkey: (c) => pv(c, 'bits', 4, 1, 32),
   layout(c) {
     const w = pv(c, 'bits', 4, 1, 32);
-    return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'D', side: 'l', w }, { name: 'LD', side: 'l', w: 1 }, { name: 'EN', side: 'l', w: 1 }, { name: 'CLK', side: 'l', w: 1, clk: true }, { name: 'Q', side: 'r', w, o: true, row: 0 }, { name: 'C', side: 'r', w: 1, o: true, row: 3 }, { name: 'CLR', side: 'b', w: 1 }] });
+    return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'D', side: 'l', w }, { name: 'LD', side: 'l', w: 1 }, { name: 'EN', side: 'l', w: 1 }, { name: 'CLK', side: 'l', w: 1, clk: true }, { name: 'Q', side: 'r', w, o: true, row: 0 }, { name: 'C', side: 'r', w: 1, o: true, row: 3 }, { name: 'CLR', side: 'b', w: 1, at: 0 }, { name: 'DN', side: 'b', w: 1, at: 2 }] });
   },
   draw(g, c) { drawBlock(g, this.lay(c), 'CTR'); },
   setup(el) { el.st.v = 0; },
   eval(el, D) {
-    const st = el.st, w = el.g[0].length, top = (+el.c.props.max > 0 ? Math.min(+el.c.props.max, wmask(w)) : wmask(w)), down = el.c.props.dir === 'down';
+    const st = el.st, w = el.g[0].length, top = (+el.c.props.max > 0 ? Math.min(+el.c.props.max, wmask(w)) : wmask(w)), down = el.c.props.dir === 'down' || D.ctl(7, 0) === 1;
     if (D.ctl(6, 0) === 1) st.v = 0;
     else if (D.rise(3)) {
       if (D.ctl(1, 0) === 1) st.v = D.v(0) % (top + 1);
@@ -947,6 +964,7 @@ function memWords(c, el) {
   if (c.type === 'ram' && el?.st?.mem instanceof Uint32Array && el.st.mem.length === memSize(c)) return el.st.mem;
   return memFromText(c);
 }
+const memMisfit = (c) => { const w = W8(c), m = wmask(w), v = romWords(c.props.data).find((x) => x > m); return v === undefined ? null : { value: '0x' + v.toString(16).toUpperCase(), bits: w }; };
 const memInspect = (app, host, c) => app.actions(host, [['chip', 'Contents…', () => MemEdit.open(app, c), 'wide']]);
 
 ddef('rom', {
@@ -955,7 +973,7 @@ ddef('rom', {
   lkey: (c) => pv(c, 'addr', 4, 1, 16) + '/' + W8(c),
   layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'A', side: 'l', w: pv(c, 'addr', 4, 1, 16) }, { name: 'Q', side: 'r', w: W8(c), o: true }] }); },
   draw(g, c) { drawBlock(g, this.lay(c), 'ROM'); },
-  inspect: memInspect,
+  inspect: memInspect, misfit: memMisfit,
   eval(el, D) { if (!D.ok(0)) return allX(D, 1); D.out(1, (romWords(el.c.props.data)[D.v(0)] || 0) & wmask(el.g[1].length)); },
 });
 ddef('ram', {
@@ -968,7 +986,7 @@ ddef('ram', {
     return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'A', side: 'l', w: a }, { name: 'D', side: 'l', w }, { name: 'WE', side: 'l', w: 1 }, { name: 'OE', side: 'l', w: 1 }, { name: 'CLK', side: 'l', w: 1, clk: true }, { name: 'Q', side: 'r', w, o: true }, { name: 'CLR', side: 'b', w: 1 }] });
   },
   draw(g, c) { drawBlock(g, this.lay(c), 'RAM'); },
-  inspect: memInspect,
+  inspect: memInspect, misfit: memMisfit,
   setup(el) { el.st.mem = memFromText(el.c); },
   // pins: A 0, D 1, WE 2, OE 3, CLK 4, Q 5, CLR 6
   eval(el, D) {
@@ -993,6 +1011,7 @@ ddef('slider', {
   desc: 'Drag its knob: puts out a number, from 0 to all ones.',
   props: [BITS(4), { key: 'value', label: 'Value', def: 0, min: 0 }],
   label: (c) => String(Math.min(+c.props.value || 0, wmask(pv(c, 'bits', 4, 1, 32)))),
+  misfit: (c) => misfitOf(+c.props.value || 0, pv(c, 'bits', 4, 1, 32)),
   lkey: (c) => pv(c, 'bits', 4, 1, 32),
   layout(c) { return { pins: [{ x: 4, y: 0, w: pv(c, 'bits', 4, 1, 32), o: true, name: 'Y' }], box: [-4, -1, 4, 1] }; },
   frac(c) { const m = wmask(pv(c, 'bits', 4, 1, 32)); return Math.min(+c.props.value || 0, m) / m; },
