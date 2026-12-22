@@ -44,6 +44,63 @@ function pointOnWire(w, x, y) {
   return false;
 }
 
+/* ---------- where the parts' names and values go ---------- */
+
+/** What is written beside a part: its name, its value (either may be missing). */
+function labelLines(c, names, el, sim) {
+  const d = TYPES[c.type], v = d?.label ? d.label(c, el, sim) : '';
+  return [names && c.name, v].filter(Boolean).map(String);
+}
+/* A place for each part's label: on the side the part asks for (labelOff), in one line, unless something is
+   there; then in two lines, or on another side, whichever hides the least. o: { size (in grid units), names,
+   el(c), sim }. Gives a Map of id → { x, y, align, base, stack, middles() }. */
+function placeLabels(comps, wires, o) {
+  const out = new Map(), placed = new Map(), size = o.size, lh = size * 1.2;
+  const boxes = comps.filter((c) => TYPES[c.type]).map((c) => [c.id, ...worldBox(c)]);
+  const lines = wires.map((w) => [Math.min(w.x1, w.x2) - 0.08, Math.min(w.y1, w.y2) - 0.08, Math.max(w.x1, w.x2) + 0.08, Math.max(w.y1, w.y2) + 0.08]);
+  const meet = (r, x1, y1, x2, y2) => Math.max(0, Math.min(r[2], x2) - Math.max(r[0], x1)) * Math.max(0, Math.min(r[3], y2) - Math.max(r[1], y1));
+  const work = [];
+  for (const c of comps) {
+    const d = TYPES[c.type];
+    if (!d || d.annotation) continue;
+    const t = labelLines(c, o.names, o.el?.(c), o.sim);
+    if (!t.length) continue;
+    const wide = t.map((s, i) => textW(s, size)), live = d.liveLabel ? textW('−00.0 mV', size) : 0;
+    if (live) wide[wide.length - 1] = Math.max(wide[wide.length - 1], live);
+    const b = worldBox(c), off = (typeof d.labelOff === 'function' ? d.labelOff(c) : d.labelOff) || [0, -1.2], [wx, wy] = xf(c, off[0], off[1]);
+    const dx = wx - c.x, dy = wy - c.y, cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    const first = Math.abs(dx) > Math.abs(dy) + 0.01 ? (dx > 0 ? 'r' : 'l') : Math.abs(dy) > 0.01 ? (dy < 0 ? 't' : 'b') : 'c';
+    const spots = [[first, wx, wy, 0]];
+    const other = { r: 'ltb', l: 'rtb', t: 'blr', b: 'tlr', c: 'tbrl' }[first];
+    for (const s of other) spots.push(s === 'r' ? [s, b[2] + 0.35, cy, 0.4] : s === 'l' ? [s, b[0] - 0.35, cy, 0.4] : s === 't' ? [s, cx, b[1] - 0.25, 0.5] : [s, cx, b[3] + 0.25, 0.5]);
+    if (first === 'r' || first === 'l') for (const s of [-1.1, 1.1]) spots.push([first, wx, wy + s, 0.3], [other[0], other[0] === 'r' ? b[2] + 0.35 : b[0] - 0.35, cy + s, 0.5]);
+    const all = [];
+    for (const stack of t.length > 1 ? [false, true] : [false]) for (const [s, x, y, cost] of spots) {
+      const w = stack ? Math.max(...wide) : wide.reduce((a, q) => a + q, 0) + (t.length > 1 ? textW('  ', size) : 0), h = lh * (stack ? t.length : 1);
+      const align = s === 'r' ? 'left' : s === 'l' ? 'right' : 'center', base = s === 't' ? 'bottom' : s === 'b' ? 'top' : 'middle';
+      const l = align === 'left' ? x : align === 'right' ? x - w : x - w / 2, top = base === 'bottom' ? y - h : base === 'top' ? y : y - h / 2;
+      const r = [l, top, l + w, top + h];
+      let fixed = cost * 0.12 + (stack ? 0.02 : 0);
+      for (const [id, ...q] of boxes) if (id !== c.id) fixed += meet(r, ...q) * 2;
+      for (const q of lines) fixed += meet(r, ...q) * 6;
+      const mx = (r[0] + r[2]) / 2, rows = stack ? [top + lh / 2, top + 1.5 * lh] : null;
+      all.push({ x, y, align, base, stack, r, fixed, middles: () => (rows ? [[mx, rows[0]], [mx, rows[1]]] : [[l + wide[0] / 2, top + lh / 2], [r[2] - wide[wide.length - 1] / 2, top + lh / 2]]) });
+    }
+    work.push([c.id, all]);
+  }
+  // Each takes its best place; then once more, knowing where the others went.
+  for (let round = 0; round < 3; round++) for (const [id, all] of work) {
+    let best = null, least = Infinity;
+    for (const p of all) {
+      let cost = p.fixed;
+      if (cost < least) for (const [k, q] of placed) if (k !== id) cost += meet(p.r, ...q) * 4;
+      if (cost < least - 1e-9) { least = cost; best = p; }
+    }
+    placed.set(id, best.r); out.set(id, best);
+  }
+  return out;
+}
+
 class Editor {
   constructor(canvas, app) {
     this.cv = canvas;
@@ -1770,7 +1827,7 @@ class Editor {
 
     // labels (screen space)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (settings.showValues && (s >= 9 || !live)) this.drawLabels(ctx, live);
+    if (settings.showValues && (s >= 9 || !live)) this.drawLabels(ctx, live); else this.labelRects = [];
     if (res) drawResults(this, ctx, res);
     if (live) {
       this.drawHeld(ctx);
@@ -1898,28 +1955,33 @@ class Editor {
     this.pointersBusy = busy;
   }
 
+  /* The parts' names and values: each where it is clear of the other parts, the wires and one another
+     (placeLabels). That is worked out when the circuit or the zoom changes, not in every frame. */
   drawLabels(ctx, live) {
-    const app = this.app, s = this.scale;
-    const size = live ? clamp(s * 0.5, 9, 15) : s * 0.5;
+    const app = this.app, s = this.scale, names = app.settings.showNames;
+    const size = live ? clamp(s * 0.5, 9, 15) : s * 0.5, u = Math.round((size / s) * 25) / 25;
+    let L = this.spots;
+    if (!L || L.net !== app.net || L.of !== app.circuit || L.u !== u || L.names !== names || L.n !== app.circuit.components.length) {
+      L = this.spots = { net: app.net, of: app.circuit, u, names, n: app.circuit.components.length, map: placeLabels(app.circuit.components, app.circuit.wires, { size: u, names, el: (c) => app.elOf(c), sim: app.simActive ? app.sim : null }) };
+    }
     ctx.font = `500 ${size}px ${FONT}`;
-    ctx.fillStyle = this.colors.muted;
+    this.labelRects = [];
     for (const c of app.circuit.components) {
-      const def = TYPES[c.type];
-      const el = app.elOf(c);
-      let txt = def.label ? def.label(c, el, app.simActive && !this.print ? app.sim : null) : '';
-      if (app.settings.showNames && c.name) txt = txt ? `${c.name}  ${txt}` : c.name;
-      if (!txt) continue;
-      const off = (typeof def.labelOff === 'function' ? def.labelOff(c) : def.labelOff) || [0, -1.2];
-      const [wx, wy] = xf(c, off[0], off[1]);
-      const dx = wx - c.x, dy = wy - c.y;
-      let mx = 0, my = 0;
-      if (this.moving?.comps.has(c.id)) { mx = this.res.x.value; my = this.res.y.value; }
-      const [px, py] = this.toScreen(wx + mx, wy + my);
-      if (Math.abs(dx) > Math.abs(dy) + 0.01) { ctx.textAlign = dx > 0 ? 'left' : 'right'; ctx.textBaseline = 'middle'; }
-      else if (Math.abs(dy) > 0.01) { ctx.textAlign = 'center'; ctx.textBaseline = dy < 0 ? 'bottom' : 'top'; }
-      else { ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; }
+      const p = L.map.get(c.id), def = TYPES[c.type];
+      if (!p) continue;
+      const lines = labelLines(c, names, app.elOf(c), app.simActive && !this.print ? app.sim : null);
+      if (!lines.length) continue;
+      const show = p.stack ? lines : [lines.join('  ')];
+      let x = p.x, y = p.y;
+      if (this.moving?.comps.has(c.id)) { x += this.res.x.value; y += this.res.y.value; }
+      const [px, py] = this.toScreen(x, y), lh = size * 1.2, H = lh * show.length;
+      ctx.textAlign = p.align; ctx.textBaseline = 'middle';
       ctx.fillStyle = def.liveLabel ? this.colors.fg : this.colors.muted;
-      ctx.fillText(txt, px, py);
+      const top = p.base === 'bottom' ? py - H : p.base === 'top' ? py : py - H / 2;
+      let w = 0;
+      show.forEach((t, k) => { ctx.fillText(t, px, top + lh * (k + 0.5)); w = Math.max(w, ctx.measureText(t).width); });
+      const l = p.align === 'left' ? px : p.align === 'right' ? px - w : px - w / 2;
+      this.labelRects.push([c, l, top, l + w, top + H]);
     }
   }
 

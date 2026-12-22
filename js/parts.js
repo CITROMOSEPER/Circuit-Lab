@@ -688,7 +688,7 @@ resistor R1 A B r={r}
 /* The built-in types, their terminals in order (for the format's help and the AI). */
 function builtinList() {
   return Object.values(TYPES).filter((d) => !d.custom && !d.hidden && !d.annotation && !d.hasSheet && !['text', 'netlabel', 'logicin', 'logicout'].includes(d.type) && d.terms.length)
-    .map((d) => `    ${d.type.padEnd(11)} ${d.terms.length} terminal${d.terms.length > 1 ? 's' : ''}${d.termNames ? ' (' + d.termNames.join(', ') + ')' : d.cat === 'Logic' && d.terms.length > 1 ? ' (inputs, then the output)' : ''}${d.props.filter((p) => !p.type).length ? '; values: ' + d.props.filter((p) => !p.type).map((p) => p.key + (p.unit ? ' [' + p.unit + ']' : '')).join(', ') : ''}`).join('\n');
+    .map((d) => `    ${d.type.padEnd(11)} ${d.terms.length} terminal${d.terms.length > 1 ? 's' : ''}${d.termNames ? ' (' + d.termNames.join(', ') + ')' : d.cat === 'Logic' && d.terms.length > 1 ? ' (inputs, then the output)' : ''}${d.props.filter((p) => !p.type && !p.hidden).length ? '; values: ' + d.props.filter((p) => !p.type && !p.hidden).map((p) => p.key + (p.unit ? ' [' + p.unit + ']' : '')).join(', ') : ''}`).join('\n');
 }
 const partSpec = () => PART_SPEC.replace('${BUILTIN_LIST}', builtinList());
 

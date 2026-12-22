@@ -100,7 +100,7 @@ class Scope {
       tr.last = v;
     }
     this.bn++;
-    const next = time + (app.sim.dt || 0) / (app.sim.sub || 1);
+    const next = time + (app.sim.S?.dt || app.sim.dt || 0);
     if (next - this.b0 < bin * 0.999) return;                  // (this moment isn't over)
     if (this.bn === 1) this.push(time, (tr) => tr.last);
     else {

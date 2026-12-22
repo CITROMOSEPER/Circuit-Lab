@@ -25,6 +25,10 @@ const DEFAULT_SETTINGS = {
   nick: '', turnUrl: '', turnUser: '', turnPass: '',
   export: { format: 'png', area: 'circuit', style: 'live', scale: '2', bg: 'board', grid: false, pictures: true, embed: true },
 };
+/* What a file box asks for. On a computer only the plain extensions: a kind (image/*, audio/*, text/plain) is
+   spelled out by the browser as every extension the system knows for it, and Windows' file window can hang on
+   a list that long when its file types are opened. Phones need the kinds, to offer photos and music. */
+const acceptFor = (list) => (IOS || /Android/.test(navigator.userAgent) ? list : list.split(',').filter((t) => !t.includes('/')).join(','));
 const CIRCUIT_TYPES = [{ description: 'Circuit Lab circuit', accept: { 'application/json': ['.crctlb'] } }];
 const OPEN_TYPES = [{ description: 'Circuit Lab', accept: { 'application/json': ['.crctlb', '.json'], 'image/png': ['.png'], 'image/svg+xml': ['.svg'], 'application/pdf': ['.pdf'] } }];
 
@@ -226,6 +230,7 @@ class App {
     this.net = buildNetlist(this.root);
     this.sim.dt = this.circuit.settings.dt;
     this.sim.trap = this.circuit.settings.method !== 'be';
+    this.sim.adaptive = !this.circuit.settings.fixed;
     this.sim.setNetlist(this.net);
     this.elById = new Map(this.net.elements.map((e) => [e.id, e]));
     this.sheetLinks = sheetLinks(this.net);
@@ -470,7 +475,7 @@ class App {
   /** A sound file part's file (js/devices.js): kept with the pictures, by key; the part decodes it. */
   chooseSoundFile(c) {
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'audio/*,.mp3,.wav,.ogg,.oga,.flac,.m4a,.aac,.opus,.webm';
+    inp.type = 'file'; inp.accept = acceptFor('audio/*,.mp3,.wav,.ogg,.oga,.flac,.m4a,.aac,.opus,.webm');
     inp.onchange = () => { const f = inp.files?.[0]; if (f) this.setSoundFile(c, f); };
     inp.click();
   }
@@ -526,6 +531,8 @@ class App {
           const d = WB.parse(await file.text());
           if (!d.title || d.title === 'Untitled') d.title = file.name.replace(/\.[^.]+$/, '');
           if (this.importCircuit(d, at)) added++; else this.toast(`“${file.name}” is empty`);
+        } else if (/\.(lib|mod|mdl|model|bjt|dio|mos|jft|spice|sp|cir|net|txt)$/i.test(file.name)) {          // a part's SPICE model
+          this.openSpice(null, await Spice.fileText(file)); added++;
         } else if (/^audio\//.test(file.type) || /\.(mp3|wav|ogg|oga|flac|m4a|aac|opus)$/i.test(file.name)) { await this.importSound(file, at); added++; }
         else this.toast(`“${file.name}” isn’t a circuit, a picture, a sound or a PDF`);
       } catch (e) { console.warn(e); this.toast(`Couldn’t import “${file.name}”`); }
@@ -918,7 +925,7 @@ class App {
     for (; i < n; i++) {
       if (!this.sim.step(true)) { this.failed(); break; }
       this.scope.sample(this.sim.t);
-      if ((i & 7) === 7 && performance.now() - t0 > most) { i++; break; }
+      if (((i & 7) === 7 || this.sim.took > 8) && performance.now() - t0 > most) { i++; break; }
     }
     const took = performance.now() - t0;
     this.tight = i < n ? Math.min(6, (this.tight || 0) + 1) : took < 9 ? 0 : this.tight;     // (frames running that it wasn't enough)
@@ -2033,7 +2040,7 @@ class App {
   }
 
   propControl(c, p) {
-    const set = (v, live) => { c.props[p.key] = v; if (live) { this.live(true); this.editor.dirty = true; this.commit(); } else { this.commit(); } };
+    const set = (v, live) => { c.props[p.key] = v; if (p.more) delete c.props.model; if (live) { this.live(true); this.editor.dirty = true; this.commit(); } else { this.commit(); } };
     const v = c.props[p.key];
     if (p.type === 'bool') return this.toggle(v, (x) => set(x, true));
     if (p.type === 'select') {
@@ -2241,12 +2248,13 @@ class App {
       this.row(s1, 'Name', i);
     }
     for (const p of d.props) {
-      if (p.hidden || (p.when && !p.when(c.props))) continue;
+      if (p.hidden || p.more || (p.when && !p.when(c.props))) continue;
       const r = this.row(s1, p.label, this.propControl(c, p));
       r.dataset.key = p.key;
       if (p.type === 'multiline') r.classList.add('col');
     }
     d.inspect?.(this, host, c);                      // a part's own extra controls (a hierarchical sheet's size and pins)
+    if (d.spice) this.inspectModel(host, c);         // (js/spice.js)
     // Live values and the scope, for parts that have something to measure (not texts).
     if (!d.readout || d.annotation) return;
     const s2 = this.section(host, 'Live values');
@@ -2342,6 +2350,8 @@ class App {
     s0.appendChild(b);
     const s1 = this.section(host, 'Simulation');
     this.row(s1, 'Time step', this.numberInput(cs.dt, 's', (v) => { const r = simRate(cs); cs.dt = v; setSimRate(cs, r); this.commit(); this.updateSpeedTitle(); }, { min: 1e-12 }));
+    const ad = this.row(s1, 'Adaptive step', this.toggle(!cs.fixed, (v) => { if (v) delete cs.fixed; else cs.fixed = true; this.commit(); }));
+    ad.title = 'Takes smaller steps where the waves change quickly; the time step is then the largest one';
     this.row(s1, 'Integration', this.dropdown([{ value: 'trap', label: 'Trapezoidal' }, { value: 'be', label: 'Backward Euler' }], cs.method === 'be' ? 'be' : 'trap', (v) => { if (v === 'be') cs.method = 'be'; else delete cs.method; this.commit(); }));
     // The logic levels of every digital part in this circuit: what a 1 is, and from where up an input reads as 1.
     const s2 = this.section(host, 'Logic'), lv = logicLevels(cs);
@@ -2624,6 +2634,7 @@ class App {
         b.onclick = () => { const f = this.segs[seg.dataset.seg]; if (f) f(b.dataset.value); };
       }
     }
+    for (const i of document.querySelectorAll('input[type="file"][accept]')) i.accept = acceptFor(i.accept);
     $('#file-input').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) this.openFile(f); };
     $('#import-input').onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ''; const at = this.importAt; this.importAt = null; if (fs.length) await this.importFiles(fs, at); };
     $('#confirm-ok').onclick = () => this.confirmDone?.(true);
@@ -2746,7 +2757,8 @@ class App {
   openExamples() {
     const host = $('#ex-grid');
     host.innerHTML = '';
-    for (const ex of EXAMPLES) {
+    for (const [ex, first] of EXAMPLE_GROUPS.flatMap((g) => EXAMPLES.filter((e) => e.group === g).map((e, i) => [e, !i && g]))) {
+      if (first) { const h = document.createElement('h3'); h.textContent = first; host.appendChild(h); }
       const tile = document.createElement('div'); tile.className = 'g-tile';
       const icon = document.createElement('button'); icon.className = 'g-icon'; icon.setAttribute('aria-label', 'Open: ' + ex.name);
       icon.appendChild(this.previewCanvas(this.exampleData(ex)));
@@ -2790,6 +2802,7 @@ class App {
     const x = this.settings.export;
     const set = (k) => (v) => { x[k] = v; this.saveSettings(); this.renderExport(); };
     for (const k of ['format', 'area', 'style', 'scale', 'bg']) this.segs[k] = set(k);
+    this.buildSpice();
     for (const b of document.querySelectorAll('[data-xswitch]')) b.onclick = () => { const k = b.dataset.xswitch; x[k] = !x[k]; this.saveSettings(); this.renderExport(); };
     $('#btn-export').onclick = () => this.doExport();
   }
@@ -2804,7 +2817,8 @@ class App {
     for (const k of ['format', 'area', 'style', 'scale', 'bg']) this.setSeg(k, x[k]);
     document.querySelector('.seg[data-seg="area"] [data-value="page"]').disabled = !page;
     document.querySelector('.seg[data-seg="area"] [data-value="selection"]').disabled = !hasSel;
-    const vector = x.format === 'svg' || x.format === 'pdf';
+    const vector = x.format === 'svg' || x.format === 'pdf', data = x.format === 'kicad' || x.format === 'spice';     // (data: the circuit for another program, not a picture of it)
+    $('#picture-block').hidden = data;
     $('#scale-block').hidden = vector;
     const opaque = x.format === 'jpeg' || x.format === 'bmp' || x.format === 'pdf';
     document.querySelector('.seg[data-seg="bg"] [data-value="none"]').disabled = opaque;
@@ -2816,10 +2830,13 @@ class App {
       png: 'Lossless picture, transparency allowed.', jpeg: 'Small photo-style picture, no transparency.', webp: 'Small modern picture format.',
       bmp: 'Uncompressed bitmap, for older programs.', svg: 'Vector drawing: sharp at any size, editable in Inkscape or Illustrator.',
       pdf: page ? `Vector PDF at the sheet’s real size (${this.circuit.board.name}).` : 'Vector PDF, 0.1 inch per grid step.',
+      kicad: 'The whole circuit as a KiCad schematic (KiCad 7 or newer), its symbols inside.',
+      spice: 'The whole circuit as a SPICE netlist, for LTspice or ngspice.',
     }[x.format];
+    $('#exp-size').hidden = data;
     const r = this.exportRect();
     $('#exp-size').textContent = r ? (vector ? `${Math.round(r.w * GRID_MM)} × ${Math.round(r.h * GRID_MM)} mm` : (() => { const k = this.rasterScale(r); return `${Math.round(r.w * k)} × ${Math.round(r.h * k)} pixels`; })()) : 'Nothing to export yet.';
-    $('#btn-export').disabled = !r;
+    $('#btn-export').disabled = data ? !this.root.components.length : !r;
   }
   exportRect() {
     const x = this.settings.export, ed = this.editor;
@@ -2829,6 +2846,8 @@ class App {
     const b = Editor.prototype.contentBounds.call({ app: { circuit: { components: items.comps, wires: items.wires, pictures: x.pictures ? items.pics : [] } } });
     void ed;
     if (!b) return null;
+    // (the names and values beside the parts too)
+    if (this.settings.showValues) for (const { r } of placeLabels(items.comps, items.wires, { size: 0.5, names: this.settings.showNames, el: (c) => this.elOf(c) }).values()) { b[0] = Math.min(b[0], r[0] + 0.5); b[1] = Math.min(b[1], r[1] + 0.5); b[2] = Math.max(b[2], r[2] - 0.5); b[3] = Math.max(b[3], r[3] - 0.5); }
     const m = 1.5;
     return { x: b[0] - m, y: b[1] - m, w: b[2] - b[0] + 2 * m, h: b[3] - b[1] + 2 * m };
   }
@@ -2838,8 +2857,30 @@ class App {
     k = Math.min(k, max / r.w, max / r.h, Math.sqrt(100e6 / (r.w * r.h)));
     return k;
   }
+  /** The circuit for another program: a KiCad schematic (with its sheets, a .zip of them) or a SPICE netlist. */
+  async exportData(format) {
+    const name = this.safeName();
+    let blob, ext = 'cir', what = 'SPICE', left = [];
+    if (format === 'kicad') {
+      const { files } = KiCad.write(this.root, name);
+      what = 'KiCad'; ext = files.length > 1 ? 'zip' : 'kicad_sch';
+      blob = files.length > 1 ? KiCad.zip(files) : new Blob([files[0].text], { type: 'application/x-kicad-schematic' });
+    } else {
+      const s = Spice.write(this.root, { title: this.shownTitle(), tmax: this.scope.traces.length ? this.scope.timeDiv * 10 : 0 });
+      left = s.left; blob = new Blob([s.text], { type: 'text/plain' });
+    }
+    this.closeSheet('#export');
+    if (!(await this.saveBlob(blob, `${name}.${ext}`, `${what} file`, ext))) return;
+    if (left.length) this.toast(`Exported ${what}, without what SPICE has no part for: ${left.slice(0, 8).join(', ')}${left.length > 8 ? '…' : ''}`, null, null, 9000);
+    else this.toast(`Exported ${what}`);
+  }
   async doExport() {
-    const x = this.settings.export, r = this.exportRect();
+    const x = this.settings.export;
+    if (x.format === 'kicad' || x.format === 'spice') {
+      try { await this.exportData(x.format); } catch (e) { console.error(e); this.toast(`Export failed: ${e.message || e}`); }
+      return;
+    }
+    const r = this.exportRect();
     if (!r) return;
     const btn = $('#btn-export');
     btn.disabled = true;
@@ -3594,7 +3635,7 @@ class App {
     const c = this.root;
     if (m.settings && typeof m.settings === 'object') {
       const s = m.settings;
-      c.settings = { dt: Number.isFinite(s.dt) && s.dt > 0 ? s.dt : c.settings.dt, speed: Number.isFinite(s.speed) && s.speed >= 1 ? s.speed : c.settings.speed, ...(Number.isFinite(s.rate) && s.rate > 0 ? { rate: s.rate } : {}), ...(s.method === 'be' ? { method: 'be' } : {}), ...(Number.isFinite(s.vhigh) && s.vhigh > 0 ? { vhigh: s.vhigh } : {}), ...(Number.isFinite(s.vth) && s.vth > 0 ? { vth: s.vth } : {}) };
+      c.settings = { dt: Number.isFinite(s.dt) && s.dt > 0 ? s.dt : c.settings.dt, speed: Number.isFinite(s.speed) && s.speed >= 1 ? s.speed : c.settings.speed, ...(Number.isFinite(s.rate) && s.rate > 0 ? { rate: s.rate } : {}), ...(s.method === 'be' ? { method: 'be' } : {}), ...(s.fixed ? { fixed: true } : {}), ...(Number.isFinite(s.vhigh) && s.vhigh > 0 ? { vhigh: s.vhigh } : {}), ...(Number.isFinite(s.vth) && s.vth > 0 ? { vth: s.vth } : {}) };
     }
     if (m.board) c.board = normalizeBoard(m.board);
     if (typeof m.title === 'string' && document.activeElement !== $('#doc-title')) { this.title = m.title === 'Untitled' ? '' : m.title.slice(0, 80); this.showTitle(); }
@@ -3736,6 +3777,7 @@ function isDarkColor(c) {
 
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(SheetMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(NovaMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(SpiceMixin));
 if (typeof PartsMixin !== 'undefined') Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PartsMixin));
 window.app = new App();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {

@@ -1,6 +1,6 @@
 'use strict';
 // Netlist extraction + Modified Nodal Analysis transient simulator
-// (Newton-Raphson for non-linear parts, trapezoidal / backward-Euler integration).
+// (Newton-Raphson for non-linear parts, trapezoidal / backward-Euler integration, in steps as small as the waves need).
 
 
 const GMIN = 1e-9;
@@ -360,9 +360,32 @@ class SparseLU {
 }
 
 /* Parts with nothing to remember from a step but their currents. */
-const LATER = new Set(['resistor', 'pot', 'dc', 'ac', 'iac', 'isrc', 'rail', 'switch', 'button', 'button_nc', 'spdt', 'diode', 'zener', 'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'ammeter']);
+const LATER = new Set(['resistor', 'pot', 'dc', 'ac', 'iac', 'isrc', 'rail', 'switch', 'button', 'button_nc', 'spdt', 'zener', 'ammeter']);
 /* Nonlinear parts whose curves bend gently on the scale of a tenth of a millivolt (see newton). */
-const SMOOTH = new Set(['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'rgbled', 'seg7', 'ledmatrix', 'optocoupler']);
+const SMOOTH = new Set(['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'rgbled', 'seg7', 'ledmatrix', 'optocoupler']);
+
+/* What the adaptive step watches: everything that has a memory of its own (a capacitor's voltage, a coil's
+   current, an op-amp's output, a transistor's gate), as it would be after the step just worked out. */
+const WATCH = {
+  capacitor: (el, S) => S.V(el.n[0]) - S.V(el.n[1]),
+  inductor: (el, S) => el.geq * (S.V(el.n[0]) - S.V(el.n[1])) + el.ih,
+  transformer: [0, 1].map((k) => (el, S) => { const m = el.m, n = el.n, a = S.V(n[0]) - S.V(n[1]), b = S.V(n[2]) - S.V(n[3]); return k ? m.g12 * a + m.g22 * b + m.ih2 : m.g11 * a + m.g12 * b + m.ih1; }),
+  cttransformer: [0, 1, 2].map((k) => (el, S) => { const n = el.n, v = [S.V(n[0]) - S.V(n[1]), S.V(n[2]) - S.V(n[3]), S.V(n[3]) - S.V(n[4])]; return el.m.G[k].reduce((s, g, j) => s + g * v[j], el.m.ih[k]); }),
+  relay: (el, S) => el.rl.g * (S.V(el.n[0]) - S.V(el.n[1])) + el.rl.ih,
+  motor: (el, S) => el.rl.g * (S.V(el.n[0]) - S.V(el.n[1])) + el.rl.ih,
+  opamp: (el, S) => S.V(el.n[2]),
+  npn: (el, S) => S.V(el.n[0]) - S.V(el.n[1]), pnp: (el, S) => S.V(el.n[0]) - S.V(el.n[1]),
+  nmos: (el, S) => S.V(el.n[0]) - S.V(el.n[1]), pmos: (el, S) => S.V(el.n[0]) - S.V(el.n[1]),
+  njf: (el, S) => S.V(el.n[0]) - S.V(el.n[1]), pjf: (el, S) => S.V(el.n[0]) - S.V(el.n[1]),
+};
+const AMPS = new Set(['inductor', 'transformer', 'cttransformer', 'relay', 'motor']);
+const FINEST = 9;                  // the smallest step: the time step / 2^FINEST
+const DEEPEST = 20;                // … and where Newton finds no answer (two transistors flipping each other over)
+const AFTER_JUMP = 6;              // the step taken after something switches: the time step / 2^AFTER_JUMP
+const STEP_TOL = 1e-3;             // the error a step may make, as a part of how big the signal is
+/* Where a generator's wave jumps or bends, as parts of its period. */
+const EDGES = { square: (d) => [0, d], pulse: (d) => [0, d], triangle: () => [0, 0.5], sawtooth: () => [0] };
+const waveOf = (el) => (el.type === 'clock' ? { wave: 'pulse', amp: 1, f: +el.c.props.f } : el.c.props);
 
 /* ------------------------------------------------------------------ */
 /* Simulator                                                           */
@@ -372,6 +395,7 @@ class Simulator {
   constructor() {
     this.dt = 5e-6;
     this.trap = true;
+    this.adaptive = true;          // the step gets smaller where the waves need it (the time step is the largest it takes)
     this.t = 0;
     this.states = new Map();
     this.net = null;
@@ -431,8 +455,16 @@ class Simulator {
     for (const el of this.digital) el.still = 0;
     this.lights = net.elements.filter((el) => el.def.light);
     this.reactive = net.elements.some((el) => el.def.acStamp || el.def.reactive);
-    this.follow = this.reactive && !this.digital.length && !net.elements.some((el) => el.def.logicOuts?.length);
-    if (!this.follow) this.sub = 1;
+    // Logic decides once every time step (that is its delay), however small the steps between.
+    const logic = (el) => el.def.digital || el.def.logicOuts?.length;
+    this.between = this.accepters.filter((el) => !logic(el));
+    this.watch = [];
+    for (const el of net.elements) { const w = WATCH[el.type]; if (w) for (const get of Array.isArray(w) ? w : [w]) this.watch.push({ el, get, amps: AMPS.has(el.type) }); }
+    this.waves = net.elements.filter((el) => el.type === 'ac' || el.type === 'iac' || el.type === 'clock');
+    const nw = this.watch.length;
+    this.w0 = new Float64Array(nw); this.w1 = new Float64Array(nw); this.w2 = new Float64Array(nw); this.wn = new Float64Array(nw); this.wtop = new Float64Array(nw);
+    this.known = 0; this.h1 = this.h2 = 0;                   // (how many past values there are, and the steps between them)
+    this.fine = AFTER_JUMP; this.took = 1; this.easy = false;
     this.findDrivers();
 
     this.nodeRows = nodeRows;
@@ -589,12 +621,115 @@ class Simulator {
   step(quick = false) {
     if (!this.net) return true;
     this.S.inStep = true; this.S.quick = quick;
-    let ok = true;
-    const m = this.sub || 1, h = this.dt / m;
-    for (let k = 0; k < m && ok; k++) { ok = this.advance(h, 0); if (ok && k < m - 1) this.each?.(this.t); }
+    const ok = this.adaptive && this.reactive && this.S.mode === 'tran' && !this.noise && this.size ? this.adapt() : this.advance(this.dt, 0);
     this.S.inStep = this.S.quick = false;
-    if (ok && this.follow) this.pace();
     return ok;
+  }
+
+  /* ---------- the adaptive step ----------
+     One time step, in as many parts as it needs: dt / 2^fine each. After each part, how far it is off is
+     estimated (settled); one that is off by too much is thrown away and taken again, smaller, and when they are
+     well within what is allowed the next are larger. Powers of two, so that a linear circuit's
+     matrix comes round again (SparseLU.solve, keep). A generator's edges are met exactly: a part ends just
+     before the edge and the next starts there, small. */
+  adapt() {
+    const dt = this.dt, t0 = this.t, eps = dt * 1e-6;
+    let done = 0, n = 0;
+    const floor = this.waveFloor();
+    let edge = this.nextEdge(t0) - t0;
+    while (dt - done > eps) {
+      const atEdge = edge < dt - 2 * eps, onEnd = !atEdge && edge < dt + 2 * eps, rem = (atEdge ? edge - eps : dt) - done;
+      if (rem <= eps * 0.01) { this.afresh(); edge = this.nextEdge(t0 + done + 2 * eps) - t0; continue; }
+      let h = dt / 2 ** Math.max(this.fine, floor);
+      if (h > rem * 0.8) h = rem;
+      const last = !atEdge && rem === h, r = this.attempt(h, last, last && onEnd ? 4 * eps : 0);
+      if (r < 0) return false;
+      if (!r) continue;
+      done += h; n++;
+      if (last && onEnd) this.afresh();
+      if (atEdge && rem === h) { this.afresh(); edge = this.nextEdge(t0 + done + 2 * eps) - t0; }
+      if (!last) { this.each?.(this.t); }
+      // Larger again, when it lets the parts line up.
+      const up = dt / 2 ** (this.fine - 1);
+      if (this.easy && this.fine > 0 && (Math.abs(done / up - Math.round(done / up)) < 1e-6 || last)) this.fine--;
+    }
+    this.t = t0 + dt; this.took = n;
+    return true;
+  }
+  /** Something switches here: what was learnt of the waves so far says nothing about what follows. */
+  afresh() { this.known = Math.min(this.known, 1); this.be = 2; this.fine = Math.max(this.fine, AFTER_JUMP); this.d1.fill(0); this.e1.fill(0); }
+  /** The next edge of a generator after time t (Infinity: none; one with more than a few to a step is left alone). */
+  nextEdge(t) {
+    let next = Infinity;
+    for (const el of this.waves) {
+      const p = waveOf(el), at = EDGES[p.wave]?.(p.duty ?? 0.5);
+      if (!at || !(p.amp && p.f * this.dt < 0.25)) continue;
+      const ph = t * p.f + (p.phase || 0) / 360, base = Math.floor(ph);
+      for (const a of at) next = Math.min(next, t + (base + a + (base + a > ph + 1e-9 ? 0 : 1) - ph) / p.f);
+    }
+    return next;
+  }
+  /** At least how fine the parts have to be for the sine waves put in: 20 to a cycle (where that can be had). */
+  waveFloor() {
+    let f = 0;
+    for (const el of this.waves) { const p = waveOf(el); if (p.amp && p.f > f) f = p.f; }
+    const k = Math.ceil(Math.log2(20 * f * this.dt));
+    return k > 0 && k <= FINEST ? k : 0;
+  }
+  /** One part of h: 1 taken, 0 not good enough (fine is raised: try again), -1 it can't be solved.
+      shy: the generators as they are this much before its end (an edge falls right on it). */
+  attempt(h, last, shy = 0) {
+    const n = this.size, S = this.S, x = this.x, xo = this.xo, m = this.nodeRows, d1 = this.d1, e1 = this.e1, dt = this.dt;
+    const smaller = h > (dt / 2 ** FINEST) * 1.5;               // (there is a smaller one to try)
+    const again = (k) => { x.set(xo); S.x = x; this.fine = Math.min(DEEPEST, Math.max(k, Math.ceil(Math.log2(dt / h) - 1e-9) + 1)); return 0; };
+    S.dt = h; S.trap = this.trap && this.be <= 0; S.t = this.t + h - shy;
+    xo.set(x);
+    if (this.smooth && S.trap) for (let i = 0; i < m; i++) x[i] += d1[i] * h;       // (start where the voltages are heading)
+    const deeper = h > (dt / 2 ** DEEPEST) * 1.5 && !(this.ncSkip > 0);
+    let r = this.newton(deeper ? 24 : 100);
+    if (r < 0) return -1;
+    if (!r && deeper) return again(this.fine + 3);
+    if (!r) { if (!(this.ncSkip > 0)) this.ncSkip = 200; } else if (this.ncSkip > 0) this.ncSkip--;
+    if (this.known > 1 && this.jumped(h)) {                      // something switched: in small steps from here
+      if (h > (dt / 2 ** AFTER_JUMP) * 1.01) { again(AFTER_JUMP); this.afresh(); return 0; }
+      if (S.trap) {                                              // (the trapezoidal rule rings after a jump: backward Euler settles)
+        S.trap = false; this.be = 2; x.set(xo);
+        r = this.newton();
+        if (r < 0) return -1;
+      }
+    }
+    const e = this.off(h);
+    if (e > 1 && smaller) return again(Math.min(FINEST, this.fine + (e > 60 ? 2 : 1)));
+    this.easy = e < (S.trap ? 0.08 : 0.2);                       // (a step twice as large would still do)
+    for (let i = 0; i < m; i++) { const d = (x[i] - xo[i]) / h; e1[i] = d - d1[i]; d1[i] = d; }
+    const { w0, w1, w2, wn } = this;
+    w2.set(w1); w1.set(w0); w0.set(wn);
+    this.h2 = this.h1; this.h1 = h; this.known = Math.min(3, this.known + 1);
+    if (this.be > 0) this.be--;
+    this.converged = !!r;
+    this.t += h;
+    this.finish(h, last);
+    return 1;
+  }
+  /* How far off the step just worked out is, 1 being all that is allowed: each watched value against where the
+     last ones point (a line for backward Euler, a parabola for the trapezoidal rule), which tells the bend
+     each rule leaves out. */
+  off(h) {
+    const { watch, w0, w1, w2, wn, wtop, h1, h2, S } = this, trap = S.trap && this.known > 2;
+    let worst = 0, top = 0;
+    for (let i = 0; i < this.nodeRows; i++) { const a = Math.abs(this.x[i]); if (a > top) top = a; }
+    const kt = (h * h) / (2 * (h + h1) * (h + h1 + h2)), ke = h / (h + h1);
+    for (let i = 0; i < watch.length; i++) {
+      const v = wn[i] = watch[i].get(watch[i].el, S), a = Math.abs(v);
+      if (a > wtop[i]) wtop[i] = a; else wtop[i] -= (wtop[i] - a) * 1e-4;
+      if (this.known < 2) continue;
+      const s = (w0[i] - w1[i]) / h1;
+      let p = w0[i] + s * h, k = ke;
+      if (trap) { p += ((s - (w1[i] - w2[i]) / h2) / (h1 + h2)) * h * (h + h1); k = kt; }
+      const e = (Math.abs(v - p) * k) / (STEP_TOL * (watch[i].amps ? wtop[i] : Math.max(wtop[i], 0.02 * top)) + 1e-7);
+      if (e > worst) worst = e;
+    }
+    return worst;
   }
   /** The currents a quick step left out, as of the last one. */
   catchUp() {
@@ -605,24 +740,6 @@ class Simulator {
     for (const el of this.later) { el.def.accept(el, S); if (el.def.over) el.st.over = !!el.def.over(el, S); }
     for (const el of this.digital) el.def.currents(el, S);
     S.quick = q;
-  }
-  /* A wave with only a few steps to its cycle (an LC ringing faster than the time step can follow)
-     comes out as jagged nonsense. Where the voltages keep bending that sharply, each step is made in
-     2, 4 or 8 parts, until they are smooth again. (Only in circuits without logic: a gate's delay is a step.) */
-  pace() {
-    const x = this.x, d1 = this.d1, e1 = this.e1;
-    let top = 1e-9, rough = false, near = false;
-    for (let i = 0; i < this.nodeRows; i++) top = Math.max(top, Math.abs(x[i]));
-    for (let i = 0; i < this.nodeRows; i++) {
-      const d = Math.abs(d1[i]), p = Math.abs(d1[i] - e1[i]);
-      if (d + p < 0.005 * top) continue;
-      const q = Math.abs(e1[i]) / (d + p);
-      if (q > 0.3) rough = true; else if (q > 0.12) near = true;
-    }
-    this.rough = clamp((this.rough || 0) + (rough ? 1 : near ? 0 : -0.25), -100, 8);
-    const m = this.sub || 1;
-    if (this.rough >= 8 && m < 8) { this.sub = m * 2; this.rough = 0; this.be = Math.max(this.be, 1); }
-    else if (this.rough <= -100 && m > 1) { this.sub = m / 2; this.rough = 0; this.be = Math.max(this.be, 1); }
   }
   /** One step of h (or, where Newton finds no answer for it, two of half as much, a few times over). */
   advance(h, depth) {
@@ -636,7 +753,7 @@ class Simulator {
     if (this.noise) this.kick();
     xo.set(x);
     // Start where the voltages are heading: the answer is nearly there already.
-    if (this.smooth && S.trap && S.mode === 'tran' && !this.noise) { const d1 = this.d1; for (let i = 0; i < this.nodeRows; i++) x[i] += d1[i]; }
+    if (this.smooth && S.trap && S.mode === 'tran' && !this.noise) { const d1 = this.d1; for (let i = 0; i < this.nodeRows; i++) x[i] += d1[i] * h; }
     let r = this.newton();
     if (r < 0) return false;
     if (!r && S.mode === 'tran' && depth < 4 && !(this.ncSkip > 0)) {
@@ -650,7 +767,7 @@ class Simulator {
        switch, a logic output): for ever, across an ideal source and a capacitor. So a step with a jump in
        it is worked out again, and the next one too, by backward Euler, which settles at once. */
     if (this.reactive && this.trap && S.mode === 'tran') {
-      if (S.trap && this.jumped()) {
+      if (S.trap && this.jumped(h)) {
         this.be = 2; S.trap = false;
         const keep = this.xt && this.xt.length === n ? this.xt : (this.xt = new Float64Array(n));
         keep.set(x); x.set(xo);
@@ -658,7 +775,7 @@ class Simulator {
         if (r < 0) return false;
         if (!r) { x.set(keep); S.trap = true; r = this.newton(); if (r < 0) return false; }
       }
-      for (let i = 0; i < this.nodeRows; i++) { const d = x[i] - xo[i]; this.e1[i] = d - this.d1[i]; this.d1[i] = d; }
+      for (let i = 0; i < this.nodeRows; i++) { const d = (x[i] - xo[i]) / h; this.e1[i] = d - this.d1[i]; this.d1[i] = d; }
     }
     if (this.be > 0) this.be--;
     this.converged = !!r;
@@ -667,17 +784,18 @@ class Simulator {
     this.finish(h);
     return true;
   }
-  /** Did a node's voltage jump in this step: leave its course by far more than it bent before? */
-  jumped() {
+  /** Did a node's voltage jump in this step: leave its course by far more than it bent before? (d1: how fast each
+      was changing, e1: how much that changed.) */
+  jumped(h) {
     const x = this.x, xo = this.xo, d1 = this.d1, e1 = this.e1;
     for (let i = 0; i < this.nodeRows; i++) {
-      const e = Math.abs(x[i] - xo[i] - d1[i]);
-      if (e > 1e-6 + 1e-3 * Math.max(Math.abs(x[i]), Math.abs(xo[i])) + 4 * Math.max(Math.abs(d1[i]), Math.abs(e1[i]))) return true;
+      const e = Math.abs(x[i] - xo[i] - d1[i] * h);
+      if (e > 1e-6 + 1e-3 * Math.max(Math.abs(x[i]), Math.abs(xo[i])) + 4 * h * Math.max(Math.abs(d1[i]), Math.abs(e1[i]))) return true;
     }
     return false;
   }
-  /** Every part takes the step as worked out. */
-  finish(h) {
+  /** Every part takes the step as worked out (last: it ends a time step, where the logic decides). */
+  finish(h, last = true) {
     const S = this.S, net = this.net;
     /* Starting up, every output begins at 0 and the levels the inputs hold ripple through the logic:
        a clock that is simply high from the start must not look like it just rose. So until a step
@@ -688,12 +806,12 @@ class Simulator {
     this.stale = true;
     S.noisy = !!this.noise;
     if (!S.quick) this.catchUp();
-    for (const el of this.accepters) el.def.accept(el, S);
+    for (const el of last ? this.accepters : this.between) el.def.accept(el, S);
     for (const el of this.takers) el.st.over = !!el.def.over(el, S);     // (more than it takes: it would burn out)
     if (this.noise) for (const el of net.elements) if (el.st.q === 3) el.st.q = Math.random() < 0.5 ? 0 : 1;
-    if (S.boot) this.boot = this.boot >= 200 || (this.boot > 2 && sig() === was) ? 0 : this.boot + 1;
-    this.resolveDigital();
-    if (this.shared.length) this.checkDrivers();
+    if (last && S.boot) this.boot = this.boot >= 200 || (this.boot > 2 && sig() === was) ? 0 : this.boot + 1;
+    if (last) this.resolveDigital();
+    if (last && this.shared.length) this.checkDrivers();
     if (this.lights.length) {
       const k = this.lightTau > 0 ? 1 - Math.exp(-h / this.lightTau) : 1;
       for (const el of this.lights) {
@@ -710,10 +828,10 @@ class Simulator {
     for (let i = 0; i < m; i++) k[i] = this.x[i] + (Math.random() - 0.5) * this.noise;
   }
   /** Newton-Raphson for the step at hand: 1 settled, 0 not within its tries, -1 it can't be solved. */
-  newton() {
+  newton(tries = 100) {
     const net = this.net, n = this.size, S = this.S, lu = this.lu;
     const A = this.A, b = this.b, x = this.x;
-    const maxIter = this.nonlinear ? 100 : 1;
+    const maxIter = this.nonlinear ? tries : 1;
     for (let iter = 0; iter < maxIter; iter++) {
       S.limited = false; S.iter = iter; S.x = x;
       if (iter === 0) {

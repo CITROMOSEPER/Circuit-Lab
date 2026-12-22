@@ -6,10 +6,16 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
 ## Features
 
 - **Real simulation, not animation** — modified nodal analysis with Newton–Raphson for non-linear parts and
-  trapezoidal (or backward-Euler) transient integration, every time step.
+  trapezoidal (or backward-Euler) transient integration. The step adapts: smaller wherever the error of a step
+  would show, and exactly on a generator's edges.
+- **Real limits**: op-amps with a gain-bandwidth and a slew rate; bipolar transistors by SPICE's Gummel–Poon
+  equations (Early effect, high-level injection, junction capacitances, transit time); MOSFETs, JFETs and diodes
+  with their capacitances. So a Bode plot falls off where the real circuit's does.
+- **SPICE and KiCad**: read any diode, transistor, MOSFET or JFET `.model` line (pasted, or from a `.lib` file), or
+  pick a common part by name; export the circuit as a SPICE netlist (LTspice, ngspice) or a KiCad schematic.
 - **Parts**: resistor, potentiometer, capacitor, inductor, transformer, lamp · DC / function generator
   (sine, square, triangle, sawtooth, pulse) / current source / AC current source / voltage rail · switch, push button, changeover
-  switch · diode, Zener, LED, NPN/PNP (Ebers–Moll), N/P-MOSFET (square-law), op-amp with rail clamping ·
+  switch · diode, Zener, LED, NPN/PNP, N/P-MOSFET, N/P-JFET, op-amp · 555 timer, delay timer (on, off or on-off delay) ·
   NOT/AND/NAND/OR/NOR/XOR/XNOR, D flip-flop, clock, logic input/output · voltmeter, ammeter · net labels (KiCad's
   shapes), text notes. Resistors and logic gates in US/ANSI or IEC symbols (Settings).
 - **Bench instruments**, each a part to wire up with a front panel of its own (double-tap it):
@@ -63,6 +69,7 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
 - **Stickers**: save any group of parts as a sticker and put it on any board; built-in stickers included.
 - **Pictures and PDFs**: import PNG, JPEG, WebP, BMP, GIF and SVG pictures and PDF pages (drop, paste or
   menu); resize, fade or lock them to trace a schematic.
+- **Examples**: 33 circuits, from an LED and a switch to a boost converter and a Wien bridge.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).
@@ -135,6 +142,8 @@ Circuit Lab part file.
 | `js/examples.js` | Built-in example circuits |
 | `js/sheets.js` | Hierarchical sheets: the block, its pins, opening and leaving sheets |
 | `js/parts.js` | Custom parts: the `.crctlbpart` format (`PART_SPEC`), its formula language, the part editor, making parts with AI |
+| `js/spice.js` | SPICE: reading `.model` lines into parts, the parts known by name, and the netlist export |
+| `js/kicad.js` | The KiCad schematic export (one file, or a .zip with hierarchical sheets) |
 | `js/ai.js`, `js/picker.js` | From Whiteboard: AI with your own key (Settings → AI); the colour picker |
 | `js/richtext.js` | Nova's text: Markdown, and maths in LaTeX (typeset as in Whiteboard) |
 | `js/nova.js` | Nova: the AI side panel, its chats, what it sees of the circuit and the changes it makes |

@@ -134,6 +134,7 @@ const Analysis = {
     stampAll(0);
     const A0 = Float64Array.from(A);
     const stamper = (M) => ({
+      M(i, j, g) { if (i >= 0 && j >= 0) M[i * n + j] += g; },
       G(a, c, g) { if (a > 0) M[(a - 1) * n + a - 1] += g; if (c > 0) M[(c - 1) * n + c - 1] += g; if (a > 0 && c > 0) { M[(a - 1) * n + c - 1] -= g; M[(c - 1) * n + a - 1] -= g; } },
       VCCS(a, bb, c, d, g) { const m = (i, j, v) => { if (i > 0 && j > 0) M[(i - 1) * n + j - 1] += v; }; m(a, c, g); m(a, d, -g); m(bb, c, -g); m(bb, d, g); },
     });
@@ -348,6 +349,7 @@ function drawResults(ed, ctx, res) {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = VC; ctx.fillText(t, x, y + size * 0.05);
   }
   for (const c of app.circuit.components) { const b = worldBox(c), p = ed.toScreen(b[0], b[1]), q = ed.toScreen(b[2], b[3]); taken.push([c, ...p, ...q]); }
+  for (const [c, ...r] of ed.labelRects || []) taken.push([null, ...r]);
   const crowd = (c, r) => taken.reduce((sum, [who, x1, y1, x2, y2]) => sum + (who === c ? 0 : Math.max(0, Math.min(r[2], x2) - Math.max(r[0], x1)) * Math.max(0, Math.min(r[3], y2) - Math.max(r[1], y1))), 0);
   const lw = Math.max(1.2, s * 0.08), hr = clamp(s * 0.3, 4, live ? 9 : 1e9);
   for (const { c, el, d, t, two } of parts) {

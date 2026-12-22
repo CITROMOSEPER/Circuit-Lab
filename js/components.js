@@ -126,6 +126,11 @@ function diodeI(v, Is, nVt, vz, rs) {
   return i;
 }
 
+/* Where a breakdown at v volts starts in the exponential above, so that it is really v at the current it is
+   given for (a Zener at 5 mA, as its datasheet has it). */
+const breakAt = (v, i, Is, nVt) => (v > 0 ? Math.max(v - nVt * Math.log(i / Is + 1), 0.05) : 0);
+const zenerV = (c) => breakAt(+c.props.vz, 5e-3, 1e-14, VT);
+
 function diodeStamp(el, S, Is, nVt, vz, rs) {
   const st = el.st;
   const [a, c] = el.n;
@@ -159,6 +164,51 @@ function diodeStamp(el, S, Is, nVt, vz, rs) {
   gd += 1e-12;
   S.G(a, c, gd);
   S.Isrc(a, c, id - gd * v);
+}
+
+/* ---------- the small capacitances inside parts ----------
+   What makes an amplifier fall off at high frequencies: a junction's depletion charge (which shrinks as it is
+   reverse biased) and the charge that is on its way through it (its transit time × its current), and a
+   transistor's gate capacitances. Each is a charge q(v) with a slope c = dq/dv, kept in st.q[k] with the
+   current that filled it, st.qi[k]. They are often far faster than the time step, where the trapezoidal rule
+   would ring; so their rule leans a little toward backward Euler (0.5 would be trapezoidal, 1 is Euler). */
+const THETA = 0.6;
+let QQ = 0, QC = 0;
+/** A junction's depletion charge and capacitance at v, as SPICE has it (straight on past half its potential). */
+function depletion(v, cj, vj = 0.75, m = 0.33) {
+  if (!(cj > 0)) { QQ = QC = 0; return; }
+  if (v < 0.5 * vj) { const a = 1 - v / vj, s = a ** -m; QC = cj * s; QQ = (cj * vj * (1 - a * s)) / (1 - m); return; }
+  const f1 = (vj / (1 - m)) * (1 - 0.5 ** (1 - m)), f2 = 0.5 ** (1 + m), f3 = 1 - 0.5 * (1 + m);
+  QC = (cj / f2) * (f3 + (m * v) / vj);
+  QQ = cj * (f1 + (f3 * (v - 0.5 * vj) + (m / (2 * vj)) * (v * v - 0.25 * vj * vj)) / f2);
+}
+let CI = 0, CG = 0;
+/** The current filling charge k of a part, now q with slope c: CI, and its slope CG. */
+function chargeI(st, S, k, q, c) {
+  const th = S.trap ? THETA : 1, a = 1 / (th * S.dt);
+  CI = a * (q - (st.q[k] || 0)) - ((1 - th) / th) * (st.qi[k] || 0); CG = a * c;
+}
+/** The step is taken: charge k is q. Gives the current that filled it. */
+function chargeTake(st, S, k, q) { chargeI(st, S, k, q, 0); st.q[k] = q; st.qi[k] = CI; return CI; }
+const chargeInit = (st, n) => { st.q = new Array(n).fill(0); st.qi = new Array(n).fill(0); };
+/** Fixed capacitances between a part's nodes: list of [a, b, farads], from charge k0 on. */
+function capsStamp(st, S, list, k0 = 0) {
+  if (S.mode !== 'tran') return;
+  list.forEach(([a, b, c], k) => {
+    if (!(c > 0)) return;
+    const v = S.V(a) - S.V(b);
+    chargeI(st, S, k0 + k, c * v, c);
+    S.G(a, b, CG); S.Isrc(a, b, CI - CG * v);
+  });
+}
+/** … and once the step is taken: their currents go to the terminals they join (ends: [from, to] of each). */
+function capsTake(el, S, list, ends, k0 = 0) {
+  if (S.mode !== 'tran') return;
+  list.forEach(([a, b, c], k) => {
+    if (!(c > 0)) return;
+    const i = chargeTake(el.st, S, k0 + k, c * (S.V(a) - S.V(b)));
+    el.ti[ends[k][0]] += i; el.ti[ends[k][1]] -= i;
+  });
 }
 
 function wave(shape, t, f, phaseDeg = 0, duty = 0.5) {
@@ -648,26 +698,53 @@ def('spdt', {
 def('diode', {
   name: 'Diode', cat: 'Semiconductors', key: 'd', prefix: 'D', terms: TWO, box: [-2, -0.8, 2, 0.8], labelOff: [0, -1], nonlinear: true,
   desc: 'Silicon junction diode (Shockley model).',
+  spice: ['D'],
   props: [
-    { key: 'is', label: 'Saturation current', unit: 'A', def: 1e-14, min: 1e-20 },
-    { key: 'n', label: 'Ideality factor', def: 1, min: 0.5 },
+    { key: 'is', label: 'Saturation current', unit: 'A', def: 1e-14, min: 1e-20, more: true },
+    { key: 'n', label: 'Ideality factor', def: 1, min: 0.5, more: true },
+    { key: 'cj', label: 'Junction capacitance', unit: 'F', def: 4e-12, min: 0, more: true },
+    { key: 'tt', label: 'Transit time', unit: 's', def: 0, min: 0, more: true },
+    ...['rs', 'bv', 'vj', 'm', 'model'].map((key) => ({ key, hidden: true, label: key })),
   ],
+  label: (c) => c.props.model || '',
   draw(g) { diodeSymbol(g); g.line(0.6, -0.7, 0.6, 0.7, g.fg); },
-  init(el) { el.st.vd = 0; },
-  stamp(el, S) { diodeStamp(el, S, el.c.props.is, el.c.props.n * VT, 0, DIODE_RS); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), el.c.props.is, el.c.props.n * VT, 0, DIODE_RS); put2(el, i); },
+  init(el) { el.st.vd = 0; chargeInit(el.st, 1); },
+  rs: (c) => (Number.isFinite(c.props.rs) ? c.props.rs : DIODE_RS),
+  vb: (p) => breakAt(p.bv || 0, 1e-3, p.is, p.n * VT),
+  /** Its charge at v (QQ, QC). */
+  charge(c, v) {
+    const p = c.props, nv = p.n * VT;
+    junctionAt(v, p.is, nv, this.vb(p), this.rs(c));
+    const q = p.tt * JI, cd = p.tt * JG;
+    depletion(v, p.cj, p.vj, p.m); QQ += q; QC += cd;
+  },
+  stamp(el, S) {
+    const p = el.c.props, st = el.st;
+    diodeStamp(el, S, p.is, p.n * VT, this.vb(p), this.rs(el.c));
+    if (S.mode !== 'tran' || !(p.cj > 0 || p.tt > 0)) return;
+    const v = st.vd;
+    this.charge(el.c, v); chargeI(st, S, 0, QQ, QC);
+    S.G(el.n[0], el.n[1], CG); S.Isrc(el.n[0], el.n[1], CI - CG * v);
+  },
+  acStamp(el, c) { this.charge(el.c, el.st.vd); c.G(el.n[0], el.n[1], QC); },
+  accept(el, S) {
+    const p = el.c.props, v = S.V(el.n[0]) - S.V(el.n[1]);
+    let i = diodeI(v, p.is, p.n * VT, this.vb(p), this.rs(el.c));
+    if (S.mode === 'tran') { this.charge(el.c, v); i += chargeTake(el.st, S, 0, QQ); }
+    put2(el, i);
+  },
   over: (el) => Math.abs(el.ti?.[0] || 0) > DIODE_IMAX,
   ...TWO_TERM,
 });
 
 def('zener', {
   name: 'Zener Diode', cat: 'Semiconductors', prefix: 'D', terms: TWO, box: [-2, -0.9, 2, 0.9], labelOff: [0, -1.1], nonlinear: true,
-  props: [{ key: 'vz', label: 'Zener voltage', unit: 'V', def: 5.6, min: 0.5 }],
+  props: [{ key: 'vz', label: 'Zener voltage @5 mA', unit: 'V', def: 5.6, min: 0.5 }],
   label: (c) => fmtSI(c.props.vz, 'V'),
   draw(g) { diodeSymbol(g); g.poly([[0.32, -0.88], [0.6, -0.7], [0.6, 0.7], [0.88, 0.88]], g.fg); },
   init(el) { el.st.vd = 0; },
-  stamp(el, S) { diodeStamp(el, S, 1e-14, VT, el.c.props.vz, DIODE_RS); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), 1e-14, VT, el.c.props.vz, DIODE_RS); put2(el, i); el.st.p = Math.abs(i * (S.V(el.n[0]) - S.V(el.n[1]))); },
+  stamp(el, S) { diodeStamp(el, S, 1e-14, VT, zenerV(el.c), DIODE_RS); },
+  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), 1e-14, VT, zenerV(el.c), DIODE_RS); put2(el, i); el.st.p = Math.abs(i * (S.V(el.n[0]) - S.V(el.n[1]))); },
   over: (el) => (el.st.p || 0) > ZENER_PMAX,
   ...TWO_TERM,
 });
@@ -715,13 +792,20 @@ function bjt(pnp) {
   return {
     name: pnp ? 'PNP Transistor' : 'NPN Transistor', cat: 'Semiconductors', prefix: 'Q', key: pnp ? undefined : 'q',
     terms: [[-2, 0], [1, -2], [1, 2]], box: [-2, -2, 1.6, 2], labelOff: [1.8, 0], nonlinear: true,
-    desc: 'Bipolar junction transistor (Ebers–Moll). Terminals: base (left), collector, emitter.',
+    desc: 'Bipolar junction transistor (Gummel–Poon, as in SPICE). Terminals: base (left), collector, emitter.',
     termNames: ['B', 'C', 'E'],
+    spice: ['NPN', 'PNP'],
     props: [
-      { key: 'beta', label: 'β (hFE)', def: 100, min: 1 },
-      { key: 'is', label: 'Saturation current', unit: 'A', def: 1e-14, min: 1e-20 },
+      { key: 'beta', label: 'β (hFE)', def: 100, min: 1, more: true },
+      { key: 'is', label: 'Saturation current', unit: 'A', def: 1e-14, min: 1e-20, more: true },
+      { key: 'vaf', label: 'Early voltage', unit: 'V', def: 100, min: 0, more: true },
+      { key: 'cje', label: 'B–E capacitance', unit: 'F', def: 5e-12, min: 0, more: true },
+      { key: 'cjc', label: 'B–C capacitance', unit: 'F', def: 4e-12, min: 0, more: true },
+      { key: 'tf', label: 'Transit time', unit: 's', def: 3e-10, min: 0, more: true },
+      // the rest of a SPICE model, there only when one was read in (js/spice.js)
+      ...['nf', 'nr', 'br', 'ise', 'ne', 'isc', 'nc', 'var', 'ikf', 'ikr', 'rb', 'rc', 're', 'vje', 'mje', 'vjc', 'mjc', 'tr', 'model'].map((key) => ({ key, hidden: true, label: key })),
     ],
-    label: (c) => `β ${c.props.beta}`,
+    label: (c) => c.props.model || `β ${+(+c.props.beta).toPrecision(4)}`,
     draw(g) {
       const f = g.fg;
       g.circle(0.25, 0, 1.35, f, g.bg);
@@ -738,38 +822,73 @@ function bjt(pnp) {
       { pts: [[1, -2], [1, -1.1], [-0.4, -0.35]], k: 1 },
       { pts: [[1, 2], [1, 1.1], [-0.4, 0.35]], k: 2 },
     ],
-    init(el) { el.st.vbe = 0; el.st.vbc = 0; },
-    model(c, vbe, vbc) {
-      const Is = c.props.is, BF = c.props.beta, BR = 1;
-      const ef = exp(vbe / VT), er = exp(vbc / VT);
-      const If = Is * (ef - 1), Ir = Is * (er - 1);
-      const gf = (Is * ef) / VT + 1e-12, gr = (Is * er) / VT + 1e-12;
-      return { Ic: If - Ir * (1 + 1 / BR), Ib: If / BF + Ir / BR, gf, gr, BF, BR };
+    /* The resistances of its leads, where it has any, each put a node inside it (a row of its own). */
+    vsrc: (c) => (c.props.rb > 0 ? 1 : 0) + (c.props.rc > 0 ? 1 : 0) + (c.props.re > 0 ? 1 : 0),
+    inner(el) {
+      const p = el.c.props, n = el.n;
+      let r = el.vrow + 1;                                       // (a node's number is its row + 1)
+      return [p.rb > 0 ? r++ : n[0], p.rc > 0 ? r++ : n[1], p.re > 0 ? r++ : n[2]];
+    },
+    init(el) { el.st.vbe = 0; el.st.vbc = 0; chargeInit(el.st, 2); },
+    /* The currents into the collector and the base, and their slopes by V_BE (f) and V_BC (r). */
+    model(p, vbe, vbc) {
+      const Is = p.is, vf = (p.nf || 1) * VT, vr = (p.nr || 1) * VT, BF = p.beta, BR = p.br || 1;
+      const ef = Is * exp(vbe / vf), er = Is * exp(vbc / vr), If = ef - Is, Ir = er - Is, gf = ef / vf + 1e-12, gr = er / vr + 1e-12;
+      // the Early effect (q1) and high-level injection (q2)
+      const ia = p.vaf > 0 ? 1 / p.vaf : 0, ib = p.var > 0 ? 1 / p.var : 0, kf = p.ikf > 0 ? 1 / p.ikf : 0, kr = p.ikr > 0 ? 1 / p.ikr : 0;
+      const d = 1 - vbc * ia - vbe * ib, soft = d > 0.05, q1 = soft ? 1 / d : 20, q1f = soft ? q1 * q1 * ib : 0, q1r = soft ? q1 * q1 * ia : 0;
+      const s = Math.sqrt(1 + 4 * Math.max(0, If * kf + Ir * kr)), h = (1 + s) / 2, qb = q1 * h;
+      const qf = q1f * h + (q1 * gf * kf) / s, qr = q1r * h + (q1 * gr * kr) / s, It = (If - Ir) / qb;
+      let Ib = If / BF + Ir / BR, bf = gf / BF, br = gr / BR, Ic = It - Ir / BR, cf = (gf - It * qf) / qb, cr = (-gr - It * qr) / qb - gr / BR;
+      if (p.ise > 0) { const v = (p.ne || 1.5) * VT, e = p.ise * exp(vbe / v); Ib += e - p.ise; bf += e / v; }        // (leakage: β falls at small currents)
+      if (p.isc > 0) { const v = (p.nc || 2) * VT, e = p.isc * exp(vbc / v), g = e / v; Ib += e - p.isc; br += g; Ic -= e - p.isc; cr -= g; }
+      return { Ic, Ib, cf, cr, bf, br, If, Ir, gf, gr };
+    },
+    /** The charges of its two junctions: [q, c] each. */
+    charges(p, vbe, vbc, m) {
+      depletion(vbe, p.cje, p.vje, p.mje);
+      const qe = QQ + p.tf * m.If, ce = QC + p.tf * m.gf, tr = p.tr || 0;
+      depletion(vbc, p.cjc, p.vjc, p.mjc);
+      return [qe, ce, QQ + tr * m.Ir, QC + tr * m.gr];
     },
     stamp(el, S) {
-      const p = pnp ? -1 : 1;
-      const [nb, nc, ne] = el.n;
+      const p = pnp ? -1 : 1, P = el.c.props, st = el.st;
+      const [nb, nc, ne] = this.inner(el);
+      if (nb !== el.n[0]) S.G(el.n[0], nb, 1 / P.rb);
+      if (nc !== el.n[1]) S.G(el.n[1], nc, 1 / P.rc);
+      if (ne !== el.n[2]) S.G(el.n[2], ne, 1 / P.re);
       const vb = S.V(nb), vc = S.V(nc), ve = S.V(ne);
-      const Is = el.c.props.is;
-      const vcrit = VT * Math.log(VT / (Math.SQRT2 * Is));
-      let [vbe, l1] = pnjlim(p * (vb - ve), el.st.vbe, VT, vcrit);
-      let [vbc, l2] = pnjlim(p * (vb - vc), el.st.vbc, VT, vcrit);
+      const vt = (P.nf || 1) * VT, vcrit = vt * Math.log(vt / (Math.SQRT2 * P.is));
+      const [vbe, l1] = pnjlim(p * (vb - ve), st.vbe, vt, vcrit), [vbc, l2] = pnjlim(p * (vb - vc), st.vbc, vt, vcrit);
       if (l1 || l2) S.limited = true;
-      el.st.vbe = vbe; el.st.vbc = vbc;
-      const m = this.model(el.c, vbe, vbc);
-      const k = 1 + 1 / m.BR;
-      const rc = [-m.gr * k + m.gf, m.gr * k, -m.gf];            // d Ic / d(vb, vc, ve)
-      const rb = [m.gf / m.BF + m.gr / m.BR, -m.gr / m.BR, -m.gf / m.BF];
+      st.vbe = vbe; st.vbc = vbc;
+      const m = this.model(P, vbe, vbc);
+      let { Ic, Ib, cf, cr, bf, br } = m;
+      if (S.mode === 'tran') {
+        const [qe, ce, qc, cc] = this.charges(P, vbe, vbc, m);
+        chargeI(st, S, 0, qe, ce); Ib += CI; bf += CG;
+        chargeI(st, S, 1, qc, cc); Ib += CI; br += CG; Ic -= CI; cr -= CG;
+      }
+      const rc = [cf + cr, -cr, -cf], rb = [bf + br, -br, -bf];            // d Ic, d Ib / d(vb, vc, ve)
       const re = [-(rc[0] + rb[0]), -(rc[1] + rb[1]), -(rc[2] + rb[2])];
-      const V0 = [vb, vb - p * vbc, vb - p * vbe];
-      S.NL([nb, nc, ne], [p * m.Ib, p * m.Ic, -p * (m.Ib + m.Ic)], [rb, rc, re], V0);
+      S.NL([nb, nc, ne], [p * Ib, p * Ic, -p * (Ib + Ic)], [rb, rc, re], [vb, vb - p * vbc, vb - p * vbe]);
+    },
+    acStamp(el, c) {
+      const [nb, nc, ne] = this.inner(el), { vbe, vbc } = el.st, q = this.charges(el.c.props, vbe, vbc, this.model(el.c.props, vbe, vbc));
+      c.G(nb, ne, q[1]); c.G(nb, nc, q[3]);
     },
     accept(el, S) {
-      const p = pnp ? -1 : 1;
-      const [nb, nc, ne] = el.n;
-      const vb = S.V(nb);
-      const m = this.model(el.c, p * (vb - S.V(ne)), p * (vb - S.V(nc)));
-      el.ti = [p * m.Ib, p * m.Ic, -p * (m.Ib + m.Ic)];
+      const p = pnp ? -1 : 1, P = el.c.props;
+      const [nb, nc, ne] = this.inner(el);
+      const vb = S.V(nb), vbe = p * (vb - S.V(ne)), vbc = p * (vb - S.V(nc));
+      const m = this.model(P, vbe, vbc);
+      let { Ic, Ib } = m;
+      if (S.mode === 'tran') {
+        const [qe, , qc] = this.charges(P, vbe, vbc, m);
+        Ib += chargeTake(el.st, S, 0, qe);
+        const i = chargeTake(el.st, S, 1, qc); Ib += i; Ic -= i;
+      }
+      el.ti = [p * Ib, p * Ic, -p * (Ib + Ic)];
     },
     measure(el, S) { return { v: S.V(el.n[1]) - S.V(el.n[2]), i: el.ti ? el.ti[1] : 0 }; },
     readout(el, S) {
@@ -790,12 +909,19 @@ function mosfet(pch) {
     terms: [[-2, 0], [1, -2], [1, 2]], box: [-2, -2, 1.4, 2], labelOff: [1.6, 0], nonlinear: true,
     desc: 'Enhancement-mode MOSFET (square-law). Terminals: gate (left), drain, source.',
     termNames: ['G', 'D', 'S'],
+    spice: ['NMOS', 'PMOS'],
     props: [
-      { key: 'vt', label: 'Threshold |V_th|', unit: 'V', def: 1.5, min: 0 },
-      { key: 'k', label: 'Transconductance K', unit: 'A/V²', def: 0.02, min: 1e-9 },
-      { key: 'lambda', label: 'Channel-length mod. λ', unit: '1/V', def: 0.01, min: 0 },
+      { key: 'vt', label: 'Threshold |V_th|', unit: 'V', def: 1.5, more: true },
+      { key: 'k', label: 'Transconductance K', unit: 'A/V²', def: 0.02, min: 1e-9, more: true },
+      { key: 'lambda', label: 'Channel-length mod. λ', unit: '1/V', def: 0.01, min: 0, more: true },
+      { key: 'cgs', label: 'G–S capacitance', unit: 'F', def: 45e-12, min: 0, more: true },
+      { key: 'cgd', label: 'G–D capacitance', unit: 'F', def: 5e-12, min: 0, more: true },
+      { key: 'cds', label: 'D–S capacitance', unit: 'F', def: 20e-12, min: 0, more: true },
+      { key: 'model', hidden: true, label: 'model' },
     ],
-    label: (c) => `Vth ${fmtSI(c.props.vt, 'V')}`,
+    label: (c) => c.props.model || `Vth ${fmtSI(c.props.vt, 'V')}`,
+    caps: (el) => { const [g, d, s] = el.n, p = el.c.props; return [[g, s, p.cgs], [g, d, p.cgd], [d, s, p.cds]]; },
+    acStamp(el, c) { for (const [a, b, f] of this.caps(el)) if (f > 0) c.G(a, b, f); },
     draw(g) {
       const f = g.fg;
       g.line(-2, 0, -0.65, 0, g.tc(0));
@@ -828,8 +954,9 @@ function mosfet(pch) {
       const m = this.model(el.c, p * (vg - vs), p * (vd - vs));
       return { p, ng, nd, ns, vg, vd, vs, swap, ...m };
     },
-    init(el) { el.st.vgs = 0; },
+    init(el) { el.st.vgs = 0; chargeInit(el.st, 3); },
     stamp(el, S) {
+      capsStamp(el.st, S, this.caps(el));
       const e = this.eval(el, S);
       const gds = e.gds + 1e-9;
       const rd = [e.gm, gds, -e.gm - gds];
@@ -839,6 +966,7 @@ function mosfet(pch) {
       const e = this.eval(el, S);
       const i = e.p * e.id;
       el.ti = e.swap ? [0, -i, i] : [0, i, -i];
+      capsTake(el, S, this.caps(el), [[0, 2], [0, 1], [1, 2]]);
     },
     measure(el, S) { return { v: S.V(el.n[1]) - S.V(el.n[2]), i: el.ti ? el.ti[1] : 0 }; },
     readout(el, S) {
@@ -853,12 +981,95 @@ function mosfet(pch) {
 def('nmos', mosfet(false));
 def('pmos', mosfet(true));
 
+/* A JFET: its channel is open with the gate at the source (I_DSS flows) and closes as the gate is pulled
+   the other way, at V_P. The gate is a junction to each end of the channel. */
+const JFET_RG = 10;
+function jfet(pch) {
+  return {
+    name: pch ? 'P-JFET' : 'N-JFET', cat: 'Semiconductors', prefix: 'J',
+    terms: [[-2, 0], [1, -2], [1, 2]], box: [-2, -2, 1.6, 2], labelOff: [1.8, 0], nonlinear: true,
+    desc: 'Junction FET: conducts with its gate at the source, and shuts as the gate is reverse biased to the pinch-off voltage. Terminals: gate (left), drain, source.',
+    termNames: ['G', 'D', 'S'],
+    spice: ['NJF', 'PJF'],
+    props: [
+      { key: 'idss', label: 'Current at V_GS = 0', unit: 'A', def: 0.01, min: 1e-9, more: true },
+      { key: 'vp', label: 'Pinch-off |V_P|', unit: 'V', def: 3, min: 0.01, more: true },
+      { key: 'lambda', label: 'Channel-length mod. λ', unit: '1/V', def: 0.005, min: 0, more: true },
+      { key: 'cgs', label: 'G–S capacitance', unit: 'F', def: 4e-12, min: 0, more: true },
+      { key: 'cgd', label: 'G–D capacitance', unit: 'F', def: 2e-12, min: 0, more: true },
+      ...['is', 'pb', 'm', 'model'].map((key) => ({ key, hidden: true, label: key })),
+    ],
+    label: (c) => c.props.model || fmtSI(c.props.idss, 'A'),
+    draw(g) {
+      const f = g.fg;
+      g.circle(0.25, 0, 1.35, f, g.bg);
+      g.line(-2, 0, -0.35, 0, g.tc(0));
+      g.line(-0.35, -0.85, -0.35, 0.85, f, 1.5);
+      g.poly([[-0.35, -0.55], [1, -0.55], [1, -2]], g.tc(1));
+      g.poly([[-0.35, 0.55], [1, 0.55], [1, 2]], g.tc(2));
+      arrowHead(g, pch ? -1.02 : -0.42, 0, pch ? Math.PI : 0, f, 0.42);
+    },
+    paths: () => [
+      { pts: [[1, -2], [1, -0.55], [-0.35, -0.55]], k: 1 },
+      { pts: [[1, 2], [1, 0.55], [-0.35, 0.55]], k: 2 },
+    ],
+    init(el) { chargeInit(el.st, 2); el.st.vgs = 0; el.st.vgd = 0; },
+    /* The channel's current, d at the higher end (for an N type). */
+    channel(p, vgs, vds) {
+      const b = p.idss / (p.vp * p.vp), vov = vgs + p.vp, cl = 1 + p.lambda * vds;
+      if (vov <= 0) return [0, 0, 0];
+      if (vds < vov) { const u = b * vds * (2 * vov - vds); return [u * cl, 2 * b * vds * cl, 2 * b * (vov - vds) * cl + u * p.lambda]; }
+      const u = b * vov * vov;
+      return [u * cl, 2 * b * vov * cl, u * p.lambda];
+    },
+    work(el, S, take) {
+      const s = pch ? -1 : 1, p = el.c.props, st = el.st, [ng, nd, ns] = el.n;
+      const vg = S.V(ng), vd = S.V(nd), vs = S.V(ns), vgs = s * (vg - vs), vgd = s * (vg - vd), vds = vgs - vgd, back = vds < 0;
+      const [i0, gm, go] = this.channel(p, back ? vgd : vgs, Math.abs(vds));
+      const id = back ? -i0 : i0, gds = go + 1e-9, Is = p.is || 1e-14;
+      // by V_GS and V_GD: the drain's current, then the two gate junctions'
+      let I = [0, id], ds = back ? gds : gm + gds, dd = back ? -(gm + gds) : -gds;
+      const J = [[0, 0], [ds, dd]];                               // [gate, drain] by [vgs, vgd]
+      junctionAt(vgs, Is, VT, 0, JFET_RG); I[0] += JI; J[0][0] += JG + 1e-12;
+      junctionAt(vgd, Is, VT, 0, JFET_RG); I[0] += JI; I[1] -= JI; J[0][1] += JG + 1e-12; J[1][1] -= JG + 1e-12;
+      if (S.mode === 'tran') for (const [k, v, c] of [[0, vgs, p.cgs], [1, vgd, p.cgd]]) {
+        depletion(v, c, p.pb || 1, p.m || 0.5);
+        if (take) CI = chargeTake(st, S, k, QQ); else chargeI(st, S, k, QQ, QC);
+        I[0] += CI; if (k) I[1] -= CI;
+        if (!take) { J[0][k] += CG; if (k) J[1][1] -= CG; }
+      }
+      st.vgs = vgs; st.vgd = vgd;
+      return { s, I, J, V: [vg, vd, vs] };
+    },
+    stamp(el, S) {
+      const { s, I, J, V } = this.work(el, S), row = ([a, b]) => [a + b, -b, -a], g = row(J[0]), d = row(J[1]);
+      S.NL(el.n, [s * I[0], s * I[1], -s * (I[0] + I[1])], [g, d, g.map((x, k) => -x - d[k])], V);
+    },
+    acStamp(el, c) {
+      const p = el.c.props, [g, d, s] = el.n;
+      depletion(el.st.vgs, p.cgs, p.pb || 1, p.m || 0.5); c.G(g, s, QC);
+      depletion(el.st.vgd, p.cgd, p.pb || 1, p.m || 0.5); c.G(g, d, QC);
+    },
+    accept(el, S) { const { s, I } = this.work(el, S, true); el.ti = [s * I[0], s * I[1], -s * (I[0] + I[1])]; },
+    measure(el, S) { return { v: S.V(el.n[1]) - S.V(el.n[2]), i: el.ti ? el.ti[1] : 0 }; },
+    readout(el, S) {
+      const p = pch ? -1 : 1, vgs = S.V(el.n[0]) - S.V(el.n[2]), vds = S.V(el.n[1]) - S.V(el.n[2]), vov = p * vgs + +el.c.props.vp;
+      const mode = vov <= 0 ? 'Cut-off' : Math.abs(vds) < vov ? 'Triode' : 'Saturation';
+      return [['Region', mode], ['V_GS', fmtSI(vgs, 'V')], ['V_DS', fmtSI(vds, 'V')], ['I_D', fmtSI(el.ti ? el.ti[1] : 0, 'A')], ['I_G', fmtSI(el.ti ? el.ti[0] : 0, 'A')]];
+    },
+  };
+}
+def('njf', jfet(false));
+def('pjf', jfet(true));
+
 def('opamp', {
   name: 'Op-Amp', cat: 'Semiconductors', key: 'o', prefix: 'U', terms: [[-3, -1], [-3, 1], [3, 0]], box: [-3, -2, 3, 2], labelOff: [0.6, -1.5], nonlinear: true, vsrc: 1,
-  desc: 'High-gain op-amp with output clamped to its supply rails.',
+  desc: 'Op-amp with a real one’s limits: its gain falls with frequency, its output moves no faster than its slew rate and stays within its rails.',
   termNames: ['−', '+', 'out'],
   props: [
     { key: 'gain', label: 'Open-loop gain', def: 1e5, min: 1 },
+    { key: 'gbw', label: 'Gain-bandwidth (0: no limit)', unit: 'Hz', def: 1e6, min: 0 },
+    { key: 'sr', label: 'Slew rate (0: no limit)', unit: 'V/s', def: 5e5, min: 0 },
     { key: 'vmax', label: 'Positive rail', unit: 'V', def: 15 },
     { key: 'vmin', label: 'Negative rail', unit: 'V', def: -15 },
   ],
@@ -876,8 +1087,38 @@ def('opamp', {
     const th = Math.tanh((gain * vd - mid) / half);
     return [mid + half * th, gain * (1 - th * th)];
   },
+  /* Inside, the gain is that of an integrator: the output follows the input difference at a rate of
+     2π·GBW volts a second for each volt of it, never faster than the slew rate, and leaks back at the rate
+     that leaves the open-loop gain at DC. So the gain falls by 10 for every 10 times the frequency, from
+     GBW / gain up. After a step h, by backward Euler (or nearly the trapezoidal rule: THETA), with an input
+     difference vd: [the output, its slope by vd, the rate it moves at]. */
+  moves: (c) => c.props.gbw > 0,
+  after(c, st, S, vd) {
+    const { gain, gbw, sr, vmax, vmin } = c.props, G = 2 * Math.PI * gbw, wp = G / gain, th = S.trap ? THETA : 1, h = S.dt;
+    const mid = (vmax + vmin) / 2, half = Math.max((vmax - vmin) / 2, 1e-3), from = st.vo + h * (1 - th) * st.s;
+    let lo = mid - half, hi = mid + half, vo = clamp(st.vo, lo, hi), s = 0, ds = 1, sat = 1, d = 1;
+    for (let k = 0; k < 40; k++) {
+      const u = G * vd - wp * vo;
+      if (sr > 0) { const t = Math.tanh(u / sr); s = sr * t; ds = 1 - t * t; } else s = u;
+      // within the rails, the last 2% of the way to them ever more slowly
+      const x = from + h * th * s, y = (x - mid) / half, a = Math.abs(y);
+      let v = x; sat = 1;
+      if (a > 0.98) { const t = Math.tanh((a - 0.98) / 0.02); v = mid + half * Math.sign(y) * (0.98 + 0.02 * t); sat = 1 - t * t; }
+      d = 1 + sat * h * th * ds * wp;
+      const e = v - vo;
+      if (Math.abs(e) < 1e-10 * half) break;
+      if (e > 0) lo = vo; else hi = vo;
+      vo += e / d;
+      if (!(vo > lo && vo < hi)) vo = (lo + hi) / 2;
+    }
+    return [vo, (sat * h * th * G * ds) / d, sat < 1 ? 0 : s];
+  },
+  /* (It starts a microvolt off: a real one is never perfectly balanced, and an oscillator needs something to grow from.) */
+  init(el) { el.st.vo = clamp(1e-6, +el.c.props.vmin, Math.max(+el.c.props.vmax, +el.c.props.vmin)); el.st.s = 0; },
+  /* For the frequency analysis: the same fall, as V_out·(1 + jω/ω_p) = gain·V_d. */
+  acStamp(el, c) { const p = el.c.props; if (p.gbw > 0 && el.n[2] > 0) c.M(el.vrow, el.n[2] - 1, p.gain / (2 * Math.PI * p.gbw)); },
   stamp(el, S) {
-    const [nm, np, no] = el.n, r = el.vrow;
+    const [nm, np, no] = el.n, r = el.vrow, moves = S.mode === 'tran' && this.moves(el.c);
     /* The input difference this Newton pass works at. The op-amp is linear only within microvolts, so a
        plain Newton step leaps from one rail to the other and back for ever (an integrator leaving
        saturation). So the answer is kept in a bracket: where the circuit asked for more than was tried
@@ -887,7 +1128,8 @@ def('opamp', {
     let vd = S.V(np) - S.V(nm);
     if (S.iter === 0 || S.mode === 'ac') { st.lo = -Infinity; st.hi = Infinity; st.same = 0; }
     else {
-      const half = Math.max((p.vmax - p.vmin) / 2, 1e-3), w = half / p.gain, c0 = (p.vmax + p.vmin) / 2 / p.gain, used = st.vd ?? 0, tol = 1e-3 * w;
+      const half = Math.max((p.vmax - p.vmin) / 2, 1e-3), G = 2 * Math.PI * p.gbw;
+      const w = moves ? Math.min(half / Math.min(p.gain, S.dt * G), p.sr > 0 ? p.sr / G : Infinity) : half / p.gain, c0 = moves ? st.vo / p.gain : (p.vmax + p.vmin) / 2 / p.gain, used = st.vd ?? 0, tol = 1e-3 * w;
       if (vd > used) st.lo = Math.max(st.lo, used); else if (vd < used) st.hi = Math.min(st.hi, used);
       if (st.hi - st.lo < tol) { st.lo = -Infinity; st.hi = Infinity; }      // (the rest of the circuit moved meanwhile: start over)
       const u = (x) => Math.asinh((x - c0) / w), lo = Number.isFinite(st.lo) ? u(st.lo) : null, hi = Number.isFinite(st.hi) ? u(st.hi) : null;
@@ -898,13 +1140,21 @@ def('opamp', {
       }
     }
     st.vd = vd;
-    const [fv, fp] = this.f(el.c, vd);
+    let [fv, fp] = moves ? this.after(el.c, st, S, vd) : this.f(el.c, vd);
+    if (S.mode === 'ac' && Math.abs(2 * fv - p.vmax - p.vmin) < 0.98 * (p.vmax - p.vmin)) fp = p.gain;      // (within its rails, the whole of its gain)
     if (no > 0) { S.M(no - 1, r, 1); S.M(r, no - 1, 1); }
     if (np > 0) S.M(r, np - 1, -fp);
     if (nm > 0) S.M(r, nm - 1, fp);
     S.R(r, fv - fp * vd);
   },
-  accept(el, S) { el.ti = [0, 0, S.I(el.vrow)]; },
+  accept(el, S) {
+    if (S.mode === 'tran') {
+      const st = el.st;
+      if (this.moves(el.c)) st.s = this.after(el.c, st, S, S.V(el.n[1]) - S.V(el.n[0]))[2];
+      st.vo = S.V(el.n[2]);
+    }
+    el.ti = [0, 0, S.I(el.vrow)];
+  },
   measure(el, S) { return { v: S.V(el.n[2]), i: el.ti ? -el.ti[2] : 0 }; },
   readout(el, S) {
     return [['V_out', fmtSI(S.V(el.n[2]), 'V')], ['V+ − V−', fmtSI(S.V(el.n[1]) - S.V(el.n[0]), 'V')], ['I_out', fmtSI(el.ti ? -el.ti[2] : 0, 'A')]];

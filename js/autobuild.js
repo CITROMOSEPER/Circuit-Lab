@@ -54,7 +54,7 @@ const TYPE_WORDS = {
   v: 'dc', vsource: 'dc', voltagesource: 'dc', battery: 'dc', vdc: 'dc', dcsource: 'dc', dcvoltagesource: 'dc', cell: 'dc', powersupply: 'dc', supply: 'dc', vcc: 'rail', vdd: 'rail', power: 'rail', voltagerail: 'rail',
   vac: 'ac', acsource: 'ac', acvoltage: 'ac', acvoltagesource: 'ac', signal: 'ac', signalsource: 'ac', signalgenerator: 'ac', generator: 'ac', sine: 'ac', sinesource: 'ac', functiongenerator: 'ac', squarewave: 'ac', vpulse: 'ac', vsin: 'ac',
   i: 'isrc', idc: 'isrc', currentsource: 'isrc', isource: 'isrc', iacsource: 'iac', accurrent: 'iac', accurrentsource: 'iac', isin: 'iac',
-  gnd: 'ground', earth: 'ground', q: 'npn', transistor: 'npn', bjt: 'npn', npntransistor: 'npn', pnptransistor: 'pnp', mosfet: 'nmos', nmosfet: 'nmos', nfet: 'nmos', nchannelmosfet: 'nmos', pmosfet: 'pmos', pfet: 'pmos',
+  gnd: 'ground', earth: 'ground', q: 'npn', transistor: 'npn', bjt: 'npn', npntransistor: 'npn', pnptransistor: 'pnp', mosfet: 'nmos', nmosfet: 'nmos', nfet: 'nmos', jfet: 'njf', njfet: 'njf', pjfet: 'pjf', nchanneljfet: 'njf', pchanneljfet: 'pjf', delay: 'delaytimer', timerelay: 'delaytimer', ton: 'delaytimer', tof: 'delaytimer', ondelay: 'delaytimer', offdelay: 'delaytimer', nchannelmosfet: 'nmos', pmosfet: 'pmos', pfet: 'pmos',
   operationalamplifier: 'opamp', amplifier: 'opamp', '555': 'timer555', ne555: 'timer555', timer: 'timer555', '555timer': 'timer555', inverter: 'not', notgate: 'not', buffer: 'buf',
   pushbutton: 'button', momentary: 'button', spst: 'switch', toggle: 'switch', schottky: 'diode', lightemittingdiode: 'led', dflipflop: 'dff', jkflipflop: 'jkff', tflipflop: 'tff', srflipflop: 'srff', input: 'logicin', output: 'logicout', probe: 'logicout', label: 'netlabel', netlabel: 'netlabel', clocksource: 'clock',
 };
@@ -253,7 +253,7 @@ function arrange(circ, comps, nets) {
 
   // Each part's ways to lie: its pins, which way each leaves it, what it covers, and how good that way is.
   const dirOf = ([x, y], b) => { const d = [[x - b[0], -1, 0], [b[2] - x, 1, 0], [y - b[1], 0, -1], [b[3] - y, 0, 1]].sort((p, q) => p[0] - q[0])[0]; return [d[1], d[2]]; };
-  const TR = new Set(['npn', 'pnp', 'nmos', 'pmos']), UP = new Set(['dc', 'ac', 'soundfile', 'isrc', 'iac']);
+  const TR = new Set(['npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf']), UP = new Set(['dc', 'ac', 'soundfile', 'isrc', 'iac']);
   const opts = comps.map((c, i) => {
     const two = termsOf(c).length === 2 && !TYPES[c.type].digital, out = [], text = `${c.name || ''} ${(() => { try { return TYPES[c.type].label?.(c) || ''; } catch { return ''; } })()}`.trim(), tw = textW(text, 0.75) + 0.3;
     for (const flip of [false, true]) for (let rot = 0; rot < 4; rot++) {

@@ -94,6 +94,16 @@ const IO = (() => {
         a = b;
       }
     }
+    ellipse(x, y, rx, ry, rot, a0, a1, ccw = false) {
+      const m = this.m, had = this.cur;
+      this.translate(x, y); this.rotate(rot); this.scale(rx, ry);
+      if (had) this.cur = [0, 0];                          // (joined to what came before, wherever that was)
+      this.arc(0, 0, 1, a0, a1, ccw);
+      this.m = m;
+      const c = Math.cos(rot), s = Math.sin(rot), ex = rx * Math.cos(a1), ey = ry * Math.sin(a1);
+      this.cur = [x + ex * c - ey * s, y + ex * s + ey * c];
+      if (!had) { const sx = rx * Math.cos(a0), sy = ry * Math.sin(a0); this.start = [x + sx * c - sy * s, y + sx * s + sy * c]; }
+    }
     roundRect(x, y, w, h, r) {
       r = Array.isArray(r) ? r[0] : r;
       if (w < 0) { x += w; w = -w; }
@@ -460,5 +470,5 @@ const IO = (() => {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
-  return { VectorCtx, toSVG, toPDF, canvasToBMP, canvasToBlob, pngWithPayload, payloadOf, filePayload, extractFile, embedPayload, pictureFromFile, isPdf, loadImage, download };
+  return { VectorCtx, toSVG, toPDF, canvasToBMP, canvasToBlob, pngWithPayload, payloadOf, filePayload, extractFile, embedPayload, pictureFromFile, isPdf, loadImage, download, crc32 };
 })();

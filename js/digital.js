@@ -97,7 +97,7 @@ function ddef(type, d) {
   };
   /* Its outputs from its inputs, once a step. One whose inputs have been the same for two steps running has
      settled and has nothing to do (but a memory, whose words can be edited, or one that reads voltages). */
-  const eager = type === 'ram' || type === 'rom' || type === 'adc';
+  const eager = d.eager || type === 'ram' || type === 'rom' || type === 'adc';
   d.accept = (el, S) => {
     if (!S.quick) d.currents(el, S);
     if (!el.g) return;

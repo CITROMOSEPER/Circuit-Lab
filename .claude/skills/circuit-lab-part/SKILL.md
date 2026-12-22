@@ -128,14 +128,17 @@ current ones):
     button_nc   2 terminals; values: latch [s]
     spdt        3 terminals
     relay       5 terminals (A1, A2, COM, NC, NO); values: r [Ω], l [H], von [V], voff [V]
-    diode       2 terminals; values: is [A], n
-    zener       2 terminals; values: vz [V]
+    diode       2 terminals; values: is [A], n, cj [F], tt [s]
+    zener       2 terminals; values: vz [V] (at 5 mA)
     led         2 terminals; values: vf [V]
-    npn         3 terminals (B, C, E); values: beta, is [A]
-    pnp         3 terminals (B, C, E); values: beta, is [A]
-    nmos        3 terminals (G, D, S); values: vt [V], k [A/V²], lambda [1/V]
-    pmos        3 terminals (G, D, S); values: vt [V], k [A/V²], lambda [1/V]
-    opamp       3 terminals (−, +, out); values: gain, vmax [V], vmin [V]
+    npn         3 terminals (B, C, E); values: beta, is [A], vaf [V], cje [F], cjc [F], tf [s]
+    pnp         3 terminals (B, C, E); the same values
+                (npn and pnp also take the rest of a SPICE model: nf nr br ise ne isc nc var ikf ikr rb rc re vje mje vjc mjc tr)
+    nmos        3 terminals (G, D, S); values: vt [V], k [A/V²], lambda [1/V], cgs [F], cgd [F], cds [F]
+    pmos        3 terminals (G, D, S); the same values (vt positive)
+    njf pjf     3 terminals (G, D, S); values: idss [A], vp [V] (positive), lambda [1/V], cgs [F], cgd [F]
+    opamp       3 terminals (−, +, out); values: gain, gbw [Hz], sr [V/s], vmax [V], vmin [V]
+                (gbw 1 MHz and sr 0.5 V/µs unless set: give the datasheet's; 0 means no limit)
     motor       2 terminals; values: r [Ω], l [H], k [V·s/rad], j [kg·m²], b [N·m·s], load [N·m]
     rgbled      4 terminals (COM, R, G, B); values: vfr [V], vfg [V], vfb [V]
     seg7        9 terminals (a, b, c, d, e, f, g, dp, COM); values: vf [V]; common=cathode or common=anode
@@ -145,6 +148,8 @@ current ones):
     optocoupler 4 terminals (A, K, C, E); values: vf [V], ctr
     vactrol     4 terminals (A, K, R1, R2); values: vf [V], ron [Ω], roff [Ω]
     timer555    8 terminals (TRIG, THR, DIS, OUT, CTRL, VCC, RESET, GND)
+    delaytimer  3 terminals (IN, OUT, R)      R may be left out; values: ton [s], toff [s];
+                mode=on, mode=off or mode=on-off
     not buf     2 terminals (A, Y)
     and nand or nor xor xnor   3 terminals (A, B, Y)
     tribuf triinv   3 terminals (A, EN, Y)

@@ -57,6 +57,8 @@
 <script defer src="js/picker.js"></script>
 <script defer src="js/sheets.js"></script>
 <script defer src="js/parts.js"></script>
+<script defer src="js/spice.js"></script>
+<script defer src="js/kicad.js"></script>
 <script defer src="js/richtext.js"></script>
 <script defer src="js/nova.js"></script>
 <script defer src="js/app.js"></script>
@@ -440,7 +442,7 @@
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.22.02.</p>
+      <p id="app-version">version: 2026.12.22.03.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>
@@ -586,6 +588,22 @@
   </div>
 </div>
 
+<!-- SPICE models (js/spice.js): a .model line for the part selected, or one to put on the board -->
+<div class="scrim" id="spice" role="dialog" aria-modal="true" aria-labelledby="spice-title">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2 id="spice-title">SPICE model</h2>
+      <button class="pill-btn quiet" data-close>Cancel</button>
+    </div>
+    <p class="note">Paste a .model line from the maker’s website or a SPICE library, or choose the file: diodes, bipolar transistors, MOSFETs and JFETs.</p>
+    <textarea id="sp-text" rows="7" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="SPICE model" placeholder=".model 2N3904 NPN(IS=6.734f BF=416.4 VAF=74.03 …)"></textarea>
+    <button class="pill-btn quiet" id="sp-file">Choose file…</button>
+    <input class="field" id="sp-find" type="text" hidden spellcheck="false" autocomplete="off" placeholder="Search" aria-label="Search">
+    <div class="group" id="sp-list"></div>
+    <p class="note" id="sp-note"></p>
+  </div>
+</div>
+
 <!-- Export -->
 <div class="scrim" id="export" role="dialog" aria-modal="true" aria-labelledby="export-title">
   <div class="sheet">
@@ -602,9 +620,12 @@
         <button role="radio" data-value="bmp">BMP</button>
         <button role="radio" data-value="svg">SVG</button>
         <button role="radio" data-value="pdf">PDF</button>
+        <button role="radio" data-value="kicad">KiCad</button>
+        <button role="radio" data-value="spice">SPICE</button>
       </div>
       <p class="note" id="format-note"></p>
     </div>
+    <div id="picture-block">
     <h3>What</h3>
     <div class="group">
       <div class="seg" data-seg="area" role="radiogroup">
@@ -645,6 +666,7 @@
       <div class="row"><span>Grid</span><button class="switch" role="switch" data-xswitch="grid"></button></div>
       <div class="row"><span>Pictures</span><button class="switch" role="switch" data-xswitch="pictures"></button></div>
       <div class="row"><div><span>The circuit itself</span><p class="note">Every exported file opens again in Circuit Lab as the editable circuit.</p></div><button class="switch" role="switch" data-xswitch="embed"></button></div>
+    </div>
     </div>
     <p class="note" id="exp-size"></p>
     <button class="primary" id="btn-export">Export</button>
@@ -750,11 +772,12 @@
 
 <div class="glass" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-action" hidden></button></div>
 <div id="drop-zone" aria-hidden="true"><div>Drop circuits, pictures or PDFs</div></div>
-<input type="file" id="file-input" accept=".crctlb,.CRCTLB,.json,application/json,.png,.svg,.pdf,image/png,image/svg+xml,application/pdf" hidden>
-<input type="file" id="import-input" accept=".crctlb,.json,application/json,audio/*,.mp3,.wav,.ogg,.flac,.m4a,image/*,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.pdf,application/pdf" multiple hidden>
-<input type="file" id="addboards-input" accept=".crctlb,.CRCTLB,.json,application/json" multiple hidden>
+<input type="file" id="file-input" accept=".crctlb,.json,application/json,.png,.svg,.pdf,image/png,image/svg+xml,application/pdf" hidden>
+<input type="file" id="import-input" accept=".crctlb,.json,application/json,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.lib,.mod,.cir,.txt,image/*,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.pdf,application/pdf" multiple hidden>
+<input type="file" id="addboards-input" accept=".crctlb,.json,application/json" multiple hidden>
 <input type="file" id="restore-input" accept=".crctlbgallery,.crctlbstickers,.crctlbparts,.json,application/json" hidden>
+<input type="file" id="spice-input" accept=".lib,.mod,.mdl,.cir,.txt,text/plain" hidden>
 <input type="file" id="part-input" accept=".crctlbpart,.md,text/markdown,text/plain" hidden>
-<input type="file" id="pe-ai-input" accept="application/pdf,.pdf,image/*,.txt,text/plain" hidden>
+<input type="file" id="pe-ai-input" accept="application/pdf,.pdf,image/*,.png,.jpg,.jpeg,.webp,.txt,text/plain" hidden>
 </body>
 </html>

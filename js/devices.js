@@ -1125,6 +1125,52 @@ ddef('dac', {
   more: (el, S) => [['VOUT', fmtSI(S.V(el.n[3]), 'V')]],
 });
 
+/* A delay timer, as time relays and PLCs have them: its output follows its input late — when that goes on
+   (on delay), when it goes off (off delay), or both. An input that doesn't stay long enough passes nothing. */
+const TIMER_MODES = ['on delay', 'off delay', 'on-off delay'];
+const timerMode = (p) => TIMER_MODES.find((m) => m === p.mode || m === p.mode + ' delay') || TIMER_MODES[0];
+const timerOn = (p) => (timerMode(p) === 'off delay' ? 0 : Math.max(0, +p.ton || 0)), timerOff = (p) => (timerMode(p) === 'on delay' ? 0 : Math.max(0, +p.toff || 0));
+ddef('delaytimer', {
+  name: 'Delay Timer', cat: 'Mixed-signal', prefix: 'KT', labelOff: [0, -2.4], optTerms: 1,
+  desc: 'Its output follows its input after a set time: when it goes on (on delay), when it goes off (off delay), or both. A 1 at R clears it at once.',
+  props: [
+    { key: 'mode', label: 'Delay', type: 'select', def: 'on delay', options: TIMER_MODES },
+    { key: 'ton', label: 'On delay', unit: 's', def: 1, min: 0, when: (p) => timerMode(p) !== 'off delay' },
+    { key: 'toff', label: 'Off delay', unit: 's', def: 1, min: 0, when: (p) => timerMode(p) !== 'on delay' },
+  ],
+  label: ({ props: p }) => { const m = timerMode(p); return m === 'on-off delay' ? `${fmtSI(+p.ton, 's')} / ${fmtSI(+p.toff, 's')}` : fmtSI(m === 'off delay' ? +p.toff : +p.ton, 's'); },
+  eager: true,                                         // (time passes though its inputs rest)
+  layout: () => blockLayout({ hw: 2, sp: 2, rows: 1, pins: [{ name: 'IN', side: 'l', w: 1 }, { name: 'OUT', side: 'r', w: 1, o: true }, { name: 'R', side: 'b', w: 1 }] }),
+  draw(g, c, el) {
+    const l = this.lay(c), f = g.fg, [x1, y1, x2, y2] = l.body, m = timerMode(c.props), k = clamp(el?.st?.k || 0, 0, 1);
+    drawBlock(g, l, '', { noNames: true });
+    // what it does, as a pair of waves: the input over the output, with the wait between their edges marked
+    const on = m === 'off delay' ? 0 : 0.8, off = m === 'on delay' ? 0 : 0.8, a = -1.4, b = 0.25;
+    const step = (y, u, d) => g.poly([[-1.75, y], [u, y], [u, y - 0.45], [d, y - 0.45], [d, y], [1.75, y]], f);
+    step(y1 + 0.75, a, b); step(y1 + 1.5, a + on, b + off);
+    if (on) g.line(a, y1 + 1.5, a + on, y1 + 1.5, g.on, 1.8);
+    if (off) g.line(b, y1 + 1.05, b + off, y1 + 1.05, g.on, 1.8);
+    g.text('R', 0, y2 - 0.55, { size: 0.55, color: f, rotate: true });
+    if (k > 0 && k < 1) g.line(x1 + 0.15, y2 - 0.2, x1 + 0.15 + (x2 - x1 - 0.3) * k, y2 - 0.2, g.on, 2.4);      // (how much of the wait is over)
+  },
+  setup(el) { Object.assign(el.st, { in: 0, at: 0, out: 0, k: 0 }); },
+  eval(el, D) {
+    const st = el.st, p = el.c.props, t = D.S.t, c = D.b(0), v = c > 1 ? st.in : c;
+    if (v !== st.in) { st.in = v; st.at = t; }
+    if (t < st.at) st.at = t;                          // (time went back: the circuit was started again)
+    const wait = v ? timerOn(p) : timerOff(p), done = t - st.at >= wait - 1e-9 * wait - 1e-15;
+    if (D.S.boot && !(v && wait > 0)) st.out = v;      // (starting up, only the wait for an input that is on from the start counts)
+    else if (done) st.out = v;
+    if (D.ctl(2, 0) === 1) { st.out = 0; st.at = t; }
+    st.k = st.out !== v && wait > 0 ? (t - st.at) / wait : 0;
+    D.out(1, st.out);
+  },
+  more(el) {
+    const p = el.c.props, st = el.st || {}, wait = st.in ? timerOn(p) : timerOff(p);
+    return [['Time left', fmtSI(st.k > 0 ? Math.max(0, wait * (1 - st.k)) : 0, 's')]];
+  },
+});
+
 /* ------------------------------------------------------------------ */
 /* Instruments: an ohmmeter                                            */
 /* ------------------------------------------------------------------ */
@@ -1157,9 +1203,9 @@ const PART_ORDER = {
   Basics: ['ground', 'resistor', 'pot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp'],
   Sources: ['dc', 'rail', 'ac', 'soundfile', 'isrc', 'iac', 'vcvs', 'vccs', 'ccvs', 'cccs'],
   Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
-  Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'optocoupler', 'vactrol'],
+  Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'optocoupler', 'vactrol'],
   Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],
-  'Mixed-signal': ['timer555', 'adc', 'dac'],
+  'Mixed-signal': ['timer555', 'delaytimer', 'adc', 'dac'],
   'Digital I/O': ['logicin', 'clock', 'const', 'slider', 'joystick', 'logicout', 'splitter'],
   Logic: ['buf', 'not', 'and', 'nand', 'or', 'nor', 'xor', 'xnor', 'tribuf', 'triinv'],
   'Flip-flops': ['srlatchh', 'srlatch', 'srff', 'dff', 'jkff', 'tff'],
