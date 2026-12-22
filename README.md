@@ -40,7 +40,7 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
   puts a corner down too (Settings). With a finger, a drag on the board selects (two fingers move it), a long
   press opens the menu (or stops putting parts down), and a tap with another finger resting toggles selection.
 - **Analyses** (the play button's menu): time domain, DC operating point and AC phasors (voltages, currents and
-  their arrows on the circuit itself), DC sweep and AC sweep (Bode plot, small-signal around the operating
+  their arrows on the circuit itself, and for phasors each part's complex impedance), DC sweep and AC sweep (Bode plot, small-signal around the operating
   point), plotting the oscilloscope's probes, which can be wires too.
 - **Wires that follow**: dragged parts keep their wires at right angles, routed clear of other nets. A box drawn
   left to right selects what is wholly inside it, right to left whatever it touches (as in KiCad).

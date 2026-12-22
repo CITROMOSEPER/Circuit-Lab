@@ -10,7 +10,7 @@
 //                     the operating point: every function generator and waveform-generator output is
 //                     a 1 V source (an AC current source, 1 A), so the gain is the transfer from it.
 //   AC phasors        amplitude and phase of every voltage and current at one frequency, each generator
-//                     at its own amplitude and phase.
+//                     at its own amplitude and phase; and each two-ended part's complex impedance.
 // The operating point and the phasors are shown on the circuit itself (drawResults), with their figures
 // in a table; the sweeps are plots, of the probes: the oscilloscope's traces (a part's or a wire's
 // voltage, or current).
@@ -212,6 +212,7 @@ const Analysis = {
     }
     S.mode = 'dc'; S.acx = 0;
     res.amps = (el, k) => el.ph?.[k] || null;
+    res.gens = gens.length;
     return res;
   },
 
@@ -271,15 +272,30 @@ const complexText = (z, unit) => {
   return `${neg(z[0], re) ? '−' : ''}${re} ${neg(z[1], im) ? '−' : '+'} ${im}j ${p[1]}${unit}`;
 };
 
+/* A two-ended part's complex impedance, V / I, or null. A generator's is that of the circuit it drives,
+   which only makes sense while it is the only one; a DC source has none to show. Without a signal
+   across the part (or with nothing but rounding left of it) there is nothing to divide. */
+function impedanceOf(res, el) {
+  if (el.n?.length !== 2) return null;
+  const source = el.def.cat === 'Sources';
+  if (source && !(el.def.acSource && res.gens === 1)) return null;
+  const a = res.volts(el.n[0]), b = res.volts(el.n[1]), v = [a[0] - b[0], a[1] - b[1]], i = res.amps(el, 0);
+  if (!i) return null;
+  const q = i[0] * i[0] + i[1] * i[1], floor = Math.max(1e-12, 1e-9 * Math.max(Math.hypot(...a), Math.hypot(...b)));
+  if (!(Math.sqrt(q) > 1e-12) || !(Math.hypot(...v) > floor)) return null;
+  const k = source ? -1 : 1;                       // (a source's current: what it gives)
+  return [(k * (v[0] * i[0] + v[1] * i[1])) / q, (k * (v[1] * i[0] - v[0] * i[1])) / q];
+}
+
 /* The results on the circuit, over it: each node's voltage on its longest wire; beside each two-ended
-   part an arrow for its voltage (from + to −; for phasors, a small dial with both) and the figures; an
+   part an arrow for its voltage (from + to −; for phasors, a small dial with both) and the figures (for phasors, its impedance too, in a colour of its own); an
    arrowhead on a lead for the way the current flows (for phasors, the way that counts as positive). */
 function drawResults(ed, ctx, res) {
   const app = ed.app, s = ed.scale, live = !ed.print, pre = app.scopePrefix || '', ac = res.mode === 'phasor';
   if (live && s < 7) return;
   const size = live ? clamp(s * 0.5, 9.5, 14) : s * 0.5, lh = size * 1.25;
   const light = ed.print || document.documentElement.dataset.theme !== 'dark';
-  const VC = light ? '#b45309' : '#ffb340', IC = light ? '#0060d0' : '#5cb3ff';
+  const VC = light ? '#b45309' : '#ffb340', IC = light ? '#0060d0' : '#5cb3ff', ZC = light ? '#b0219b' : '#ff7ad9';
   const phasor = app.settings.phasorForm === 'complex' ? complexText : phasorText;
   const text = (z, unit) => (ac ? phasor(z, unit) : fmtSI(Math.abs(z[0]) < 1e-12 ? 0 : Math.abs(z[0]), unit));
   const scr = (c, x, y) => ed.toScreen(...xf(c, x, y));
@@ -363,9 +379,12 @@ function drawResults(ed, ctx, res) {
     const v = [va[0] - vb[0], va[1] - vb[1]];
     // (a source delivers its current: counted out of its first end)
     const gives = ac && d.cat === 'Sources', i = i0 && (gives ? i0.map((x) => -x) : i0);
+    const z0 = ac && impedanceOf(res, el), lines = [[text(v, 'V'), VC]];
+    if (i) lines.push([text(i, 'A'), IC]);
+    if (z0) lines.push([`Z = ${text(z0, 'Ω')}`, ZC]);
     let base = 0.35;
     ctx.font = `600 ${size}px ${FONT}`;
-    const wide = Math.max(ctx.measureText(text(v, 'V')).width, i ? ctx.measureText(text(i, 'A')).width : 0), tall = lh * (i ? 2.2 : 1.2);
+    const wide = Math.max(...lines.map(([tx]) => ctx.measureText(tx).width)), tall = lh * (lines.length + 0.2);
     const room = () => {
       const a = at(0.5, 0), z = at(0.5, ac ? 2.05 : 0.7), ux = Math.sign(Math.round(z[0] - a[0])), uy = Math.sign(Math.round(z[1] - a[1]));
       const e = [z[0] + ux * wide, z[1] + uy * tall], hw = Math.max(ac ? s * 0.8 : 0, ux ? tall / 2 : wide / 2);
@@ -392,8 +411,7 @@ function drawResults(ed, ctx, res) {
       arrow(at(v[0] > 0 ? 0.15 : 0.85, base), at(v[0] > 0 ? 0.85 : 0.15, base), VC, lw, hr);
       base += 0.35;
     }
-    const q = at(0.5, base), lines = [[text(v, 'V'), VC]];
-    if (i) lines.push([text(i, 'A'), IC]);
+    const q = at(0.5, base);
     ctx.textAlign = dx ? (dx > 0 ? 'left' : 'right') : 'center'; ctx.textBaseline = 'middle';
     lines.forEach(([tx, col], k) => write(tx, q[0], dx ? q[1] + (k - (lines.length - 1) / 2) * lh : dy > 0 ? q[1] + (k + 0.6) * lh : q[1] - (lines.length - 1 - k + 0.6) * lh, col, true));
     if (i && Math.hypot(...i) > 1e-12) {
@@ -492,7 +510,7 @@ class AnalysisPanel extends InstrPanel {
     for (const el of r.net.elements) {
       if (el.internal || !el.ph || el.type === 'ground') continue;
       const rows = [];
-      if (el.n.length === 2) { const a = r.volts(el.n[0]), b = r.volts(el.n[1]); rows.push(row('Voltage', [a[0] - b[0], a[1] - b[1]], 'V')); if (el.ph[0]) rows.push(row('Current', el.def.cat === 'Sources' ? el.ph[0].map((x) => -x) : el.ph[0], 'A')); }      // (a source's: what it gives, as on the circuit)
+      if (el.n.length === 2) { const a = r.volts(el.n[0]), b = r.volts(el.n[1]); rows.push(row('Voltage', [a[0] - b[0], a[1] - b[1]], 'V')); if (el.ph[0]) rows.push(row('Current', el.def.cat === 'Sources' ? el.ph[0].map((x) => -x) : el.ph[0], 'A')); const z = impedanceOf(r, el); if (z) rows.push(row('Impedance', z, 'Ω')); }      // (a source's: what it gives, as on the circuit)
       else el.ph.forEach((z, k) => { if (z) rows.push(row(termName(el.c, k) || String(k + 1), z, 'A')); });
       const path = el.scope ? sheetPathName(app, el.scope) : '';
       if (rows.length) parts.push({ name: (el.c.name || el.def.name) + (path ? `  ·  ${path}` : ''), type: el.type, rows });
