@@ -1,6 +1,6 @@
 /* Offline support (as in Whiteboard). Network first, so an online visit always gets the newest
    version; when the network is missing or too slow, the last copy saved on this device is used. */
-const CACHE = 'circuitlab-v16';
+const CACHE = 'circuitlab-v17';
 /* The Arduino compiler (js/vendor/avr-gcc) is large and changes only when it is replaced: kept through the app's
    updates, once it was fetched. Raise the number when its files change. */
 const COMPILER = 'circuitlab-avr-gcc-1';
