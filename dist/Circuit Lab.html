@@ -71,6 +71,13 @@
 }
 
 @supports (corner-shape: squircle) { :root { --sq: 1.6; } }
+/* Safari 27 and everything on iOS 27 draw squircles, but shift the blur behind one by the element's own
+   place (WebKit bug 322509): its left and top edges show what is under them, sharp. So there (only WebKit
+   knows the font -apple-system-body) the blurred panels keep round corners; what is in them stays squircle. */
+@supports (corner-shape: squircle) and (font: -apple-system-body) {
+  .glass, .sheet { --sq: 1 !important; corner-shape: round !important; }
+  .glass > *, .sheet > * { --sq: 1.6; }
+}
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
@@ -492,9 +499,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; heigh
   .menu, .sheet, .scrim.open .sheet { transform: none; }
   .ibtn, .tbtn, .swatch, .vslider, .seg button { transition: background-color 150ms ease, opacity 150ms ease; }
 }
-@media (prefers-reduced-transparency: reduce) {
-  .glass, .sheet, .menu { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--solid); }
-}
+/* The glass looks the same on every device: the system's transparency setting is left out on purpose. */
 @media (prefers-contrast: more) {
   .glass, .sheet, .menu { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--solid); border: 1.5px solid var(--ink); }
   :root { --ink-2: var(--ink); --ring: var(--ink); }
@@ -1982,7 +1987,7 @@ body.an-mode #btn-run[aria-pressed="false"] { background: var(--accent); color: 
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.23.04.</p>
+      <p id="app-version">version: 2026.12.23.05.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>
