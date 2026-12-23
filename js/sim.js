@@ -29,6 +29,34 @@ function buildNetlist(root, scope0 = '') {
   };
   const elements = [], edges = [], links = [], groundPts = [];
 
+  /** The parts a part is made of (custom parts can be made of custom parts). */
+  function expand(el, depth) {
+    const { c, def, scope } = el, tp = el.pts, base = el.id + '#';
+    if (depth > 12) return;
+    def.expand(c, el, {
+      /** a node by name: a pin of the part, '0' (ground) or an internal node of its own */
+      node(name) {
+        name = String(name);
+        if (name === '0') { const g = P('', 0, 0, '#gnd', true); groundPts.push(g); return g; }
+        const k = def.pinIndex ? def.pinIndex(c, name) : -1;
+        if (k >= 0) return tp[k];
+        return P(base, 0, 0, name, true);
+      },
+      /** a pin by its number */
+      pin: (k) => tp[k],
+      /** type: a part's type, or its definition */
+      add(type, props, nodes, id) {
+        const d = typeof type === 'string' ? TYPES[type] : type;
+        if (!d) return null;
+        const own = {};
+        for (const p of d.props) own[p.key] = p.def;
+        const sub = { id: base + id, type: d.type, def: d, c: { id: base + id, type: d.type, x: 0, y: 0, rot: 0, props: { ...own, ...props } }, pts: nodes, n: [], ti: null, scope, internal: true };
+        elements.push(sub);
+        if (d.expand) expand(sub, depth + 1);
+        return sub;
+      },
+    });
+  }
   function walk(circ, scope) {
     const labels = new Map();
     for (const c of circ.components) {
@@ -62,26 +90,7 @@ function buildNetlist(root, scope0 = '') {
           }
         }
       }
-      if (def.expand) {
-        const base = el.id + '#';
-        def.expand(c, el, {
-          /** a node by name: a pin of the part, '0' (ground) or an internal node of its own */
-          node(name) {
-            name = String(name);
-            if (name === '0') { const g = P('', 0, 0, '#gnd', true); groundPts.push(g); return g; }
-            const k = def.pinIndex ? def.pinIndex(c, name) : -1;
-            if (k >= 0) return tp[k];
-            return P(base, 0, 0, name, true);
-          },
-          add(type, props, nodes, id) {
-            const d = TYPES[type];
-            if (!d) return null;
-            const sub = { id: base + id, type, def: d, c: { id: base + id, type, x: 0, y: 0, rot: 0, props: { ...defaultProps(type), ...props } }, pts: nodes, n: [], ti: null, scope, internal: true };
-            elements.push(sub);
-            return sub;
-          },
-        });
-      }
+      if (def.expand) expand(el, 0);
     }
     for (const w of circ.wires) { P(scope, w.x1, w.y1).deg++; P(scope, w.x2, w.y2).deg++; }
     // Split wires at every point of this sheet that lies on them (T-junctions).
@@ -492,7 +501,7 @@ class Simulator {
     this.lights = net.elements.filter((el) => el.def.light);
     this.reactive = net.elements.some((el) => el.def.acStamp || el.def.reactive);
     // Logic decides once every time step (that is its delay), however small the steps between.
-    const logic = (el) => el.def.digital || el.def.logicOuts?.length;
+    const logic = (el) => el.def.digital || el.def.logicOuts?.length || el.def.stepwise;
     this.between = this.accepters.filter((el) => !logic(el));
     this.watch = [];
     for (const el of net.elements) { const w = WATCH[el.type]; if (w) for (const get of Array.isArray(w) ? w : [w]) this.watch.push({ el, get, amps: AMPS.has(el.type) }); }

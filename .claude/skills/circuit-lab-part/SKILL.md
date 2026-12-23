@@ -7,9 +7,9 @@ description: Make a Circuit Lab custom part file (.crctlbpart) from a component'
 
 Circuit Lab (this repository) reads custom parts from `.crctlbpart` files: one Markdown file holds the
 part's name, parameters, pins, drawing and behaviour. The app parses it in `js/parts.js`
-(`compilePart`); the format below is the same text the app shows under **Format** in the part editor
-and gives to the user's own AI model when they press **Make with AI…** (`PART_SPEC` and
-`PART_AI_SYSTEM` there). If they ever differ, `js/parts.js` is right: read `PART_SPEC` and update this
+(`compilePart`) and tries its tests in `js/partbench.js`; the format below is the same text the app
+shows under **Format** in the part editor and gives to the user's own AI model when they press
+**Make with AI…** (`PART_SPEC` there, and `PART_AI_SYSTEM` in `js/partedit.js`). If they ever differ, `js/parts.js` is right: read `PART_SPEC` and update this
 file.
 
 ## Steps
@@ -26,21 +26,31 @@ file.
      of built-in parts, with internal node names where needed;
    - anything else: `## Equations` (`V(a, b) = …` sources, `I(a, b) = …` currents).
    Never invent pins or functions. What can't be modelled is left out, with a note line in the body.
-4. Write the file (format below). Give it a fresh 8-character `id`. Save it as `<name>.crctlbpart`.
+   Use a bus (`D[8]`) only where the part really has one connection for all of the bits: a chip's pins D0
+   to D7 are eight pins, joined in formulas as `{D7, D6, D5, D4, D3, D2, D1, D0}`.
+4. Write a `## Tests` section from the datasheet's function table and typical values: at least one line
+   for each thing the part does.
+5. Write the file (format below). Give it a fresh 8-character `id`. Save it as `<name>.crctlbpart`.
    The user imports it in the parts browser (**More…** at the end of the dock → **Import part…**), or
    pastes it into the part editor (**New part**).
-5. Check it: open the app (`.claude/launch.json`, server "static"), open the part editor and paste the
-   file: the editor lists every line it could not read under the part's picture. Then place the part
-   and simulate it (for logic: drive the inputs with Logic Inputs and watch Logic Outputs).
+6. Check it. With the `circuit-lab-file` skill at hand (beside this one in the project; also a skill of its own):
+
+       python ../circuit-lab-file/scripts/make.py --part "74HC00.crctlbpart"
+
+   It reads the part with the app itself, runs its tests, and prints every line that can't be used, every
+   test that fails (with what came instead) and what looks forgotten, and writes a picture of the part to
+   look at. Fix the part until nothing is left; change a test only when the datasheet says the test is wrong.
+   Without it: the part editor shows the same under the part's picture, and **Try it** there puts the part
+   on a bench.
 
 ## The format
 
-```
+````
 # The Circuit Lab part format (.crctlbpart)
 
 A part is one Markdown file: a header, then sections. Lines in other sections, and
-text between sections, are notes for people and are ignored. Coordinates are grid
-units (one grid step = 0.1 inch); y grows downwards.
+text before the first section, are notes for people and are ignored; so is what follows
+` // ` on a line. Coordinates are grid units (one grid step = 0.1 inch); y grows downwards.
 
 ## Header (between --- lines)
 
@@ -57,10 +67,15 @@ units (one grid step = 0.1 inch); y grows downwards.
 ## Parameters
 
 One per line: `- key: Label = default unit`. Numbers may use SI prefixes
-(p n u µ m k M G). The key is used in formulas and the netlist.
+(p n u µ m k M G). The key is used in formulas and the netlist. Limits go in
+square brackets: `[0 to 100]`. A choice lists its options there, a switch is `on`
+or `off`, a text is in quotes. In a formula a switch is 1 or 0, and a choice or a
+text is compared with one in quotes: `mode == "fast"`. The name `t` is taken (time).
 
     - vcc: Supply voltage = 5 V
-    - rout: Output resistance = 25 Ω
+    - duty: Duty cycle = 50 % [0 to 100]
+    - mode: Mode = fast [slow, fast]
+    - inv: Inverted = off
 
 ## Pins
 
@@ -70,11 +85,15 @@ with a position along it in grid steps from its top or left corner (`left 2`,
 leave the position out to take the next free one), or a point: `at x y`. A pin
 on a side gets a 2-step lead outside the body; the body grows to fit its pins.
 kind (drawing only): input, output, bidirectional, power, passive.
-Pin names have no spaces; in formulas write odd names in backticks: `~CLR` in backticks.
+Pin names have no spaces; in formulas write odd names in backticks: `` `CS+` ``.
+Pins with the same name (two GNDs) are joined inside the part. A bus is one pin
+with its number of bits in square brackets: `D[8]` (2 to 32 bits; only for the
+Logic section, and for the bus pins of logic parts in the Netlist).
 
     - 1 1A left 2 input
     - 2 1B left 4 input
     - 3 1Y right 2 output
+    - 4 D[8] right 4 bidirectional
     - 7 GND bottom 4 power
     - 14 VCC top 4 power
 
@@ -93,19 +112,22 @@ its pin names inside.
     text "words" x y [size] [left|center|right]
     builtin type                 a built-in part's own drawing (resistor, nand, opamp, …)
 
-## Behaviour: any of the three sections below, together
+## Behaviour: any of the sections below, together
 
-### Netlist — the part built from built-in parts (like a SPICE subcircuit)
+### Netlist — the part built from other parts (like a SPICE subcircuit)
 
 One part per line: `type ref node node … key=value …`. Nodes are the part's pin
 names, `0` for the circuit's ground, or any other name for a node inside the
-part. Nodes are in the built-in part's terminal order. Values are numbers with SI
-prefixes, or a formula in braces using the parameters: `r={rout*2}`.
+part. Nodes are in the part's terminal order. Values are numbers with SI
+prefixes, or a formula in braces using the parameters: `r={rout*2}`. The type is
+a built-in one from the list, or the name of another custom part in quotes: its
+nodes are then its pins, in the order of its file.
 
     resistor R1 VCC OUT r={rout}
     npn Q1 B C E beta=100
     opamp U1 INM INP OUT gain=1e5 vmax=15 vmin=-15
     nand G1 1A 1B 1Y
+    "74HC00" U2 A B n1 GND VCC
 
 Built-in types and their terminals in order (the app's Format help lists the
 current ones):
@@ -166,20 +188,39 @@ current ones):
 
 ### Logic — digital behaviour, worked out once per time step
 
-Lines `target = formula`. A pin name read in a formula is true when its voltage
-is above the threshold. Assigning to a pin drives it: true gives `high`, false
-gives `low`, `z` leaves it undriven (tri-state). Any other name is a value the
-part remembers between steps (a counter, a latch…). Special names, which may
-be set first: `high` (default: the circuit's logic high level, 5 unless changed),
-`low` (default 0), `threshold` (default: half way between `low` and `high` when
-`high` is set, else the circuit's threshold), `rout` the output resistance
-(default 10 Ω).
+Lines `target = formula`, from the top down. A pin name read in a formula is true
+when its voltage is above the threshold; a bus is a number. Assigning to a pin
+drives it: true gives `high`, false gives `low`, `z` leaves it undriven
+(tri-state). Any other name is a value the part remembers between steps (a
+counter, a latch…). A target can also be one bit or some bits of a bus or a value
+(`D[3]`, `D[7:4]`), a word of a memory (`ram[A]`), or several at once, the highest
+bit first: `{Q3, Q2, Q1, Q0} = count`.
+
+Special names, which may be set first (or be parameters): `high` (default: the
+circuit's logic high level, 5 unless changed), `low` (default 0), `threshold`
+(default: half way between `low` and `high` when `high` is set, else the circuit's
+threshold), `rout` the output resistance (default 10 Ω), `delay` how much later
+the output pins follow (s). With `high = V(VCC)` and `low = V(GND)`, just so, what
+the outputs give and take flows through those supply pins.
 
     high = V(VCC)
     low = V(GND)
+    delay = 10n
     1Y = !(1A & 1B)
     count = rising(CLK) ? (count + 1) % 16 : count
-    Q0 = bit(count, 0)
+    {Q3, Q2, Q1, Q0} = count
+    ram[A] = WE ? D : ram[A]
+    D = OE & !WE ? ram[A] : z
+
+### Memory — tables and memories for the formulas
+
+One per line: `- name[words] = values from address 0` (decimal, 0x… or 0b…,
+separated by spaces or commas, on as many lines as needed; the rest is 0). Read a
+word with `name[address]`. Only the Logic section can write one.
+
+    - font[16] = 0x3F 0x06 0x5B 0x4F 0x66 0x6D 0x7D 0x07
+      0x7F 0x6F 0x77 0x7C 0x39 0x5E 0x79 0x71
+    - ram[256]
 
 ### Equations — analog behaviour, solved with the circuit
 
@@ -192,12 +233,38 @@ part and out of pin b. A bare pin name in these formulas is its voltage.
 
 ## Formulas
 
-Numbers (with SI prefixes), parameters, pins, remembered values, `t` (time, s)
-and `pi`. Operators: `+ - * / %`, comparisons `< <= > >= == !=`, logic
-`! & | ^` (also `&& ||`), and `a ? b : c`. Functions: V(pin) V(pin, pin)
-rising(pin) falling(pin) bit(x, n) min max abs sqrt exp log pow sin cos tan atan
-tanh floor ceil round clamp(x, lo, hi) if(c, a, b).
-```
+Numbers (with SI prefixes, 0x… or 0b…), parameters, pins, remembered values,
+`t` (time, s) and `pi`. Operators: `+ - * / %`, shifts `<< >>`, comparisons
+`< <= > >= == !=`, `!` (not), `& | ^` and `~` (bit by bit on numbers), `&& ||`, and
+`a ? b : c`. Bits: `x[3]`, `x[7:4]`, and `{a, b[3:0]}` puts bits together, the
+highest first. Functions: V(pin) V(pin, pin) bit(x, n) min max abs sign sqrt exp
+log log10 pow sin cos tan asin acos atan atan2 tanh floor ceil round
+clamp(x, lo, hi) if(c, a, b); only in Logic: rising(pin) falling(pin) and
+after(time, x), what x was that long ago. A time shorter than the circuit's time
+step can't be seen.
+
+## Tests (optional, but do write them)
+
+What the part should do, tried out by the app from the top down on a bench of its
+own; the part keeps its state from one line to the next. Each line sets pins or
+parameters, waits, then (after `->`) says what must come of it.
+
+    - VCC=5V -> I(VCC)<1mA
+    - 1A=1 1B=0 -> 1Y=1
+    - 1A=1 1B=1 -> 1Y=0 1Y<0.2V
+    - CLK=pulse -> Q=1
+    - IN=2.5V OUT=1kΩ wait 5m -> OUT=5V±2%
+    - D=0xA5 WE=1 -> D=0xA5
+
+Set a pin to `0` or `1` (a logic level: the voltage on VCC is a 1), a number (a
+bus), a voltage (with its V), a current pushed in (`10mA`), a resistor to ground
+(`1kΩ`), `pulse` (up and down again), a clock (`1kHz`) or `open`. Each line waits
+1 ms, or as long as it says (`wait 10m`). Expect a level, a number, a voltage
+(±5 % unless it says how much), `z` (undriven), or a limit with `<` or `>`;
+`I(pin)` is the current into a pin. Supply pins that no line sets are connected:
+VCC, VDD and V+ to 5 V, GND and VSS to 0 V, the rest of the pins to nothing.
+`step 1u` alone on a line sets the time step (10 µs otherwise).
+````
 
 ## A complete example
 
@@ -232,4 +299,12 @@ low = V(GND)
 q = !`~1CLR` ? 0 : !`~1PRE` ? 1 : rising(1CLK) ? 1D : q
 1Q = q
 `~1Q` = !q
+
+## Tests
+
+- `~1PRE`=1 `~1CLR`=0 -> 1Q=0 `~1Q`=1
+- `~1CLR`=1 1D=1 -> 1Q=0
+- 1CLK=pulse -> 1Q=1 `~1Q`=0
+- 1D=0 1CLK=pulse -> 1Q=0
+- `~1PRE`=0 -> 1Q=1
 ```

@@ -3,6 +3,8 @@
 
   python make.py recipe.json [-o "My circuit.crctlb"]     make the file, try it out, take pictures of it
   python make.py --read circuit.crctlb [-o folder]        an existing file as a recipe, with pictures
+  python make.py --part my.crctlbpart [other.crctlbpart…] a custom part tried out: what can't be read, its tests, a picture
+                                                          (others: the custom parts it is made of; they are put into its file)
   python make.py --refs                                   write ../references again (when the app changes)
 
 The recipe is described in ../SKILL.md. Files it names (programs, pictures, parts…) are looked for beside it.
@@ -207,6 +209,7 @@ def main():
     a.add_argument('recipe', nargs='?')
     a.add_argument('-o', '--out', help='the file to write (or, with --read, the folder)')
     a.add_argument('--read', metavar='FILE')
+    a.add_argument('--part', metavar='FILE', nargs='+')
     a.add_argument('--refs', action='store_true')
     a.add_argument('--wait', type=int, default=240, help='seconds to give it (default 240)')
     o = a.parse_args()
@@ -221,6 +224,26 @@ def main():
             (SKILL / 'references' / name).write_text(head.rstrip() + '\n\n' + body.strip() + '\n', encoding='utf-8', newline='\n')
             print('wrote references/' + name)
         return
+    if o.part:
+        f, *others = [Path(p) for p in o.part]
+        text = f.read_text(encoding='utf-8-sig')
+        r = in_app({'mode': 'part', 'text': text, 'with': [p.read_text(encoding='utf-8-sig') for p in others]}, o.wait)
+        for p in pictures(r.get('images'), f.with_suffix('')):
+            print('picture:', p)
+        for e in r.get('errors', []):
+            print('ERROR:', e)
+        for w in r.get('warnings', []):
+            print('warning:', w)
+        t = (r.get('part') or {}).get('tests') or {'lines': [], 'failed': 0, 'passed': 0}
+        for q in t['lines']:
+            why = q.get('error') or '; '.join(f"expected {g['text']}, got {g['got']}" for g in q['got'] if not g['ok'])
+            print(f"{'ok  ' if q['ok'] else 'FAIL'} line {q['n']}: {q['text']}" + (f'   <- {why}' if why else ''))
+        if r.get('part'):
+            print(f"{r['part']['name']}: pins {', '.join(r['part']['pins'])}; {t['passed']} tests pass, {t['failed']} fail" + ('' if t['lines'] else ' (it has none: write some)'))
+            if others and r['part']['text'] != text and not r.get('errors'):
+                f.write_text(r['part']['text'], encoding='utf-8', newline='\n')
+                print(f'put the parts it is made of into {f}')
+        sys.exit(1 if r.get('errors') or t['failed'] else 0)
     if o.read:
         f = Path(o.read)
         r = in_app({'mode': 'read', 'base': f.read_text(encoding='utf-8-sig')}, o.wait)
@@ -235,7 +258,7 @@ def main():
         print('\n'.join('ERROR: ' + e for e in r.get('errors', [])))
         sys.exit(1 if r.get('errors') else 0)
     if not o.recipe:
-        a.error('a recipe, --read or --refs')
+        a.error('a recipe, --read, --part or --refs')
 
     src = Path(o.recipe).resolve()
     try:

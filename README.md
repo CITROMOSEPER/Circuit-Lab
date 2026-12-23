@@ -37,10 +37,13 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   triangle, ramp, pulse, noise, PRBS, DC and arbitrary formulas; AM/FM/PM/PWM, sweep, burst, 50 Ω or ideal
   output, sync out). The scope and the generator are earthed, as on a bench; the meter floats.
 - **Your own parts**: any part (an IC, a sensor…) described in one readable Markdown file, a `.crctlbpart`:
-  its parameters, pins, drawing and behaviour (logic, equations, or a netlist of built-in parts), all
-  simulated. **More…** at the end of the dock opens the parts browser: every built-in part (copy one to change
-  it), your own parts (kept and synced like the stickers), new parts and imports. The part editor shows the
-  part as you type, and **Make with AI…** writes the file from a datasheet with your own AI key. For Claude
+  its parameters, pins (buses too), drawing and behaviour (logic with memories and delays, equations, or a netlist
+  of built-in parts and other parts of yours), all simulated, and tests of what it should do. **More…** at the end of the dock opens the parts browser: every built-in part (copy one to change
+  it), your own parts (kept and synced like the stickers), new parts and imports. In the part
+  editor you fill in a form or write the text, drag the pins and draw the symbol, and try the part out on a bench of
+  its own: levels, voltages and clocks on its pins, waves, and its tests, run as you type. **Make with AI…** writes
+  the file from a datasheet (or changes the one you have) with your own AI key; the app tries out what it wrote and
+  has it fix what doesn't work. For Claude
   Code there is a skill that does the same: `.claude/skills/circuit-lab-part/SKILL.md`.
 - **Hierarchical sheets**: a block that holds a circuit of its own, on its own paper; its pins (named, kinds,
   on any side, anywhere along it) come inside as sheet pins that can't be deleted. Sheets nest, and the
@@ -174,13 +177,16 @@ To use them:
 | `js/gallery.js`, `js/sync.js`, `js/p2p.js`, `js/qr.js`, `js/pdf.js`, `js/i18n.js` | From Whiteboard: gallery and stickers, cloud sync, WebRTC rooms, QR codes, reading PDFs (pdf.js, Apache 2.0, in `js/vendor/pdfjs/`), its strings |
 | `js/examples.js` | Built-in example circuits |
 | `js/sheets.js` | Hierarchical sheets: the block, its pins, opening and leaving sheets |
-| `js/parts.js` | Custom parts: the `.crctlbpart` format (`PART_SPEC`), its formula language, the part editor, making parts with AI |
+| `js/parts.js` | Custom parts: the `.crctlbpart` format (`PART_SPEC`), its formula language, the library |
+| `js/partbench.js` | A custom part on a bench of its own: what is on its pins, and its tests |
+| `js/partedit.js` | The part editor: form, text, drawing, trying out, making parts with AI |
 | `js/mcu.js` | Arduino boards: the processor in the circuit, its pins, time, I²C and serial port |
 | `js/modules.js` | Servo, displays, addressable LEDs and sensors |
 | `js/fpga.js` | The FPGA board: a design from Yosys made into a function that runs it, its pins and time |
 | `js/fabric.js` | The FPGA's logic as a schematic: its pin parts, the Verilog made from it, what is on its wires |
 | `js/blocks.js` | The Arduino's blocks (Blockly): what they are and the sketch they make |
 | `js/code.js` | The code window: files, the compilers, the serial monitor, the FPGA's pins |
+| `docs/` | Datasheets of the simulated components, and where every Arduino library comes from ([list](docs/README.md)) |
 | `js/vendor/` | Third-party code: pdf.js, avr8js, Arduino's compiler, Yosys and Blockly, each with its licence |
 | `js/example-programs.js` | The Arduino and FPGA examples' programs, compiled beforehand |
 | `js/spice.js` | SPICE: reading `.model` lines into parts, the parts known by name, and the netlist export |

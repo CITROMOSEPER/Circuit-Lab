@@ -44,11 +44,18 @@ Circuits are `.crctlb` files: readable JSON (see `js/files.js`). A circuit carri
 (`parts`, their files' text) and its hierarchical sheets (inside each block's `sheet`).
 
 Custom parts are `.crctlbpart` files: Markdown, described by `PART_SPEC` in `js/parts.js`. When the format
-changes, change `PART_SPEC` and `.claude/skills/circuit-lab-part/SKILL.md` together.
+changes, change `PART_SPEC` and `.claude/skills/circuit-lab-part/SKILL.md` together. `js/partbench.js` tries a part out (its
+tests, and the editor's bench), `js/partedit.js` is the part editor. Nothing in a part file may ever run as code. What an
+older file does must not change; a part made of other custom parts carries them in its own file (`carryParts`).
 
 The skill `.claude/skills/circuit-lab-file` makes whole files with the app itself (`scripts/engine.js` runs inside it and calls its functions). After
 changing parts, their values, the blocks or the examples, run `python .claude/skills/circuit-lab-file/scripts/make.py --refs`, which writes its
 reference lists again; after changing the format, programs or sheets, look at its `SKILL.md` and `references/format.md` too. `build.py` zips it with the app in it.
+
+## Datasheets
+
+`docs/README.md` lists the datasheet of every real component and the source of every library. A new real component or library gets its
+line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs may not be published.
 
 ## Arduino
 

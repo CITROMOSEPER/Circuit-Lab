@@ -1,6 +1,6 @@
 /* Offline support (as in Whiteboard). Network first, so an online visit always gets the newest
    version; when the network is missing or too slow, the last copy saved on this device is used. */
-const CACHE = 'circuitlab-v15';
+const CACHE = 'circuitlab-v16';
 /* The Arduino compiler (js/vendor/avr-gcc) is large and changes only when it is replaced: kept through the app's
    updates, once it was fetched. Raise the number when its files change. */
 const COMPILER = 'circuitlab-avr-gcc-1';
@@ -11,7 +11,7 @@ const BLOCKLY = 'circuitlab-blockly-1';
 const CORE = [
   './', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   // Present only in the multi-file (development) layout; missing files are skipped.
-  'css/wb.css', 'css/style.css', 'js/util.js', 'js/i18n.js', 'js/lang-data.js', 'js/lang.js', 'js/components.js', 'js/instruments.js', 'js/digital.js', 'js/vendor/avr8js/avr8js.js', 'js/mcu.js', 'js/modules.js', 'js/fpga.js', 'js/fabric.js', 'js/devices.js', 'js/memedit.js', 'js/analysis.js', 'js/files.js', 'js/sim.js', 'js/route.js', 'js/autobuild.js', 'js/board.js', 'js/editor.js', 'js/scope.js', 'js/icons.js', 'js/example-programs.js', 'js/examples.js', 'js/store.js', 'js/io.js', 'js/pdf.js', 'js/qr.js', 'js/p2p.js', 'js/share.js', 'js/live.js', 'js/gallery.js', 'js/sync.js', 'js/ai.js', 'js/picker.js', 'js/sheets.js', 'js/parts.js', 'js/spice.js', 'js/kicad.js', 'js/code.js', 'js/blocks.js', 'js/richtext.js', 'js/nova.js', 'js/app.js',
+  'css/wb.css', 'css/style.css', 'js/util.js', 'js/i18n.js', 'js/lang-data.js', 'js/lang.js', 'js/components.js', 'js/instruments.js', 'js/digital.js', 'js/vendor/avr8js/avr8js.js', 'js/mcu.js', 'js/modules.js', 'js/fpga.js', 'js/fabric.js', 'js/devices.js', 'js/memedit.js', 'js/analysis.js', 'js/files.js', 'js/sim.js', 'js/route.js', 'js/autobuild.js', 'js/board.js', 'js/editor.js', 'js/scope.js', 'js/icons.js', 'js/example-programs.js', 'js/examples.js', 'js/store.js', 'js/io.js', 'js/pdf.js', 'js/qr.js', 'js/p2p.js', 'js/share.js', 'js/live.js', 'js/gallery.js', 'js/sync.js', 'js/ai.js', 'js/picker.js', 'js/sheets.js', 'js/parts.js', 'js/partbench.js', 'js/partedit.js', 'js/spice.js', 'js/kicad.js', 'js/code.js', 'js/blocks.js', 'js/richtext.js', 'js/nova.js', 'js/app.js',
   // pdf.js, for opening PDFs offline too.
   'js/vendor/pdfjs/pdf.min.js', 'js/vendor/pdfjs/pdf.worker.min.js',
 ];

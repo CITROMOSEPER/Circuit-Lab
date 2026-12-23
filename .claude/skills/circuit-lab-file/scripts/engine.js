@@ -318,8 +318,17 @@
     for (let i = 0; i < 200 && !(window.app && app.editor && document.body.classList.contains('ready')); i++) await sleep(50);
     app.setRunning(false); app.settings.scope = false; app.settings.values = true; app.settings.names = true;
     if (job.mode === 'refs') return { refs: await references() };
+    if (job.mode === 'part') {
+      for (const t of job.with || []) registerPart(t);                 // (the parts it is made of)
+      const c = checkPart(job.text, 20000);
+      if (!c.def) return { errors: c.errors };
+      const { def } = registerPart(job.text);
+      app.setCircuit({ title: def.name, components: [{ id: 'p', type: def.type, x: 0, y: 0, rot: 0, props: defaultProps(def.type), name: `${def.prefix}1` }], wires: [], pictures: [] });
+      await sleep(200); app.setRunning(false); shoot('board');
+      return { errors: c.errors, warnings: c.warnings, images, part: { name: def.name, pins: def.termNames, tests: c.tests, text: carryParts(job.text) } };
+    }
     const r = job.recipe || {};
-    for (const f of list(r.customParts)) { const q = registerPart(f.text); (q.errors || []).forEach((e) => bad(`${f.name}: ${e}`)); if (!q.def) bad(`${f.name}: no part could be made of it`); }
+    for (const f of list(r.customParts)) { const q = registerPart(f.text); (q.errors || []).forEach((e) => bad(`${f.name}: ${e}`)); if (!q.def) { bad(`${f.name}: no part could be made of it`); continue; } PartTests.report(checkPart(f.text).tests).forEach((e) => warn(`${f.name}, a test of the part fails: ${e}`)); }
     if (job.base) { try { app.setCircuit(WB.parse(job.base)); } catch (e) { return { errors: [String(e.message || e)] }; } } else app.setCircuit({ title: String(r.title || 'Circuit').slice(0, 80), components: [], wires: [], pictures: [] });
     await sleep(100);
     const circ = app.circuit;

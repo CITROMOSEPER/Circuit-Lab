@@ -1,6 +1,6 @@
 ---
 name: circuit-lab-file
-description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, sheets), Arduino Uno or Nano programs in C++ or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts. Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
+description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, sheets), Arduino Uno or Nano programs in C++ or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
 ---
 
 # Making a Circuit Lab file
@@ -62,8 +62,8 @@ If it says that a program hasn't been compiled (the compiler couldn't be reached
 - **`images`**: a picture the user gave or you made (PNG, JPEG, WebP, GIF, SVG, BMP). `at` as for texts, or `"behind"` (under the
   circuit, locked, to trace over; with `"opacity": 0.4`); `width` or `height` in grid steps. For a PDF, turn the page into a picture first.
 - **`sounds`**: `{ "V1": "song.mp3" }` for a `soundfile` part.
-- **`customParts`**: `["lm35.crctlbpart"]`, then used by the name in the file. Making one: the circuit-lab-part skill. In its
-  formulas `t` is the time, so don't call a parameter `t`.
+- **`customParts`**: `["lm35.crctlbpart"]`, then used by the name in the file. Making one: the circuit-lab-part skill;
+  `make.py --part lm35.crctlbpart` tries it out by itself (what can't be read, its tests, a picture).
 - **`scope`**: what the oscilloscope shows: parts (`"C1"`, `"R2 i"` for its current) or nets; or `{ "traces": […], "timeDiv": 0.001,
   "split": true }`. A net can only be shown if it is drawn with a wire.
 - **`settings`**: `dt` the time step (default 10 µs, 100 µs with a board: take a hundredth of the fastest period, the app makes it

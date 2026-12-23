@@ -1188,7 +1188,7 @@ class App {
     window.addEventListener('resize', () => {
       // (a phone's keyboard or address bar coming and going changes only the height: what is open stays)
       if (innerWidth !== wide || !matchMedia('(pointer: coarse)').matches) this.closeMenus();
-      else if ($('#search-menu').classList.contains('open')) this.besidePanel($('#search-menu'), $('#dock').getBoundingClientRect(), $('#dock').dataset.edge || 'bottom', 10);
+      else if ($('#search-menu').classList.contains('open')) this.placeSearch();
       wide = innerWidth;
       this.applyPanels();
     });
@@ -1901,6 +1901,18 @@ class App {
     if (!sticky && d.single) this.toast(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} the board to put down the ${d.name.toLowerCase()}`);
   }
 
+  /** Finding a part: beside the dock, as big as there is room for beside the bars, up to a comfortable size. */
+  placeSearch() {
+    const m = $('#search-menu'), r = $('#dock').getBoundingClientRect(), edge = $('#dock').dataset.edge || 'bottom', side = edge === 'left' || edge === 'right', bars = this.insets();
+    const w = Math.min(820, side ? innerWidth - r.width - 48 : innerWidth - 24, Math.max(440, innerWidth * 0.6));
+    const top = Math.max(16, bars.top + 8);
+    const room = edge === 'bottom' ? r.top - 10 - top : edge === 'top' ? innerHeight - r.bottom - 10 - 16 : innerHeight - top - 16;
+    const small = Math.min(innerHeight * 0.46, 340) + 60;                       // (what it always was: on a phone the board stays in sight)
+    const h = w < 560 ? small : clamp(room, Math.min(small, innerHeight - 32), 680);
+    m.style.setProperty('--find-w', Math.round(w) + 'px'); m.style.setProperty('--find-h', Math.round(h) + 'px');
+    m.classList.toggle('roomy', w >= 560);
+    this.besidePanel(m, r, edge, 10);
+  }
   toggleSearch() {
     const m = $('#search-menu');
     if (m.classList.contains('open')) { this.closeMenus(); return; }
@@ -1909,7 +1921,7 @@ class App {
     $('#search').value = '';
     this.renderSearch();
     m.classList.add('open');
-    this.besidePanel(m, $('#dock').getBoundingClientRect(), $('#dock').dataset.edge || 'bottom', 10);
+    this.placeSearch();
     $('#btn-search').setAttribute('aria-expanded', 'true');
     if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('#search').focus(), 50);
   }
@@ -2649,7 +2661,9 @@ class App {
     if (focus) setTimeout(() => $(focus)?.focus(), 60);
   }
   closeSheet(sel) {
+    const was = $(sel).classList.contains('open');
     $(sel).classList.remove('open');
+    if (was && sel === '#parteditor') this.peClosed();
     if (sel === '#analysis') Instruments.panels.get('__analysis')?.close();
     this.sheetStack = (this.sheetStack || []).filter((s) => s !== sel);
     if (sel === '#confirm' && this.confirmDone) this.confirmDone(null);
