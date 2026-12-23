@@ -1982,7 +1982,7 @@ body.an-mode #btn-run[aria-pressed="false"] { background: var(--accent); color: 
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.23.03.</p>
+      <p id="app-version">version: 2026.12.23.04.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>
@@ -22981,7 +22981,7 @@ const Live = (() => {
     if (root) afterConnect(); else show();
   }
   function afterConnect() {
-    if (pendingPart && isParts()) { const p = pendingPart; pendingPart = null; return writePart(p.text, null).then(() => show()); }
+    if (pendingPart && isParts()) { const p = pendingPart; pendingPart = null; return writePart(p.text, null).then((ref) => { show(); if (ref) host.partWritten?.(ref, p.text); }); }
     if (pendingSave && mode === 'stickers' && sticker) { pendingSave = false; saving = true; path = []; return show(); }
     if (pendingSave) { host.closeSheets(); return save(); }
     show();
@@ -26499,16 +26499,20 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
     if (!r.def) { this.toast('The part can’t be read yet: see the notes under its picture'); return; }
     try {
       const ok = await WB.partsLib.write(text, r.meta.id === pe.refId ? pe.ref : null);       // (another part now: a file of its own)
-      if (!ok) return;
-      pe.ref = ok; pe.refId = r.meta.id; pe.saved = pe.text;
-      const { def } = registerPart(text);
-      this.rebuildParts();
-      if (this.usedTypes().has(def.type)) this.recompile();                  // (it is on the board: as it is now)
-      this.closeSheet('#parteditor');
-      this.toast(`“${def.name}” saved to your parts${r.errors.length ? ' (with notes to look at)' : ''}`, 'Place it', () => this.startPlacing(def.type, true), 6000);
+      if (ok) this.partWritten(ok, text);                                     // (else the parts window asks where they live, and says when it has written it)
     } catch (e) { this.report('Couldn’t save the part', e, 'saving a part'); }
   },
 
+  /** The part's file is in the library: the editor is done with it. */
+  partWritten(ref, text) {
+    const pe = this.pe, { def, errors } = registerPart(text);
+    if (!def) return;
+    pe.ref = ref; pe.refId = pe.r?.meta.id; pe.saved = pe.text;
+    this.rebuildParts();
+    if (this.usedTypes().has(def.type)) this.recompile();                  // (it is on the board: as it is now)
+    this.closeSheets();
+    this.toast(`“${def.name}” saved to your parts${errors.length ? ' (with notes to look at)' : ''}`, 'Place it', () => { this.closeSheets(); this.startPlacing(def.type, true); }, 6000);
+  },
   /** Closed without saving: what was changed can still be had back. */
   peClosed() {
     const pe = this.pe;
@@ -32399,6 +32403,7 @@ class App {
     const el = $(sel);
     el.classList.add('open');
     this.sheetStack = (this.sheetStack || []).filter((s) => s !== sel).concat(sel);
+    el.style.zIndex = Math.min(39, 29 + this.sheetStack.length);          // (the one opened last on top, wherever it is in the page)
     if (focus) setTimeout(() => $(focus)?.focus(), 60);
   }
   closeSheet(sel) {
@@ -33372,6 +33377,7 @@ class App {
       preview: (d) => this.previewOf(d),
       // the parts browser (the parts collection)
       partsChanged: () => this.partsChanged(),
+      partWritten: (ref, text) => this.partWritten(ref, text),
       partPreview: (text) => this.partPreview(text),
       builtinPartPreview: (type) => this.builtinPartPreview(type),
       placePart: (text, type) => this.placePart(text, type),

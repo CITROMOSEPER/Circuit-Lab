@@ -2658,6 +2658,7 @@ class App {
     const el = $(sel);
     el.classList.add('open');
     this.sheetStack = (this.sheetStack || []).filter((s) => s !== sel).concat(sel);
+    el.style.zIndex = Math.min(39, 29 + this.sheetStack.length);          // (the one opened last on top, wherever it is in the page)
     if (focus) setTimeout(() => $(focus)?.focus(), 60);
   }
   closeSheet(sel) {
@@ -3631,6 +3632,7 @@ class App {
       preview: (d) => this.previewOf(d),
       // the parts browser (the parts collection)
       partsChanged: () => this.partsChanged(),
+      partWritten: (ref, text) => this.partWritten(ref, text),
       partPreview: (text) => this.partPreview(text),
       builtinPartPreview: (type) => this.builtinPartPreview(type),
       placePart: (text, type) => this.placePart(text, type),

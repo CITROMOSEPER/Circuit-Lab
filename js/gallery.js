@@ -1051,7 +1051,7 @@
     if (root) afterConnect(); else show();
   }
   function afterConnect() {
-    if (pendingPart && isParts()) { const p = pendingPart; pendingPart = null; return writePart(p.text, null).then(() => show()); }
+    if (pendingPart && isParts()) { const p = pendingPart; pendingPart = null; return writePart(p.text, null).then((ref) => { show(); if (ref) host.partWritten?.(ref, p.text); }); }
     if (pendingSave && mode === 'stickers' && sticker) { pendingSave = false; saving = true; path = []; return show(); }
     if (pendingSave) { host.closeSheets(); return save(); }
     show();

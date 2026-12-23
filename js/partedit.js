@@ -202,16 +202,20 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
     if (!r.def) { this.toast('The part can’t be read yet: see the notes under its picture'); return; }
     try {
       const ok = await WB.partsLib.write(text, r.meta.id === pe.refId ? pe.ref : null);       // (another part now: a file of its own)
-      if (!ok) return;
-      pe.ref = ok; pe.refId = r.meta.id; pe.saved = pe.text;
-      const { def } = registerPart(text);
-      this.rebuildParts();
-      if (this.usedTypes().has(def.type)) this.recompile();                  // (it is on the board: as it is now)
-      this.closeSheet('#parteditor');
-      this.toast(`“${def.name}” saved to your parts${r.errors.length ? ' (with notes to look at)' : ''}`, 'Place it', () => this.startPlacing(def.type, true), 6000);
+      if (ok) this.partWritten(ok, text);                                     // (else the parts window asks where they live, and says when it has written it)
     } catch (e) { this.report('Couldn’t save the part', e, 'saving a part'); }
   },
 
+  /** The part's file is in the library: the editor is done with it. */
+  partWritten(ref, text) {
+    const pe = this.pe, { def, errors } = registerPart(text);
+    if (!def) return;
+    pe.ref = ref; pe.refId = pe.r?.meta.id; pe.saved = pe.text;
+    this.rebuildParts();
+    if (this.usedTypes().has(def.type)) this.recompile();                  // (it is on the board: as it is now)
+    this.closeSheets();
+    this.toast(`“${def.name}” saved to your parts${errors.length ? ' (with notes to look at)' : ''}`, 'Place it', () => { this.closeSheets(); this.startPlacing(def.type, true); }, 6000);
+  },
   /** Closed without saving: what was changed can still be had back. */
   peClosed() {
     const pe = this.pe;
