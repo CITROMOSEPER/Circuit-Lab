@@ -1146,6 +1146,7 @@ class App {
   buildBars() {
     const ic = (id, name) => { const e = $(id); e.innerHTML = ICONS[name]; return e; };
     $('#btn-undo').onclick = () => this.undo();
+    this.initToast();
     $('#btn-redo').onclick = () => this.redo();
     ic('#btn-step', 'step').onclick = () => this.stepOnce();
     ic('#btn-reset', 'reset').onclick = () => this.resetSim();
@@ -3735,10 +3736,49 @@ class App {
     const a = $('#toast-action');
     a.hidden = !action;
     if (action) { a.textContent = action; a.onclick = (e) => { e.stopPropagation(); t.classList.remove('on'); fn(); }; }
+    clearTimeout(this.toastGone); this.toastSwipe = null; t.style.transition = t.style.transform = t.style.opacity = '';
     t.classList.add('on');
-    clearTimeout(this.toastT);
-    this.toastT = setTimeout(() => t.classList.remove('on'), ms);
-    t.onclick = (e) => { if (e.target !== a) t.classList.remove('on'); };
+    this.toastAway(ms);
+  }
+  /** The message goes away by itself, this much later. */
+  toastAway(ms) { clearTimeout(this.toastT); this.toastT = setTimeout(() => $('#toast').classList.remove('on'), ms); }
+  /* A message can be put away early, as in Whiteboard: tap it, or swipe it down (it follows the finger). Its button still works. */
+  initToast() {
+    const el = $('#toast');
+    const away = (dy) => {
+      clearTimeout(this.toastT);
+      el.style.transition = 'transform 180ms ease-in, opacity 160ms ease';
+      el.style.transform = `translate(-50%, ${Math.round(dy + 48)}px)`; el.style.opacity = '0';
+      this.toastGone = setTimeout(() => { el.style.transition = 'none'; el.classList.remove('on'); el.style.transform = el.style.opacity = ''; void el.offsetWidth; el.style.transition = ''; }, 200);
+    };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('#toast-action') || !el.classList.contains('on') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      this.toastSwipe = { id: e.pointerId, y0: e.clientY, x0: e.clientX, t0: performance.now(), dy: 0, moved: false };
+      clearTimeout(this.toastT);                                       // (held: it waits)
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    el.addEventListener('pointermove', (e) => {
+      const d = this.toastSwipe;
+      if (!d || e.pointerId !== d.id) return;
+      if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
+      d.moved = true;
+      const raw = e.clientY - d.y0;
+      d.dy = raw > 0 ? raw : raw / 4;                                  // up only a little, with resistance
+      el.style.transition = 'none';
+      el.style.transform = `translate(-50%, ${d.dy}px)`;
+      el.style.opacity = String(Math.max(0.2, 1 - Math.max(0, d.dy) / 120));
+    });
+    const end = (e) => {
+      const d = this.toastSwipe;
+      if (!d || e.pointerId !== d.id) return;
+      this.toastSwipe = null;
+      const sel = getSelection && String(getSelection()), fast = d.dy / Math.max(1, performance.now() - d.t0) > 0.35;
+      if (e.type === 'pointerup' && (!d.moved ? !sel : d.dy > 36 || (fast && d.dy > 12))) return away(Math.max(0, d.dy));
+      el.style.transition = ''; el.style.transform = el.style.opacity = '';  // back in place, and it goes away by itself as usual
+      if (el.classList.contains('on')) this.toastAway(2500);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
   }
   /** Something went wrong: say what, and at which step, in the browser's own words. */
   report(what, e, step) {
