@@ -1,0 +1,159 @@
+---
+name: circuit-lab-file
+description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, sheets), Arduino Uno or Nano programs in C++ or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts. Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
+---
+
+# Making a Circuit Lab file
+
+Circuit Lab is a circuit simulator that runs in the browser (https://citromoseper.github.io/Circuit-Lab/). Its files are
+`.crctlb`: JSON with parts, wires, pictures, programs and settings. Don't write that JSON yourself. Write a **recipe** that says
+which parts there are and what is joined to what, and run `scripts/make.py`: it opens the app itself, unseen, which draws the
+schematic, compiles the programs, simulates the circuit, and gives the file, pictures of it and a report.
+
+## Steps
+
+1. Work out what the user wants, and design the circuit: real values, current-limiting resistors, pull-ups, decoupling where it
+   matters. Ask only if the answer changes the circuit; otherwise choose and say what you chose.
+2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 58 working circuits to
+   start from; `references/blocks.md` the Arduino's blocks. Search these files rather than reading them whole.
+3. Write the recipe (`recipe.json`) in a working folder, with the programs as files beside it.
+4. `python <this skill>/scripts/make.py recipe.json -o "<where the user wants it>/Name.crctlb"`
+5. Every `ERROR` must be fixed (the file isn't written until there is none). Read the warnings.
+6. **Look at the picture** it made: is it readable, is everything there, are the displays showing what they should? And check the
+   report against what the circuit should do: voltages, frequencies, serial output. A file that is made is wired as you asked; only
+   you can tell whether you asked for the right thing.
+7. Give the user the file, and tell them in a few words how the circuit works, what to try in it, and anything you couldn't check.
+   They open it in the app with **Menu → Open from…**, or by dropping it on the board.
+
+If it says that a program hasn't been compiled (the compiler couldn't be reached), tell the user to double-tap the board and press
+**Upload**. If there is no browser for make.py to use, see `references/format.md`.
+
+## The recipe
+
+```json
+{
+  "title": "Night light",
+  "parts": [
+    "U1 uno 5V=5V GND=GND A0=SENSE D9=LAMP",
+    "R1 ldr 1=5V 2=SENSE",
+    "R2 resistor 1=SENSE 2=GND r=10k",
+    "R3 resistor 1=LAMP 2=A r=330",
+    "D1 led A=A K=GND color=yellow"
+  ],
+  "programs": { "U1": ["night.ino"] },
+  "texts": [{ "text": "Move the light on R1", "at": "above", "size": 1.4 }],
+  "images": [{ "file": "photo.jpg", "at": "right", "width": 30, "caption": "On the breadboard" }],
+  "scope": ["SENSE", "LAMP"],
+  "run": 2,
+  "steps": [{ "at": 1, "set": { "R1": { "light": 2 } } }]
+}
+```
+
+- **`parts`**: one line each: `NAME type pin=net … value=…`. Pins on nets with the same name are joined. `GND` is ground (its
+  symbols are drawn for you). Leave out pins that aren't used. A value with a space can't be written in a line: use enough of it
+  to be told apart (`wiring=I²C`), or `place`. The app places and wires these; the result is a proper schematic up to about 40 parts.
+  For more, use sheets.
+- **`place`** and **`wires`**, when something has to be in a certain place: `{ "ref": "R1", "type": "resistor", "at": [4, 0],
+  "rot": 90, "flip": false, "props": { "r": "1k" } }` and `"0,0 4,0 4,2"` (the points a wire goes through; wires join where one ends
+  on another or on a pin; crossing ones don't). The unit is a grid step, 0.1 inch; all pins are on whole steps. Both ways can be mixed:
+  in `parts`, a net called `R1.2` joins that pin of a part placed so.
+- **`title`**, **`board`**: `"infinite"` (default), `"A4 landscape"`, `"Letter portrait"`, `{ "mm": [200, 100] }`.
+- **`texts`**: `at` is `"above"`, `"below"`, `"left"`, `"right"` or `[x, y]`; `size` 0.5 to 4; `\n` starts a line.
+- **`images`**: a picture the user gave or you made (PNG, JPEG, WebP, GIF, SVG, BMP). `at` as for texts, or `"behind"` (under the
+  circuit, locked, to trace over; with `"opacity": 0.4`); `width` or `height` in grid steps. For a PDF, turn the page into a picture first.
+- **`sounds`**: `{ "V1": "song.mp3" }` for a `soundfile` part.
+- **`customParts`**: `["lm35.crctlbpart"]`, then used by the name in the file. Making one: the circuit-lab-part skill. In its
+  formulas `t` is the time, so don't call a parameter `t`.
+- **`scope`**: what the oscilloscope shows: parts (`"C1"`, `"R2 i"` for its current) or nets; or `{ "traces": […], "timeDiv": 0.001,
+  "split": true }`. A net can only be shown if it is drawn with a wire.
+- **`settings`**: `dt` the time step (default 10 µs, 100 µs with a board: take a hundredth of the fastest period, the app makes it
+  smaller where it is needed), `rate` how many seconds of the circuit pass in one real second (1 with a board; slow down fast circuits
+  so that they can be watched: 0.001 for 1 kHz waves); `vhigh` the logic level (5 V).
+- **Changing a file**: `"base": "old.crctlb"`, then `"set": { "R1": { "r": "22k" } }`, `"delete": ["R3"]`, and new `parts` that join
+  pins there (`1=U1.out`). `make.py --read old.crctlb` writes the file as a recipe, with its programs, and pictures of every sheet:
+  use it to explain a file, find what is wrong with it, or see what its parts are called.
+
+### Trying it out (nothing of this gets into the file)
+
+`run`: seconds to simulate (default 0.1; take a few periods, or as long as the program needs to show something). `steps`: things done
+on the way: `{ "at": 0.5, "set": {…}, "press": ["S1", "F1.BTN0"], "release": ["S1"] }`. `watch`: nets to report on (default: the
+first 14). `shots`: `[0.2, 0.9]` takes pictures at those times. `report`: only these parts.
+
+### Sheets: a circuit in a block
+
+`"SH1 sheet IN=A OUT=B GND=GND"` in `parts`, and what is in it under `sheets`. Inside, a net with the name of a pin is that pin. Sheets
+can have sheets (`"sheets"` inside). A name instead of a description uses the same again.
+
+```json
+"sheets": {
+  "SH1": { "title": "Low-pass", "pins": ["IN input", "OUT output", "GND passive"],
+           "parts": ["R1 resistor 1=IN 2=OUT r=1k", "C1 capacitor 1=OUT 2=GND c=100n"] },
+  "SH2": "SH1"
+}
+```
+
+Pins are `name kind side`: input, output, bidirectional or passive; left, right, top or bottom (default: outputs right, the rest left).
+`GND` as a pin's name is that pin inside only if it is listed; otherwise it is ground there too.
+
+## Programs
+
+`programs` has an entry for each board. How a board is programmed is chosen once: a user who wants to go on in blocks must get blocks.
+
+**Arduino in C++**: a list of files, `["main.ino", "helper.h", "helper.cpp"]` (or `{ "name", "text" }`). The first `.ino` is the sketch.
+Arduino's own compiler, for the ATmega328P (32 KB, 2 KB of memory). Its libraries: Servo, LiquidCrystal, LiquidCrystal_I2C, Wire, SPI,
+EEPROM, SoftwareSerial, SD, Stepper, AccelStepper, Adafruit_GFX, _SSD1306, _NeoPixel, _MPU6050, _BME280, _BMP280, _ILI9341, FastLED, U8g2,
+DHT, OneWire, DallasTemperature, IRremote, TM1637, HX711, RTClib, ArduinoJson, MFRC522, Keypad, Bounce2, Firmata. (Being there, a library
+compiles; a circuit also needs a part it talks to: see Modules and Sensors in parts.md.) Pins are `D0`…`D13`, `A0`…`A7` in `parts`. The board
+runs from its USB plug, so it needs no supply; its `5V` pin supplies the rest. I²C is A4 (SDA) and A5 (SCL); the LCD is at 0x27, the
+OLED at 0x3C.
+
+**Arduino in blocks** (like Scratch): `{ "blocks": [stack, stack, …] }`. A stack is a list of blocks, from the top; its first block says
+when it runs (`ard_setup`, `ard_loop`, `ard_every`, `ard_onbutton`…). A block is `["type", { NAME: value }]`, or just `["type"]`:
+
+```json
+"programs": { "U1": { "blocks": [
+  [["ard_setup"], ["variables_set", { "VAR": "count", "VALUE": 0 }]],
+  [["ard_loop"],
+    ["controls_if", {
+      "IF0": ["logic_compare", { "OP": "LT", "A": ["ard_analog", { "PIN": "A0" }], "B": 400 }],
+      "DO0": [["ard_write", { "PIN": "9", "V": "HIGH" }], ["math_change", { "VAR": "count", "DELTA": 1 }]],
+      "ELSE": [["ard_write", { "PIN": "9", "V": "LOW" }]] }],
+    ["ard_print", { "V": ["text_join", { "items": ["seen ", "$count"] }] }],
+    ["ard_wait", { "S": 0.5 }]],
+  [["ard_onbutton", { "PIN": "2" }], ["procedures_callnoreturn", { "NAME": "flash", "args": [3] }]],
+  [["procedures_defnoreturn", { "NAME": "flash", "params": ["times"], "STACK": [
+    ["controls_repeat_ext", { "TIMES": "$times", "DO": [["ard_toggle", { "PIN": "13" }], ["ard_waitms", { "MS": 50 }]] }]] }]]
+] } }
+```
+
+What goes into an input: a number, `true`/`false`, a text, `"$name"` for a variable, or a block that gives a value. Variables are made
+by using them. `controls_if` takes `IF0 DO0 IF1 DO1 … ELSE`. Lists: `ard_listof` once in `ard_setup`, then `ard_get`, `ard_put`, `ard_len` with
+`"L": "name"`. What has no block goes into `ard_code`. The report shows the C++ the blocks make: check it.
+
+**FPGA in Verilog**: `["top.v", "pins.pcf"]`: SystemVerilog too, compiled by Yosys. A Lattice iCE40 HX1K: 1280 look-up tables and
+flip-flops, 16 memory blocks, a 12 MHz clock. The top module is `top`. Ports called `CLK`, `BTN[1:0]` (1 while pressed), `LED[7:0]`
+and `IO[31:0]` (or `IO5`) are the board's pins; others need a line in a `.pcf` file: `set_io red IO16`, with options
+`-pullup yes`. In `parts` the pins are `IO0`…`IO31`; the board needs no supply, its outputs are 3.3 V.
+
+**FPGA as a schematic**: `{ "schematic": { "parts": […], "sheets": {…} } }`, written like any circuit, from logic parts only: gates, flip-flops,
+plexers, arithmetic, registers, counters, memories, `const`, `splitter`, sheets, and for the board's pins `fpgain` (`pin=CLK`, `BTN0`, `IO3`),
+`fpgaout` (`pin=LED0`, `bits=4` for four pins in a row) and `clkdiv` (`f=4`: a slower clock from `CLK`).
+
+```json
+"programs": { "F1": { "schematic": { "parts": [
+  "PI1 fpgain Y=CK pin=CLK", "U1 clkdiv CLK=CK Y=SLOW f=4", "U2 counter CLK=SLOW Q=N bits=4", "PO1 fpgaout A=N pin=LED0 bits=4"
+] } } }
+```
+
+## What goes wrong
+
+- Buses: parts with `bits` have pins that are several wires wide. Both ends must have the same width; a `splitter` (`bus`, `0`, `1`, …; set
+  `bits` and `fan`) takes a bus apart. Pins that depend on a value (`inputs=3`, `bits=8`, `sel=2`) exist once the value is in the same line.
+- An input nothing is joined to floats, and reads anything: give buttons a pull-up (`INPUT_PULLUP`, `-pullup yes`) and tie unused logic inputs.
+- LEDs need a resistor. The simulator reports parts that would burn out.
+- Logic parts work at 5 V (high from 2.5 V); an FPGA's 3.3 V outputs drive them.
+- Oscillators start by themselves only when something isn't symmetrical (give two capacitors different values).
+- "drawn in pieces" or "got joined in the drawing" means the app couldn't draw that net well: put one of its parts somewhere with `place`,
+  or move a piece of the circuit into a sheet.
+- A long `run` with a board takes about as long as in reality. `only … were simulated` is no error if what mattered happened by then.
+- Never use the picture or the report of an earlier run: run it again after each change.

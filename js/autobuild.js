@@ -44,6 +44,7 @@ function pinIndex(c, name) {
 function pinOptional(c, k) {
   const d = TYPES[c.type], n = pinNames(c)[k];
   if (d.optTerms && k >= termsOf(c).length - d.optTerms) return true;
+  if (['Microcontrollers', 'Modules', 'Sensors'].includes(d.cat)) return true;
   if (['Instruments', 'Annotation'].includes(d.cat) && !['voltmeter', 'ammeter'].includes(c.type)) return true;
   if (d.digital) return (d.outPins?.(c) || []).includes(k) || !/^(buf|not|n?and|n?or|xn?or|tri|[sjdt]+[rk]*ff|srlatch|logicout)/.test(c.type);
   return { relay: ['NC', 'NO'], spdt: ['A', 'B'], pot: ['1', '2'], cttransformer: ['CT'], timer555: ['CTRL', 'RESET', 'DIS'], optocoupler: [], }[c.type]?.includes(n) || ['seg7', 'ledmatrix', 'rgbled'].includes(c.type) || (c.type === 'relay' && /^(NC|NO|COM)/.test(n) && k > 4);
@@ -54,7 +55,7 @@ const TYPE_WORDS = {
   v: 'dc', vsource: 'dc', voltagesource: 'dc', battery: 'dc', vdc: 'dc', dcsource: 'dc', dcvoltagesource: 'dc', cell: 'dc', powersupply: 'dc', supply: 'dc', vcc: 'rail', vdd: 'rail', power: 'rail', voltagerail: 'rail',
   vac: 'ac', acsource: 'ac', acvoltage: 'ac', acvoltagesource: 'ac', signal: 'ac', signalsource: 'ac', signalgenerator: 'ac', generator: 'ac', sine: 'ac', sinesource: 'ac', functiongenerator: 'ac', squarewave: 'ac', vpulse: 'ac', vsin: 'ac',
   i: 'isrc', idc: 'isrc', currentsource: 'isrc', isource: 'isrc', iacsource: 'iac', accurrent: 'iac', accurrentsource: 'iac', isin: 'iac',
-  gnd: 'ground', earth: 'ground', q: 'npn', transistor: 'npn', bjt: 'npn', npntransistor: 'npn', pnptransistor: 'pnp', mosfet: 'nmos', nmosfet: 'nmos', nfet: 'nmos', jfet: 'njf', njfet: 'njf', pjfet: 'pjf', nchanneljfet: 'njf', pchanneljfet: 'pjf', delay: 'delaytimer', timerelay: 'delaytimer', ton: 'delaytimer', tof: 'delaytimer', ondelay: 'delaytimer', offdelay: 'delaytimer', nchannelmosfet: 'nmos', pmosfet: 'pmos', pfet: 'pmos',
+  gnd: 'ground', earth: 'ground', q: 'npn', transistor: 'npn', bjt: 'npn', npntransistor: 'npn', pnptransistor: 'pnp', mosfet: 'nmos', nmosfet: 'nmos', nfet: 'nmos', arduino: 'uno', arduinouno: 'uno', arduinonano: 'nano', fpgaboard: 'fpga', ice40: 'fpga', icestick: 'fpga', hcsr04: 'ultrasonic', ultrasonicsensor: 'ultrasonic', dht22: 'dht', dht11: 'dht', ssd1306: 'oled', ws2812: 'neopixel', ledstrip: 'neopixel', lcd1602: 'lcd', servomotor: 'servo', photoresistor: 'ldr', thermistor: 'ntc', mpu6050: 'imu', motionsensor: 'pir', jfet: 'njf', njfet: 'njf', pjfet: 'pjf', nchanneljfet: 'njf', pchanneljfet: 'pjf', delay: 'delaytimer', timerelay: 'delaytimer', ton: 'delaytimer', tof: 'delaytimer', ondelay: 'delaytimer', offdelay: 'delaytimer', nchannelmosfet: 'nmos', pmosfet: 'pmos', pfet: 'pmos',
   operationalamplifier: 'opamp', amplifier: 'opamp', '555': 'timer555', ne555: 'timer555', timer: 'timer555', '555timer': 'timer555', inverter: 'not', notgate: 'not', buffer: 'buf',
   pushbutton: 'button', momentary: 'button', spst: 'switch', toggle: 'switch', schottky: 'diode', lightemittingdiode: 'led', dflipflop: 'dff', jkflipflop: 'jkff', tflipflop: 'tff', srflipflop: 'srff', input: 'logicin', output: 'logicout', probe: 'logicout', label: 'netlabel', netlabel: 'netlabel', clocksource: 'clock',
 };
@@ -261,12 +262,12 @@ function arrange(circ, comps, nets) {
       if (two) { if (flip) continue; if (UP.has(c.type)) pen += [0, 14, 7, 14][rot]; else if (rot === 2) pen += 0.3; else if (rot) pen += 0.6; }
       else if (TR.has(c.type)) { const p = c.type[0] === 'p', dn = rot === 2; pen += rot & 1 ? 12 : (dn !== p ? (p ? 4 : 9) : 0) + ((dn ? !flip : flip) ? 0.8 : 0); }      // (emitter or source down, a P type's up; or mirrored)
       else if (c.type === 'opamp') { if (rot === 2 && flip) pen += 0.4; else if (rot || flip) continue; }
-      else if (rot || (flip && (TYPES[c.type].digital || c.type === 'timer555' || TYPES[c.type].cat === 'Instruments'))) { if (c.type !== 'pot' || flip) continue; pen += [0, 2, 3, 2][rot]; }
+      else if (rot || (flip && (TYPES[c.type].digital || ['timer555', 'seg7'].includes(c.type) || ['Instruments', 'Modules', 'Microcontrollers'].includes(TYPES[c.type].cat)))) { if (c.type !== 'pot' || flip) continue; pen += [0, 2, 3, 2][rot]; }
       else if (flip) pen += 2;
       const o = { ...c, x: 0, y: 0, rot, flip }, b = worldBox(o), t = termPos(o), dirs = t.map((p) => dirOf(p, b));
       const full = [...b], grow = (q) => { full[0] = Math.min(full[0], q[0]); full[1] = Math.min(full[1], q[1]); full[2] = Math.max(full[2], q[2]); full[3] = Math.max(full[3], q[3]); };
       // its name and value: over it when it lies, on its right when it stands
-      const off = (() => { const f = TYPES[c.type].labelOff; return (typeof f === 'function' ? f(c) : f) || [0, -1.2]; })(), [lx, ly] = xf(o, off[0], off[1]);
+      const off = (() => { const d = TYPES[c.type], f = d.labelOff; return (typeof f === 'function' ? d.labelOff(c) : f) || [0, -1.2]; })(), [lx, ly] = xf(o, off[0], off[1]);
       if (Math.abs(lx) > Math.abs(ly)) grow(lx > 0 ? [lx, ly - 0.5, lx + tw, ly + 0.5] : [lx - tw, ly - 0.5, lx, ly + 0.5]); else grow([lx - tw / 2, ly - 0.5, lx + tw / 2, ly + 0.5]);
       const stubs = [];
       at[i].forEach((n, k) => {
@@ -444,7 +445,7 @@ function arrange(circ, comps, nets) {
     if (n.label && n.at.length) { const [x, y] = n.at[0], g = { id: uid(), type: 'netlabel', x, y, rot: 0, flip: false, props: { ...defaultProps('netlabel'), name: n.name } }; circ.components.push(g); }
     if (n.gnd || n.label) continue;
     const P = [...n.pins.map(([i, k]) => ({ c: comps[i], k }))], [pts, T] = n.pins.length + n.at.length > 1 ? tree(n) : [[], []];
-    for (const [a, b] of T) joins.push([P[a] || { x: pts[a][0], y: pts[a][1] }, P[b] || { x: pts[b][0], y: pts[b][1] }]);
+    for (const [a, b] of T) joins.push(Object.assign([P[a] || { x: pts[a][0], y: pts[a][1] }, P[b] || { x: pts[b][0], y: pts[b][1] }], { net: n.name }));
   }
   return { added, joins };
 }
@@ -454,7 +455,7 @@ function arrange(circ, comps, nets) {
 /** A drawn circuit as a list of lines (its open ends named IN and OUT, the leftmost and the rightmost). */
 function listOf(d, ends_ = true) {
   const net = buildNetlist({ components: d.components, wires: d.wires }), names = new Map(), count = {}, lines = [];
-  const key = (x, y) => { const p = net.points.get(x + ',' + y); return !p ? null : p.g ? 'g' + p.g[0] : p.node === 0 ? 'GND' : p.node; };
+  const key = (x, y) => { const p = net.points.get(x + ',' + y); return !p ? null : p.lone ? `alone ${x},${y}` : p.g ? 'g' + p.g[0] : p.node === 0 ? 'GND' : p.node; };      // (a pin nothing is joined to is at 0 V in the netlist, but not on GND)
   for (const c of d.components) if (c.type === 'ground') { const k = key(c.x, c.y); if (k !== null) names.set(k, 'GND'); }
   for (const c of d.components) if (c.type === 'netlabel') { const k = key(c.x, c.y); if (k !== null && !names.has(k)) names.set(k, c.props.name); }
   for (const c of d.components) if (c.type === 'rail') { const k = key(c.x, c.y); if (k !== null && !names.has(k)) names.set(k, [...names.values()].includes('VCC') ? 'VCC' + names.size : 'VCC'); }

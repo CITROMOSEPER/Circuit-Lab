@@ -17,7 +17,7 @@ How to bump it, every time changes are pushed to GitHub (each push to `main` is 
 - If it is an earlier date, use today's date and `01` (`2026.12.19.03` → `2026.12.20.01`).
 
 Bump it in the same commit as the changes. With it, raise the number in `sw.js`'s `CACHE` (`circuitlab-vN`),
-so installed copies take the new version, and run `python build.py` so `dist/` and `circuit-lab-part.zip`
+so installed copies take the new version, and run `python build.py` so `dist/` and the skills' zips
 match the release. A new script file also goes into `sw.js`'s `CORE` list. The line above it reads "Nemes Dániel © 2026-now", literally. Don't change it.
 
 ## One look with Whiteboard
@@ -45,3 +45,34 @@ Circuits are `.crctlb` files: readable JSON (see `js/files.js`). A circuit carri
 
 Custom parts are `.crctlbpart` files: Markdown, described by `PART_SPEC` in `js/parts.js`. When the format
 changes, change `PART_SPEC` and `.claude/skills/circuit-lab-part/SKILL.md` together.
+
+The skill `.claude/skills/circuit-lab-file` makes whole files with the app itself (`scripts/engine.js` runs inside it and calls its functions). After
+changing parts, their values, the blocks or the examples, run `python .claude/skills/circuit-lab-file/scripts/make.py --refs`, which writes its
+reference lists again; after changing the format, programs or sheets, look at its `SKILL.md` and `references/format.md` too. `build.py` zips it with the app in it.
+
+## Arduino
+
+- `js/vendor/avr8js/avr8js.js` is avr8js with changes for speed, marked "Circuit Lab" in it. They must not change what a
+  program does: every pin edge falls on the same clock cycle as in the original.
+- `js/vendor/avr-gcc/` is the compiler (GPL-3.0, see its README.md). When any of its files change, raise the number in
+  `sw.js`'s `COMPILER`, or installed copies keep the old ones.
+- An Arduino example keeps its compiled program in `js/example-programs.js`, with its sketch's key (`sketchKey`). When the
+  sketch in `js/examples.js` changes, compile it again and replace its entry.
+
+## FPGA
+
+- `js/vendor/yosys/` is the Verilog compiler (see its README.md). When any of its files change, raise the number in `sw.js`'s
+  `SYNTH`.
+- `js/fpga.js` writes a function from the compiled design. A file holds only data, which `makeLogic` checks: nothing from a
+  file may get into the function's text as it is. After a change there, compare it with a real simulator on random designs.
+- FPGA examples keep their compiled designs in `js/example-programs.js` too, in the same way as the Arduino ones.
+
+## Blocks and schematics
+
+- How a board is programmed is chosen once (`modeOf` in `js/code.js`): the text made from blocks or a schematic is read-only
+  until it is converted (`codeToText`), and there is no way back from text.
+- `js/fabric.js` writes Verilog for each logic part. It must do what the part does on the board (`eval` in `js/digital.js`): when
+  either changes, change the other, and compare them on random inputs. A new logic part goes into `FABRIC_BUILT` too.
+- `js/vendor/blockly/` is unchanged Blockly (see its README.md). When it is replaced, raise the number in `sw.js`'s `BLOCKLY`.
+  The blocks' texts are translated in `js/lang-data.js`; Blockly's own come with it (`msg/`).
+- The examples in blocks keep their blocks and code in `js/example-programs.js` (third and fourth).

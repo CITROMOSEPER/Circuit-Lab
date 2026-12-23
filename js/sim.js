@@ -17,7 +17,8 @@ const GMIN = 1e-9;
  * own sheet; grounds connect everywhere. A part may also expand into parts of its own (a custom
  * part's netlist): those have internal points, never drawn.
  */
-function buildNetlist(root) {
+/* scope0: how the ids of its parts and points begin (for a sheet looked at on its own: js/fabric.js). */
+function buildNetlist(root, scope0 = '') {
   const pts = new Map();
   const list = [];
   const P = (scope, x, y, key, internal) => {
@@ -38,6 +39,8 @@ function buildNetlist(root) {
       const el = { id: scope + c.id, type: c.type, def, c, pts: tp, n: [], ti: null, scope };
       elements.push(el);
       if (c.type === 'ground') groundPts.push(tp[0]);
+      for (const k of def.earth || []) groundPts.push(tp[k]);                        // (a board on USB: its GND is the circuit's)
+      for (const [a, b] of def.joins ? def.joins(c) : []) links.push([tp[a].i, tp[b].i, null]);      // (pins that are one inside the part)
       if (c.type === 'netlabel') {
         const name = String(c.props.name || '').trim();
         if (name) {
@@ -101,7 +104,7 @@ function buildNetlist(root) {
       for (let i = 0; i + 1 < on.length; i++) edges.push({ w, a: on[i][1], b: on[i + 1][1], I: 0, phase: 0, scope });
     }
   }
-  walk(root, '');
+  walk(root, scope0);
 
   // Union-find.
   const parent = list.map((_, i) => i);
@@ -188,10 +191,20 @@ function buildNetlist(root) {
   for (const [r, w] of rootW) if (w > 1) busRoots.add(find(r));
   for (const r of werr) widthErrors.push({ kind: 'mixed', places: [(() => { const p = list.find((q) => !q.internal && find(q.i) === find(r)); return p ? { scope: p.scope, x: p.x, y: p.y } : null; })()].filter(Boolean) });
 
+  // A board's pins that nothing is wired to need no node: the board knows what they do (js/mcu.js).
+  const lone = new Map();
+  for (const el of elements) if (el.def.mayRest) {
+    const mine = new Map();
+    el.pts.forEach((p) => { const r = find(p.i); mine.set(r, (mine.get(r) || 0) + 1); });
+    el.pts.forEach((p, k) => { if (el.def.mayRest(k) && p.deg === 1) lone.set(find(p.i), [el, k, mine.get(find(p.i))]); });
+  }
+  if (lone.size) { const all = new Map(); for (const p of list) { const r = find(p.i); if (lone.has(r)) all.set(r, (all.get(r) || 0) + (p.deg === 1 ? 1 : 99)); } for (const [r, n] of all) if (n !== lone.get(r)[2]) lone.delete(r); }
+
   const nodeOf = new Map();
   let N = 1;
   for (const p of list) {
     const r = find(p.i);
+    if (lone.has(r) && !groundRoots.has(r)) { p.node = 0; p.lone = lone.get(r); continue; }
     if (groundRoots.has(r) || busRoots.has(r)) { p.node = 0; continue; }
     if (!nodeOf.has(r)) nodeOf.set(r, N++);
     p.node = nodeOf.get(r);
@@ -231,6 +244,7 @@ function buildNetlist(root) {
 /* ------------------------------------------------------------------ */
 
 function solve(A, b, n) {
+  let swaps = 1;
   for (let k = 0; k < n; k++) {
     let p = k, max = Math.abs(A[k * n + k]);
     for (let i = k + 1; i < n; i++) {
@@ -241,8 +255,10 @@ function solve(A, b, n) {
     if (p !== k) {
       for (let j = 0; j < n; j++) { const t = A[k * n + j]; A[k * n + j] = A[p * n + j]; A[p * n + j] = t; }
       const t = b[k]; b[k] = b[p]; b[p] = t;
+      swaps = -swaps;
     }
     const pv = A[k * n + k];
+    if (pv < 0) swaps = -swaps;
     for (let i = k + 1; i < n; i++) {
       const f = A[i * n + k] / pv;
       if (f === 0) continue;
@@ -256,7 +272,15 @@ function solve(A, b, n) {
     for (let j = i + 1; j < n; j++) s -= A[i * n + j] * b[j];
     b[i] = s / A[i * n + i];
   }
+  solve.sign = swaps;
   return true;
+}
+/** 1 or -1: whether putting these numbers in order takes an even or an odd number of swaps. */
+function parity(p) {
+  const seen = new Uint8Array(p.length);
+  let s = 1;
+  for (let i = 0; i < p.length; i++) for (let j = p[i], first = true; !seen[j]; j = p[j], first = false) { seen[j] = 1; if (!first) s = -s; }
+  return s;
 }
 
 /* A circuit's matrix is mostly zeros, and the same ones step after step. So the order to eliminate in is
@@ -299,6 +323,7 @@ class SparseLU {
     }
     lp[n] = lr.length; up[n] = uc.length;
     this.lr = Int32Array.from(lr); this.uc = Int32Array.from(uc);
+    this.par = parity(pr) * parity(pc);
     this.have = false;
     return (this.ready = true);
   }
@@ -335,9 +360,18 @@ class SparseLU {
     }
     b.set(y);
   }
+  /** The sign of the determinant of the matrix solved last. */
+  sign() {
+    if (this.whole) return solve.sign;
+    const { n, W, pr, pc } = this;
+    let s = this.par;
+    for (let k = 0; k < n; k++) if (W[pr[k] * n + pc[k]] < 0) s = -s;
+    return s;
+  }
   /** As solve(A, b, n). keep: the matrix is often the same as last time (a circuit without nonlinear parts): then its factors are used again. */
   solve(A, b, keep) {
     const n = this.n;
+    this.whole = this.dense;
     if (this.dense) return solve(A, b, n);
     this.count++;
     if (keep && this.have) {
@@ -352,7 +386,7 @@ class SparseLU {
       this.back(b);
       return true;
     }
-    this.have = this.ready = false;
+    this.have = this.ready = false; this.whole = true;
     return solve(A, b, n);
   }
   /** The order has to be chosen anew. A circuit that keeps needing that is better off without. */
@@ -381,6 +415,7 @@ const WATCH = {
 const AMPS = new Set(['inductor', 'transformer', 'cttransformer', 'relay', 'motor']);
 const FINEST = 9;                  // the smallest step: the time step / 2^FINEST
 const DEEPEST = 20;                // … and where Newton finds no answer (two transistors flipping each other over)
+const SETTLE = 2e-7;               // the time a circuit gets to follow a pin before a processor reads it (s)
 const AFTER_JUMP = 6;              // the step taken after something switches: the time step / 2^AFTER_JUMP
 const STEP_TOL = 1e-3;             // the error a step may make, as a part of how big the signal is
 /* Where a generator's wave jumps or bends, as parts of its period. */
@@ -411,6 +446,7 @@ class Simulator {
   setNetlist(net) {
     for (const el of this.net?.elements || []) if (el.st) el.st.ti = el.ti;       // (a part keeps its currents through a change)
     this.net = net;
+    this.side = 0; this.turns = this.looks = 0;                 // (see falls)
     const nodeRows = net.nodeCount - 1;
     let rows = nodeRows;
     const live = new Set();
@@ -463,6 +499,10 @@ class Simulator {
     this.waves = net.elements.filter((el) => el.type === 'ac' || el.type === 'iac' || el.type === 'clock');
     const nw = this.watch.length;
     this.w0 = new Float64Array(nw); this.w1 = new Float64Array(nw); this.w2 = new Float64Array(nw); this.wn = new Float64Array(nw); this.wtop = new Float64Array(nw);
+    // Parts with a time of their own (a processor, a sensor's pulses): those that only wait first, then the
+    // processors, which may run on until the first of them.
+    this.timed = net.elements.filter((el) => el.def.next).sort((a, b) => !!a.def.board - !!b.def.board);
+    for (const el of net.elements) el.def.connect?.(el, net);
     this.known = 0; this.h1 = this.h2 = 0;                   // (how many past values there are, and the steps between them)
     this.fine = AFTER_JUMP; this.took = 1; this.easy = false;
     this.findDrivers();
@@ -621,7 +661,14 @@ class Simulator {
   step(quick = false) {
     if (!this.net) return true;
     this.S.inStep = true; this.S.quick = quick;
-    const ok = this.adaptive && this.reactive && this.S.mode === 'tran' && !this.noise && this.size ? this.adapt() : this.advance(this.dt, 0);
+    const tran = this.S.mode === 'tran', timed = tran && this.timed.length > 0;
+    this.care = this.adaptive && this.reactive;                  // (are the waves watched, or only the timed parts' events met)
+    let ok;
+    if ((this.care || timed) && tran && !this.noise && this.size) ok = this.adapt();
+    else {
+      ok = this.advance(this.dt, 0);
+      if (timed) for (const el of this.timed) for (let k = 0; k < 1e4 && el.def.next(el, this.t) <= this.t; k++) el.def.fire(el, this.t);
+    }
     this.S.inStep = this.S.quick = false;
     return ok;
   }
@@ -633,35 +680,50 @@ class Simulator {
      matrix comes round again (SparseLU.solve, keep). A generator's edges are met exactly: a part ends just
      before the edge and the next starts there, small. */
   adapt() {
-    const dt = this.dt, t0 = this.t, eps = dt * 1e-6;
+    const dt = this.dt, t0 = this.t, eps = dt * 1e-6, timed = this.timed.length > 0;
     let done = 0, n = 0;
-    const floor = this.waveFloor();
+    const floor = this.care ? this.waveFloor() : 0;
     let edge = this.nextEdge(t0) - t0;
-    while (dt - done > eps) {
-      const atEdge = edge < dt - 2 * eps, onEnd = !atEdge && edge < dt + 2 * eps, rem = (atEdge ? edge - eps : dt) - done;
+    /* Timed parts: ev is when the next of them does something (it is met exactly, then done: fire). After that
+       the circuit takes a moment (SETTLE) before a processor runs on, so that it reads what came of it. */
+    let ev = timed ? this.nextEvent(t0, t0 + dt) - t0 : Infinity, look = false;
+    while (true) {
+      if (ev <= done + eps * 0.01) { for (const el of this.timed) if (el.at <= t0 + done + eps * 0.01) { el.at = Infinity; el.def.fire(el, t0 + ev); } ev = Infinity; look = true; this.afresh(); }
+      if (dt - done <= eps) break;
+      const meet = ev < dt - 2 * eps, end = meet ? ev : dt;
+      const atEdge = edge < end - 2 * eps, onEnd = !meet && !atEdge && edge < dt + 2 * eps, rem = (atEdge ? edge - eps : end) - done;
       if (rem <= eps * 0.01) { this.afresh(); edge = this.nextEdge(t0 + done + 2 * eps) - t0; continue; }
       let h = dt / 2 ** Math.max(this.fine, floor);
+      if (look && h > SETTLE) h = SETTLE;
       if (h > rem * 0.8) h = rem;
-      const last = !atEdge && rem === h, r = this.attempt(h, last, last && onEnd ? 4 * eps : 0);
+      const last = !atEdge && !meet && rem === h, r = this.attempt(h, last, last && onEnd ? 4 * eps : 0);
       if (r < 0) return false;
       if (!r) continue;
       done += h; n++;
       if (last && onEnd) this.afresh();
       if (atEdge && rem === h) { this.afresh(); edge = this.nextEdge(t0 + done + 2 * eps) - t0; }
+      if (look && !last) { look = false; ev = this.nextEvent(t0 + done, t0 + dt) - t0; }
       if (!last) { this.each?.(this.t); }
       // Larger again, when it lets the parts line up.
       const up = dt / 2 ** (this.fine - 1);
-      if (this.easy && this.fine > 0 && (Math.abs(done / up - Math.round(done / up)) < 1e-6 || last)) this.fine--;
+      if (this.easy && this.fine > 0 && (timed || Math.abs(done / up - Math.round(done / up)) < 1e-6 || last)) this.fine--;
+      if (last) break;
     }
     this.t = t0 + dt; this.took = n;
     return true;
   }
+  /** When the next of the timed parts does something, at the latest at `until` (else Infinity). */
+  nextEvent(now, until) {
+    let first = Infinity;
+    for (const el of this.timed) { const t = el.at = el.def.next(el, Math.min(until, first), now); if (t < first) first = t; }
+    return first <= until ? first : Infinity;
+  }
   /** Something switches here: what was learnt of the waves so far says nothing about what follows. */
-  afresh() { this.known = Math.min(this.known, 1); this.be = 2; this.fine = Math.max(this.fine, AFTER_JUMP); this.d1.fill(0); this.e1.fill(0); }
+  afresh() { this.known = Math.min(this.known, 1); this.be = 2; if (this.care) this.fine = Math.max(this.fine, AFTER_JUMP); this.d1.fill(0); this.e1.fill(0); }
   /** The next edge of a generator after time t (Infinity: none; one with more than a few to a step is left alone). */
   nextEdge(t) {
     let next = Infinity;
-    for (const el of this.waves) {
+    if (this.care) for (const el of this.waves) {
       const p = waveOf(el), at = EDGES[p.wave]?.(p.duty ?? 0.5);
       if (!at || !(p.amp && p.f * this.dt < 0.25)) continue;
       const ph = t * p.f + (p.phase || 0) / 360, base = Math.floor(ph);
@@ -685,20 +747,28 @@ class Simulator {
     S.dt = h; S.trap = this.trap && this.be <= 0; S.t = this.t + h - shy;
     xo.set(x);
     if (this.smooth && S.trap) for (let i = 0; i < m; i++) x[i] += d1[i] * h;       // (start where the voltages are heading)
-    const deeper = h > (dt / 2 ** DEEPEST) * 1.5 && !(this.ncSkip > 0);
+    const below = h > (dt / 2 ** DEEPEST) * 1.5, deeper = below && !(this.ncSkip > 0);
+    /* A circuit just put together (or changed, as by a button) starts with the smallest step: a long one could find it
+       in a balance it can't stay in, and take that for how it is (falls). */
+    if (this.care && this.nonlinear && this.side === 0 && below) return again(DEEPEST);
+    /* No answer (it didn't settle, or ran away): a smaller step has one. What Newton left half done must never be
+       taken for an answer, or the next step sets out from nonsense. */
+    const failed = (r) => (r === 0 && deeper) || (r === -2 && below), smallerStill = () => { this.error = null; this.errorAt = null; return again(this.fine + 3); };
     let r = this.newton(deeper ? 24 : 100);
+    if (failed(r)) return smallerStill();
     if (r < 0) return -1;
-    if (!r && deeper) return again(this.fine + 3);
     if (!r) { if (!(this.ncSkip > 0)) this.ncSkip = 200; } else if (this.ncSkip > 0) this.ncSkip--;
-    if (this.known > 1 && this.jumped(h)) {                      // something switched: in small steps from here
+    if (this.care && this.known > 1 && this.jumped(h)) {                      // something switched: in small steps from here
       if (h > (dt / 2 ** AFTER_JUMP) * 1.01) { again(AFTER_JUMP); this.afresh(); return 0; }
       if (S.trap) {                                              // (the trapezoidal rule rings after a jump: backward Euler settles)
         S.trap = false; this.be = 2; x.set(xo);
-        r = this.newton();
+        r = this.newton(deeper ? 24 : 100);
+        if (failed(r)) return smallerStill();
         if (r < 0) return -1;
       }
     }
-    const e = this.off(h);
+    if (this.care && this.nonlinear && this.side !== null && r > 0 && !this.falls(below)) return again(this.fine + 2);
+    const e = this.care ? this.off(h) : 0;
     if (e > 1 && smaller) return again(Math.min(FINEST, this.fine + (e > 60 ? 2 : 1)));
     this.easy = e < (S.trap ? 0.08 : 0.2);                       // (a step twice as large would still do)
     for (let i = 0; i < m; i++) { const d = (x[i] - xo[i]) / h; e1[i] = d - d1[i]; d1[i] = d; }
@@ -710,6 +780,19 @@ class Simulator {
     this.t += h;
     this.finish(h, last);
     return 1;
+  }
+  /* Two transistors that turn each other over leave a balance no real circuit stays in, like a pencil on its tip. A step
+     longer than the fall takes doesn't see it fall: it finds the pencil still balanced, step after step. That shows in
+     the sign of the matrix's determinant, which such a step turns over (each way the circuit can run away from a balance
+     faster than the step does it once). So a step with the other sign is taken again, smaller. True: this one will do. */
+  falls(below) {
+    const s = this.lu ? this.lu.sign() : solve.sign;
+    this.looks = (this.looks || 0) + 1;
+    if (!this.side || s === this.side) { this.side = s; return true; }
+    if (below) return false;
+    this.side = s;                                               // (the other sign in the smallest step too: it is this circuit's own)
+    if (++this.turns > 20 && this.turns > this.looks * 0.02) this.side = null;      // (one that keeps changing it says nothing)
+    return true;
   }
   /* How far off the step just worked out is, 1 being all that is allowed: each watched value against where the
      last ones point (a line for backward Euler, a parabola for the trapezoidal rule), which tells the bend
@@ -755,6 +838,7 @@ class Simulator {
     // Start where the voltages are heading: the answer is nearly there already.
     if (this.smooth && S.trap && S.mode === 'tran' && !this.noise) { const d1 = this.d1; for (let i = 0; i < this.nodeRows; i++) x[i] += d1[i] * h; }
     let r = this.newton();
+    if (r === -2 && S.mode === 'tran' && depth < 4) { this.error = null; this.errorAt = null; r = 0; this.ncSkip = 0; }      // (it ran away: in halves it may not)
     if (r < 0) return false;
     if (!r && S.mode === 'tran' && depth < 4 && !(this.ncSkip > 0)) {
       x.set(xo);
@@ -772,6 +856,7 @@ class Simulator {
         const keep = this.xt && this.xt.length === n ? this.xt : (this.xt = new Float64Array(n));
         keep.set(x); x.set(xo);
         r = this.newton();
+        if (r === -2) { this.error = null; this.errorAt = null; r = 0; }        // (it ran away: the first answer stands)
         if (r < 0) return false;
         if (!r) { x.set(keep); S.trap = true; r = this.newton(); if (r < 0) return false; }
       }
@@ -827,7 +912,7 @@ class Simulator {
     const m = this.nodeRows, k = this.kicks && this.kicks.length === m ? this.kicks : (this.kicks = new Float64Array(m));
     for (let i = 0; i < m; i++) k[i] = this.x[i] + (Math.random() - 0.5) * this.noise;
   }
-  /** Newton-Raphson for the step at hand: 1 settled, 0 not within its tries, -1 it can't be solved. */
+  /** Newton-Raphson for the step at hand: 1 settled, 0 not within its tries, -1 it can't be solved, -2 it ran away. */
   newton(tries = 100) {
     const net = this.net, n = this.size, S = this.S, lu = this.lu;
     const A = this.A, b = this.b, x = this.x;
@@ -858,7 +943,7 @@ class Simulator {
         if (!Number.isFinite(v) || Math.abs(v) > 1e12) {
           this.errorAt = i;
           this.error = 'The solution diverged — the circuit may contain an unrealistic loop (e.g. ideal sources in parallel).';
-          return -1;
+          return -2;
         }
         const d = Math.abs(v - x[i]);
         if (conv && d > 1e-6 + 1e-5 * Math.abs(v)) conv = false;

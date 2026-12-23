@@ -32,6 +32,11 @@
 <script defer src="js/components.js"></script>
 <script defer src="js/instruments.js"></script>
 <script defer src="js/digital.js"></script>
+<script defer src="js/vendor/avr8js/avr8js.js"></script>
+<script defer src="js/mcu.js"></script>
+<script defer src="js/modules.js"></script>
+<script defer src="js/fpga.js"></script>
+<script defer src="js/fabric.js"></script>
 <script defer src="js/devices.js"></script>
 <script defer src="js/memedit.js"></script>
 <script defer src="js/analysis.js"></script>
@@ -43,6 +48,7 @@
 <script defer src="js/editor.js"></script>
 <script defer src="js/scope.js"></script>
 <script defer src="js/icons.js"></script>
+<script defer src="js/example-programs.js"></script>
 <script defer src="js/examples.js"></script>
 <script defer src="js/store.js"></script>
 <script defer src="js/io.js"></script>
@@ -59,6 +65,8 @@
 <script defer src="js/parts.js"></script>
 <script defer src="js/spice.js"></script>
 <script defer src="js/kicad.js"></script>
+<script defer src="js/code.js"></script>
+<script defer src="js/blocks.js"></script>
 <script defer src="js/richtext.js"></script>
 <script defer src="js/nova.js"></script>
 <script defer src="js/app.js"></script>
@@ -108,6 +116,34 @@
   <span class="sep"></span>
   <button class="tbtn" id="btn-zoom" aria-label="Zoom" aria-haspopup="menu" aria-expanded="false">100%</button>
 </div>
+
+<!-- A board's code (js/code.js): its files, the compiler's messages, the serial monitor or the pins, in a panel at the right -->
+<section class="glass" id="code" aria-label="Code" hidden>
+  <header class="cd-head">
+    <div class="cd-title"><b id="cd-name" data-l10n="off"></b><span id="cd-sub"></span></div>
+    <button class="pill-btn" id="cd-upload" title="Compile it and start it on the board (Ctrl U)">Upload</button>
+    <button class="ibtn" id="cd-verify" title="Only compile (Ctrl R)" aria-label="Only compile"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    <button class="ibtn" id="cd-more" title="More" aria-label="More"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></svg></button>
+    <button class="ibtn" id="cd-big" title="Full screen" aria-label="Full screen"><svg viewBox="0 0 24 24"><path class="in" d="M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5"/><path class="out" d="M20 10h-6V4M14 10l6.5-6.5M4 14h6v6M10 14l-6.5 6.5"/></svg></button>
+    <button class="ibtn" id="cd-close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </header>
+  <div class="cd-row"><div id="cd-tabs" role="tablist" aria-label="Files"></div><button id="cd-convert" title="Make it a program in text, to write on. There is no way back." hidden>Convert to text…</button></div>
+  <div id="cd-choose"></div>
+  <div id="cd-blocks" data-l10n="off" hidden></div>
+  <div class="cd-edit">
+    <div id="cd-nums" aria-hidden="true"></div>
+    <div class="cd-page"><pre id="cd-paint" aria-hidden="true"></pre><textarea id="cd-text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off" aria-label="Code"></textarea></div>
+  </div>
+  <div class="cd-low">
+    <div id="cd-grip" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag to resize" aria-label="Drag to resize"><i></i></div>
+    <div class="cd-bar">
+      <div class="seg" data-seg="cdview" role="radiogroup"><button data-value="output">Messages</button><button data-value="serial">Serial monitor</button><button data-value="pins" hidden>Pins</button></div>
+      <button class="ibtn" id="cd-clear" title="Clear" aria-label="Clear"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="m8.5 16 9-9-3.5-3.5-9 9 3.5 3.5z"/></svg></button>
+    </div>
+    <div id="cd-out" role="log"></div>
+    <form id="cd-send" autocomplete="off" hidden><input class="field" id="cd-line" type="text" spellcheck="false" autocapitalize="off" placeholder="Send to the board" aria-label="Send to the board"><span id="cd-baud" data-l10n="off"></span><button class="pill-btn quiet" type="submit">Send</button></form>
+  </div>
+</section>
 
 <!-- Nova (js/nova.js): the AI that knows this circuit, in a panel at the right -->
 <section class="glass" id="nova" aria-label="Nova" hidden>
@@ -442,7 +478,7 @@
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.22.03.</p>
+      <p id="app-version">version: 2026.12.23.01.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>
@@ -776,6 +812,7 @@
 <input type="file" id="import-input" accept=".crctlb,.json,application/json,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.lib,.mod,.cir,.txt,image/*,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.pdf,application/pdf" multiple hidden>
 <input type="file" id="addboards-input" accept=".crctlb,.json,application/json" multiple hidden>
 <input type="file" id="restore-input" accept=".crctlbgallery,.crctlbstickers,.crctlbparts,.json,application/json" hidden>
+<input type="file" id="code-input" accept=".ino,.h,.hpp,.cpp,.c,.hex,text/plain" multiple hidden>
 <input type="file" id="spice-input" accept=".lib,.mod,.mdl,.cir,.txt,text/plain" hidden>
 <input type="file" id="part-input" accept=".crctlbpart,.md,text/markdown,text/plain" hidden>
 <input type="file" id="pe-ai-input" accept="application/pdf,.pdf,image/*,.png,.jpg,.jpeg,.webp,.txt,text/plain" hidden>

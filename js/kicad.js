@@ -119,7 +119,9 @@ const KiCad = (() => {
       for (const p of own) if (p.deg >= 3 && net.adj[p.i].length) out.push(`(junction (at ${at(p.x, p.y)}) (diameter 0) (color 0 0 0 0) (uuid ${uuid()}))`);
 
       const spots = placeLabels(circ.components, circ.wires, { size: 0.55, names: true });
-      for (const c of circ.components) {
+      // A board's GND is the circuit's ground here without a wire (js/mcu.js); KiCad has to be told: a ground on it.
+      const earths = circ.components.filter((c) => TYPES[c.type]?.earth).map((c) => { const k = TYPES[c.type].earth[0], [x, y] = termPos(c)[k], out = xf(c, termsOf(c)[k][0] + Math.sign(termsOf(c)[k][0]), termsOf(c)[k][1]); return { id: c.id + '_gnd', type: 'ground', x, y, rot: out[0] < x ? 1 : out[0] > x ? 3 : out[1] < y ? 2 : 0, flip: false, props: {} }; });
+      for (const c of [...circ.components, ...earths]) {
         const d = TYPES[c.type];
         if (!d) continue;
         if (c.type === 'text') {

@@ -20,10 +20,11 @@ class RouteEnv {
     try { net = buildNetlist({ ...circ, components: circ.components, wires: circ.wires }); } catch { /* every net counts as foreign */ }
     this.net = net;
   }
-  /** the net at a point: a key, equal for points joined to each other */
+  /** the net at a point: a key, equal for points joined to each other (a pin nothing is joined to is a net of its own: the
+      netlist has them all at 0 V) */
   at(x, y) {
     const p = this.net?.points.get(x + ',' + y);
-    return !p ? `?${x},${y}` : p.g ? 'g' + p.g[0] : 'n' + p.node;
+    return !p || p.lone ? `?${x},${y}` : p.g ? 'g' + p.g[0] : 'n' + p.node;
   }
   addComp(c, dx = 0, dy = 0) {
     for (const [x, y] of termPos(c)) this.pts.push({ x: x + dx, y: y + dy, k: this.at(x, y) });
@@ -312,11 +313,11 @@ function layOut(circ, added, joins) {
   const all = new Set(added), same = (p, q) => p && q && p[0] === q[0] && p[1] === q[1];
   // Points that are nothing but a corner between terminals: what they join is joined directly.
   const old = { ...circ, components: circ.components.filter((c) => !all.has(c)) };
-  const ends = joins.map((j) => j.map((e) => {
+  const ends = joins.map((j) => Object.assign(j.map((e) => {
     if (isPart(e)) return e;
     for (const c of circ.components) { const k = termPos(c).findIndex((p) => same(p, [e.x, e.y])); if (k >= 0) return { c, k }; }
     return e;
-  }));
+  }), { net: j.net }));
   const id = (e) => (isPart(e) ? e.c.id + '.' + e.k : e.x + ',' + e.y), up = new Map();
   const root = (a) => { while (up.has(a) && up.get(a) !== a) a = up.get(a); return a; };
   const free = new Map(), list = [];
@@ -383,10 +384,13 @@ function layOut(circ, added, joins) {
   for (const w of circ.wires) env.addWire(wireSeg(w), env.at(w.x1, w.y1));
   const want = new Map(), top = (a) => { while (want.has(a) && want.get(a) !== a) a = want.get(a); return a; };
   for (const [a, b] of list) { const p = posOf(a), q = posOf(b); if (p && q) want.set(top(env.at(...p)), top(env.at(...q))); }
+  for (const c of circ.components) for (const [m, n] of TYPES[c.type].joins?.(c) || []) { const t = termPos(c); want.set(top(env.at(...t[m])), top(env.at(...t[n]))); }      // (pins that are one inside the part)
   const far = ([a, b]) => { const p = posOf(a), q = posOf(b); return p && q ? Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) : 0; };
   let num = 0;
+  const mine = new Set(), called = new Set(circ.components.filter((c) => c.type === 'netlabel').map((c) => c.props.name));
   const label = (p, name) => circ.components.push({ id: uid(), type: 'netlabel', x: p[0], y: p[1], rot: 0, flip: false, props: { ...defaultProps('netlabel'), name } });
-  for (const [a, b] of list.sort((x, y) => far(x) - far(y))) {
+  for (const j of list.sort((x, y) => far(x) - far(y))) {
+    const [a, b] = j;
     const p = posOf(a), q = posOf(b);
     if (!p || !q || same(p, q)) continue;
     const r = routeNew(circ, p, q, { env, far: 10 });
@@ -395,6 +399,7 @@ function layOut(circ, added, joins) {
     else {
       const has = (k) => circ.components.find((c) => c.type === 'netlabel' && env.pts.some((t) => t.x === c.x && t.y === c.y && t.k === k)), la = has(r.k), lb = has(r.kb);
       let name = (la || lb)?.props.name;
+      if (!name && j.net && (mine.has(j.net) || !called.has(j.net))) mine.add(name = j.net);                     // (the net's own name)
       if (!name) do name = 'N' + ++num; while (circ.components.some((c) => c.type === 'netlabel' && c.props.name === name));
       if (!la || la.props.name !== name) label(p, name);
       if (!lb || lb.props.name !== name) label(q, name);

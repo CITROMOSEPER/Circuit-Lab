@@ -485,7 +485,7 @@ function seg7() {
       g.text('dp', ...sk(1.55, 2.62), { size: 0.36, color: g.muted, rotate: true });
       g.circle(px, py, 0.18, bp > 0.02 ? `rgb(${rgb})` : g.muted, bp > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * bp})` : 'rgba(128,128,128,0.22)');
     },
-    paths: () => names.map((_, i) => ({ pts: [[-4, i - 4], [0, i - 4], [0, 6]], k: i })),
+    paths: () => [...names.map((_, i) => ({ pts: [[-4, i - 4], [-3, i - 4]], k: i })), { pts: [[0, 6], [0, 5]], k: 8 }],     // (dots on its leads only: inside, they would run across the digit)
     light: (el) => (el.st.I || []).map(lit),
     init(el) { el.st.vd = new Array(8).fill(0); el.st.I = new Array(8).fill(0); },
     stamp(el, S) { const Is = ledIs(+el.c.props.vf); for (let j = 0; j < 8; j++) { const [a, k] = this.ends(el, j); dStamp(S, el.st, j, a, k, Is, 2 * VT); } },
@@ -1205,6 +1205,10 @@ const PART_ORDER = {
   Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
   Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'optocoupler', 'vactrol'],
   Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],
+  Microcontrollers: ['uno', 'nano', 'fpga'],
+  'Board pins': ['fpgain', 'fpgaout', 'clkdiv'],
+  Modules: ['servo', 'lcd', 'oled', 'neopixel'],
+  Sensors: ['ultrasonic', 'dht', 'pir', 'ldr', 'ntc', 'tmp36', 'soil', 'imu'],
   'Mixed-signal': ['timer555', 'delaytimer', 'adc', 'dac'],
   'Digital I/O': ['logicin', 'clock', 'const', 'slider', 'joystick', 'logicout', 'splitter'],
   Logic: ['buf', 'not', 'and', 'nand', 'or', 'nor', 'xor', 'xnor', 'tribuf', 'triinv'],
@@ -1223,6 +1227,12 @@ CATEGORIES.splice(0, CATEGORIES.length, ...Object.keys(PART_ORDER), 'Annotation'
   for (const t of order) delete TYPES[t];
   for (const d of defs) TYPES[d.type] = d;
 })();
+
+/* A module's current is shown on its leads, not across its face. */
+for (const d of Object.values(TYPES)) if ((d.cat === 'Modules' || d.cat === 'Sensors') && d.terms.length > 2 && !d.paths) d.paths = (c) => {
+  const b = boxOf(c);
+  return termsOf(c).map(([x, y], k) => { const [, dx, dy] = [[x - b[0], 1, 0], [b[2] - x, -1, 0], [y - b[1], 0, 1], [b[3] - y, 0, -1]].sort((p, q) => p[0] - q[0])[0]; return { pts: [[x, y], [x + dx, y + dy]], k }; });
+};
 
 /* What the scope can show of the parts where it is not both their voltage and their current (js/app.js, scopeKinds). */
 const SCOPES = {

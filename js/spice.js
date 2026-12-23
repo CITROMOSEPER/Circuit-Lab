@@ -166,6 +166,7 @@ const Spice = (() => {
     const put = {
       resistor: (n, p, id) => card('R', id, n, n6(p.r)),
       pot: (n, p, id) => { const f = potPart(p); card('R', id + '_a', [n[0], n[2]], n6(Math.max(p.r * f, 1e-3))); card('R', id + '_b', [n[2], n[1]], n6(Math.max(p.r * (1 - f), 1e-3))); },
+      ldr: (n, p, id, c) => card('R', id, n, n6(TYPES.ldr.ohms(c))), ntc: (n, p, id, c) => card('R', id, n, n6(TYPES.ntc.ohms(c))),
       lamp: (n, p, id) => card('R', id, n, n6((p.v * p.v) / p.p)),
       speaker: (n, p, id) => card('R', id, n, n6(p.r)), buzzer: (n, p, id) => card('R', id, n, n6(p.r)), buzzer_a: (n, p, id) => card('R', id, n, n6(p.r)),
       ohmmeter: (n, p, id) => { const m = inner(id, 'm'); card('V', id, [m, n[1]], 'DC 1'); card('R', id, [n[0], m], '1k'); },

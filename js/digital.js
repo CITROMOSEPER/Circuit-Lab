@@ -134,7 +134,7 @@ function ddef(type, d) {
       const codes = p.o ? [...(el.st?.o?.[k] || [])] : (el.g ? el.g[k].map((g) => S.code(g)) : null);
       rows.push([p.name, codesText(codes)]);
     });
-    return [...rows, ...(d.more ? d.more(el, S) : [])];
+    return [...rows, ...(d.more && !el.inFabric ? d.more(el, S) : [])];
   };
   // current dots: only along a pin's lead (nothing flows through a digital part's insides)
   d.paths ??= (c) => L(c).pins.map((p, k) => (p.bx === undefined ? null : { pts: [[p.x, p.y], [p.bx, p.by]], k })).filter(Boolean);

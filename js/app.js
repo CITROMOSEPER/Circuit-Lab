@@ -122,7 +122,7 @@ class App {
     if (k === 'c') {
       if (!TYPES[r.type]) return null;
       const c = { id, type: r.type, x: Math.round(num(r.x)), y: Math.round(num(r.y)), rot: num(r.rot) & 3, flip: !!r.flip, name: typeof r.name === 'string' ? r.name.slice(0, 40) : undefined, props: { ...defaultProps(r.type), ...(r.props && typeof r.props === 'object' ? r.props : {}) } };
-      if (TYPES[r.type].hasSheet) c.sheet = acceptSheet(r.sheet, (kk, rr) => this.accept(kk, rr));
+      if (TYPES[r.type].hasSheet || (TYPES[r.type].fabric && r.sheet)) c.sheet = acceptSheet(r.sheet, (kk, rr) => this.accept(kk, rr));
       return c;
     }
     if (k === 'w') return { id, x1: Math.round(num(r.x1)), y1: Math.round(num(r.y1)), x2: Math.round(num(r.x2)), y2: Math.round(num(r.y2)) };
@@ -188,7 +188,7 @@ class App {
     const pics = (data.pictures || []).map((r) => this.accept('p', r)).filter(Boolean);
     const seen = new Set();
     for (const list of [comps, wires, pics]) for (const o of list) { if (seen.has(o.id)) o.id = uid(); seen.add(o.id); }
-    this.stack = [];
+    this.stack = []; this.fabricBar();
     this.phasorF = 0; this.hideResults();
     this.circuit = this.root = { components: comps, wires, pictures: pics, settings: { dt: 5e-6, speed: 10, ...(data.settings || {}) }, board: normalizeBoard(data.board), created: Date.parse(data.created) || Date.now() };
     this.renderCrumbs();
@@ -227,13 +227,23 @@ class App {
   }
   recompile() {
     setLogicLevels(this.root.settings);
-    this.net = buildNetlist(this.root);
+    this.net = this.mainNet = buildNetlist(this.root);
     this.sim.dt = this.circuit.settings.dt;
     this.sim.trap = this.circuit.settings.method !== 'be';
     this.sim.adaptive = !this.circuit.settings.fixed;
     this.sim.setNetlist(this.net);
     this.elById = new Map(this.net.elements.map((e) => [e.id, e]));
     this.sheetLinks = sheetLinks(this.net);
+    /* Inside an FPGA's schematic (js/fabric.js): what is on screen is no part of the circuit that is solved, but
+       has a netlist of its own, and shows what the board's design has on its wires. */
+    const inside = this.fabricBoard();
+    this.fabric = null; this.fabricErrors = [];
+    if (inside) {
+      const gen = schematicVerilog(inside.sheet, this.idOfBoard(inside) + '/');
+      this.fabric = new FabricView(this, inside, gen); this.net = gen.net; this.fabricErrors = gen.errors.filter((e) => !e.width);
+      for (const e of gen.net.elements) this.elById.set(e.id, e);
+    }
+    if (this.codeOpen && this.codeBoard()?.sheet) { clearTimeout(this.genT); this.genT = setTimeout(() => { if (this.codeOpen) this.renderCode(); }, 250); }
     if (this.scope.sync()) this.renderScopeChips();
     this.valueErrors = this.net.elements.filter((e) => e.def.misfit && !e.internal).map((e) => {
       const m = e.def.misfit(e.c), [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y];
@@ -245,6 +255,14 @@ class App {
     this.editor.dirty = true;
     this.refreshHLock?.();
   }
+  /** The FPGA whose schematic is open (or a sheet in it), or null. */
+  fabricBoard() { return (this.stack || []).find((e) => TYPES[e.comp.type].fabric)?.comp || null; }
+  /** A board's id in the netlist. */
+  idOfBoard(c) { let s = ''; for (const e of this.stack || []) { if (e.comp === c) break; s += e.comp.id + '/'; } return s + c.id; }
+  /** What the screen shows the values of: the simulator, or an FPGA's design. */
+  get eyes() { return { sim: this.fabric || this.sim }; }
+  /** Can a part be put where one is drawing now? An FPGA's schematic takes logic, and has pins of its own. */
+  partFits(d) { return this.fabricBoard() ? FABRIC_PARTS.has(d.type) : !d.inFabric; }
   /** Change made during a gesture or a toggle: re-solve, show it to others, no undo step. */
   live(save = false) {
     this.simErrors = [];                           // (the circuit changed: what failed may work now; recompile shows it)
@@ -345,6 +363,7 @@ class App {
     this.changed();
     Live.changed();
     this.autosave();
+    if (this.codeOpen) this.renderCode();
     this.refreshInspector(true);
     this.updateUndo();
     this.updateSelBar();
@@ -1059,7 +1078,7 @@ class App {
     f.addEventListener('blur', () => this.renderResBar());                 // (as it was taken: "2k" is 2 kHz)
   }
   /** What the board shows the voltages of: the results, while they are shown; else the running simulation. */
-  get shown() { const r = this.results; return r && !r.error && r.for === this.net && !this.editor.moving ? r : null; }
+  get shown() { const r = this.fabric ? null : this.results; return r && !r.error && r.for === this.net && !this.editor.moving ? r : null; }
   /** The play button: run or pause in time; any other analysis, work it out (on the circuit, or in its window). */
   runPressed() {
     this.askMotion?.();
@@ -1250,6 +1269,7 @@ class App {
   }
   closeMenus() {
     for (const m of document.querySelectorAll('.menu.open')) if (m.id !== 'g-menu') m.classList.remove('open');
+    this.pickAnchor?.setAttribute('aria-expanded', 'false');
     for (const b of document.querySelectorAll('#btn-menu, #btn-zoom, #btn-search, #nav-path, #live-pill, #btn-mode, #lang-btn, .dd, .err-more')) b.setAttribute('aria-expanded', 'false');
   }
   /* Zoom lock (the zoom menu, as in Whiteboard): the zoom stays where it is. Pinching only moves the
@@ -1501,18 +1521,22 @@ class App {
       el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(y) + 'px';
       if (el === insp) el.style.setProperty('--hx', edge === 'left' ? '-12px' : '12px');
     }
-    // Nova's panel: at the right, between what lies at the top and the bottom; the board makes room.
-    const nv = $('#nova');
-    if (this.novaOpen && nv) {
-      const w = Math.min(360, Math.max(260, innerWidth - 40)), narrow = innerWidth <= 640;
+    // Nova's panel, or a board's code: at the right, between what lies at the top and the bottom; the board makes room.
+    const nv = this.codeOpen ? $('#code') : $('#nova'), side = this.codeOpen || this.novaOpen;
+    if (side && nv) {
+      const w = this.codeOpen ? ($('#code').dataset.mode === 'blocks' ? clamp(innerWidth * 0.5, 300, 760) : clamp(innerWidth * 0.42, 300, 560)) : Math.min(360, Math.max(260, innerWidth - 40)), narrow = innerWidth <= 640;
       nv.style.width = (narrow ? innerWidth - 16 : w) + 'px';
       nv.style.left = Math.round(narrow ? 8 : off.right - w) + 'px';
       nv.style.top = Math.round(off.top) + 'px';
       nv.style.height = Math.max(200, Math.round(off.bottom - off.top)) + 'px';
       if (!narrow) { off.right -= w + GAP; sides.push({ el: nv, edge: 'right' }); }
+      // The code window can take the whole screen, but for a little space around it.
+      const big = !!(this.codeOpen && this.code.big), P = narrow ? 8 : 12;
+      $('#code').classList.toggle('big', big);
+      if (big) Object.assign(nv.style, { left: P + 'px', top: P + 'px', width: innerWidth - 2 * P + 'px', height: innerHeight - 2 * P + 'px' });
     }
     // With Nova open, the selection bar centres in the room left of it.
-    if (this.novaOpen && innerWidth > 640) root.style.setProperty('--selbar-x', Math.round((U.l + off.right) / 2) + 'px');
+    if (side && innerWidth > 640) root.style.setProperty('--selbar-x', Math.round((U.l + off.right) / 2) + 'px');
     else root.style.removeProperty('--selbar-x');
     // The oscilloscope: across the free width, above whatever lies at the bottom.
     this.scopeRoom = { U, off, sides, GAP };
@@ -1550,9 +1574,9 @@ class App {
     if (!bar.classList.contains('on') || this.selBelow === undefined) return;
     const hits = () => {
       const r = bar.getBoundingClientRect();
-      return ['#bar-file', '#bar-view', '#bar-sim', '#dock', '#bar-nav', '#nova'].some((s) => { const q = $(s).getBoundingClientRect(); return q.width && r.left < q.right + 8 && r.right > q.left - 8 && r.top < q.bottom && r.bottom > q.top; });
+      return ['#bar-file', '#bar-view', '#bar-sim', '#dock', '#bar-nav', '#nova', '#code', ...(this.settings.inspector && !NARROW() ? ['#inspector'] : [])].some((s) => { const q = $(s).getBoundingClientRect(); return q.width && r.left < q.right + 8 && r.right > q.left - 8 && r.top < q.bottom && r.bottom > q.top; });
     };
-    bar.classList.remove('compact', 'wrap');
+    bar.classList.remove('compact', 'wrap'); bar.style.left = bar.style.maxWidth = '';
     if (this.selRow !== null) {
       root.style.removeProperty('--selbar-top');
       if (!hits()) return;
@@ -1561,8 +1585,19 @@ class App {
       bar.classList.remove('compact');
     }
     root.style.setProperty('--selbar-top', this.selBelow + 'px');
-    if (bar.offsetWidth > innerWidth - 24) bar.classList.add('compact');
-    if (bar.offsetWidth > innerWidth - 24) bar.classList.add('wrap');      // still too wide (a phone): two rows
+    // Between the panels at the sides, where they reach up to its row.
+    let l = 0, r = innerWidth;
+    for (const { el, edge } of this.scopeRoom?.sides || []) {
+      const x = parseFloat(el.style.left), y = parseFloat(el.style.top);
+      if (!(y < this.selBelow + bar.offsetHeight + 4)) continue;
+      if (edge === 'left') l = Math.max(l, x + el.offsetWidth); else r = Math.min(r, x);
+    }
+    const room = r - l - 16;
+    if (bar.offsetWidth > room) bar.classList.add('compact');
+    if (bar.offsetWidth > room) { bar.classList.add('wrap'); bar.style.maxWidth = room + 'px'; }      // still too wide (a phone): two rows
+    // In the middle of the screen, as the row above; moved aside only as far as a panel makes it.
+    const half = bar.offsetWidth / 2 + 8;
+    bar.style.left = Math.round(r - l < 2 * half ? (l + r) / 2 : clamp(innerWidth / 2, l + half, r - half)) + 'px';
   }
   /** Put a popover beside a docked panel, on the side away from its edge. */
   besidePanel(m, r, edge, gap) {
@@ -1609,6 +1644,7 @@ class App {
       m.appendChild(it);
     }
     const r = anchor.getBoundingClientRect();
+    m.style.left = '0px';                                  // (measured where there is room: its lines aren't to break)
     m.style.minWidth = Math.max(160, r.width) + 'px';
     m.style.maxHeight = Math.max(140, Math.min(360, Math.max(innerHeight - r.bottom, r.top) - 20)) + 'px';
     m.classList.add('open');
@@ -1744,7 +1780,7 @@ class App {
     host.innerHTML = '';
     let first = true;
     const sep = (cat) => { if (!first) { const s = document.createElement('span'); s.className = 'psep'; s.title = cat; host.appendChild(s); } first = false; };
-    const inDock = (d) => d.type !== 'text' && d.type !== 'netlabel' && !d.dockTool && !d.hidden;
+    const inDock = (d) => this.partFits(d) && d.type !== 'text' && d.type !== 'netlabel' && !d.dockTool && !d.hidden;
     for (const cat of CATEGORIES) {
       const types = Object.values(TYPES).filter((d) => d.cat === cat && inDock(d) && !d.custom);
       if (!types.length) continue;
@@ -1753,6 +1789,7 @@ class App {
     }
     const mine = Object.values(TYPES).filter((d) => d.custom && inDock(d)).sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name, undefined, { numeric: true }));
     if (mine.length) { sep('Your parts'); for (const d of mine) host.appendChild(this.partButton(d)); }
+    if (this.fabricBoard()) { requestAnimationFrame(() => this.drawPaletteIcons()); return; }
     const more = document.createElement('button');
     more.className = 'part more'; more.title = 'All parts — the parts browser: built-in parts and your own, to place, make, import or edit';
     more.innerHTML = '<span>More…</span>';
@@ -1774,6 +1811,12 @@ class App {
     return it;
   }
 
+  /* The browser's graphics process can restart (the tab goes blank for a moment): what was drawn is gone then, and the
+     browser says so when there is something to draw on again. */
+  repaintAll() {
+    clearTimeout(this.repaintT);
+    this.repaintT = setTimeout(() => { this.editor.dirty = true; this.scope.dirty = true; this.drawPaletteIcons(); this.refreshInspector(true); }, 60);
+  }
   drawPaletteIcons() {
     const colors = { ...this.editor.colors };
     for (const el of document.querySelectorAll('.part')) if (el.dataset.type && TYPES[el.dataset.type]) Editor.drawIcon(el.querySelector('canvas'), el.dataset.type, colors);
@@ -1876,7 +1919,7 @@ class App {
     host.innerHTML = '';
     // In the dock's order, under their categories' headings (as in the parts browser); your own parts last.
     const tr = (t) => (WB.l10n ? WB.l10n.t(t) : t);
-    const hit = (d) => !d.hidden && (!q || d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q)
+    const hit = (d) => !d.hidden && this.partFits(d) && (!q || d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q)
       || tr(d.name).toLowerCase().includes(q) || tr(d.cat).toLowerCase().includes(q));
     const groups = new Map();
     for (const cat of CATEGORIES) groups.set(cat, []);
@@ -2247,8 +2290,10 @@ class App {
       i.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') i.blur(); };
       this.row(s1, 'Name', i);
     }
+    const heard = d.props.filter((p) => p.sensed);           // (what a sensor senses: set here)
+    if (heard.length) { const s = this.section(host, 'Sensed values'); for (const p of heard) this.row(s, p.label, this.propControl(c, p)).dataset.key = p.key; }
     for (const p of d.props) {
-      if (p.hidden || p.more || (p.when && !p.when(c.props))) continue;
+      if (p.hidden || p.more || p.sensed || (p.when && !p.when(c.props))) continue;
       const r = this.row(s1, p.label, this.propControl(c, p));
       r.dataset.key = p.key;
       if (p.type === 'multiline') r.classList.add('col');
@@ -2259,7 +2304,7 @@ class App {
     if (!d.readout || d.annotation) return;
     const s2 = this.section(host, 'Live values');
     const el = this.elOf(c);
-    const rows = el ? d.readout(el, this.sim) : [];
+    const rows = el ? d.readout(el, this.eyes.sim) : [];
     const list = document.createElement('div');
     list.className = 'readouts';
     s2.appendChild(list);
@@ -2276,7 +2321,7 @@ class App {
      bus; any other part both. */
   scopeKinds(c) {
     const d = TYPES[c.type];
-    if (!d || !d.measure || d.annotation) return [];
+    if (!d || !d.measure || d.annotation || this.fabric) return [];
     if (d.scopes) return typeof d.scopes === 'function' ? d.scopes(c, this.elOf(c)) : d.scopes;
     if (d.digital) {
       const l = d.lay(c), k = l.outs[0] ?? 0, p = l.pins[k];
@@ -2303,7 +2348,7 @@ class App {
     this.liveRows = { wire: w, list };
     this.updateLive();
     const id = 'w:' + this.pid(w.id);
-    if (this.ptAt(w.x1, w.y1)?.g) return;                  // (a bus: no voltage or current to show)
+    if (this.fabric || this.ptAt(w.x1, w.y1)?.g) return;                  // (a bus: no voltage or current to show)
     this.actions(host, [
       ['wave', this.scope.has(id, 'v') ? 'Remove V' : 'Scope V', () => this.scopeToggleWire(w, 'v')],
       ['wave', this.scope.has(id, 'i') ? 'Remove I' : 'Scope I', () => this.scopeToggleWire(w, 'i')],
@@ -2348,6 +2393,8 @@ class App {
     btn.onclick = () => this.openSheets('change');
     b.appendChild(btn);
     s0.appendChild(b);
+    const fb = this.fabricBoard();
+    if (fb) { this.actions(host, [['bolt', 'Upload', () => { this.openCode(fb); this.uploadCode(); }], ['code', 'Code', () => this.openCode(fb)]]); return; }
     const s1 = this.section(host, 'Simulation');
     this.row(s1, 'Time step', this.numberInput(cs.dt, 's', (v) => { const r = simRate(cs); cs.dt = v; setSimRate(cs, r); this.commit(); this.updateSpeedTitle(); }, { min: 1e-12 }));
     const ad = this.row(s1, 'Adaptive step', this.toggle(!cs.fixed, (v) => { if (v) delete cs.fixed; else cs.fixed = true; this.commit(); }));
@@ -2370,17 +2417,19 @@ class App {
   updateLive() {
     $('#clock').textContent = fmtTime(this.sim.t);
     this.showRealSpeed();
+    this.liveCode();
     this.liveExtra?.();
     const lr = this.liveRows;
     if (!lr || !lr.list || !this.settings.inspector) return;
     if (lr.c) {
       const el = this.elOf(lr.c);
-      if (el) this.renderReadouts(TYPES[lr.c.type].readout(el, this.sim));
+      if (el) this.renderReadouts(TYPES[lr.c.type].readout(el, this.eyes.sim));
     } else if (lr.wire) {
       const w = lr.wire;
       const p = this.ptAt(w.x1, w.y1);
       const e = this.net?.edges.find((q) => q.w === w);
-      if (p?.g) this.renderReadouts([['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => this.sim.S.code(g)))]]);
+      if (p?.g) this.renderReadouts([['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => this.eyes.sim.S.code(g)))]]);
+      else if (this.fabric) this.renderReadouts([['Value', this.fabric.live && p ? (this.fabric.V(p.node) > 1 ? '1' : '0') : '—']]);
       else this.renderReadouts([['Node voltage', p ? (p.node === 0 ? '0 V (ground)' : fmtSI(this.sim.V(p.node), 'V')) : '—'], ['Current', e ? fmtSI(Math.abs(e.I), 'A') : '—']]);
     }
   }
@@ -2644,6 +2693,7 @@ class App {
     this.buildPartEditor();
     this.buildNav();
     this.buildNova();
+    this.buildCode();
     this.buildExport();
     this.buildShare();
     this.buildSettings();
@@ -3268,7 +3318,13 @@ class App {
   /* ================= keyboard (Whiteboard's keys, plus the circuit's own) ================= */
 
   bindKeys() {
+    document.addEventListener('contextrestored', () => this.repaintAll(), true);
+    // The block editor has keys of its own (js/blocks.js). Seen before it acts: a block it deletes is gone from the page after.
+    const forBlocks = new WeakSet();
+    for (const kind of ['keydown', 'keyup', 'copy', 'cut', 'paste']) window.addEventListener(kind, (e) => { if (e.target.closest?.('#cd-blocks, .blocklyWidgetDiv, .blocklyDropDownDiv')) forBlocks.add(e); }, true);
+    this.forBlocks = (e) => forBlocks.has(e);
     window.addEventListener('keydown', (e) => {
+      if (this.forBlocks(e)) return;
       document.documentElement.classList.add('has-kbd');
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), ed = this.editor;
       const typing = (e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT';
@@ -3277,6 +3333,7 @@ class App {
         const top = this.topSheet();
         if (top) { this.closeSheet(top); return; }
         if (document.querySelector('.menu.open')) { this.closeMenus(); return; }
+        if (this.codeOpen && this.code.big) { this.codeFull(false); return; }
         if (ed.placing) ed.cancelPlacing();
         else if (ed.route) ed.endRoute();
         else if (ed.drag) ed.abandon();
@@ -3353,6 +3410,7 @@ class App {
     // Pasting: parts copied here (or a whole circuit file's text) come back as parts, whatever window they were
     // copied in; a picture goes onto the board; with anything else in it, the last parts copied in this browser.
     document.addEventListener('paste', (e) => {
+      if (this.forBlocks(e)) return;
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (this.sheetOpen()) return;
@@ -3687,7 +3745,7 @@ class App {
         : 'Wires of different widths are joined (a bus with a 1-bit wire or an analog part)';
   }
   renderErrors() {
-    const all = [...(this.simErrors || []), ...(this.net?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] })), ...(this.valueErrors || []), ...this.clashErrors(), ...(this.overErrors || [])];
+    const all = [...(this.simErrors || []), ...(this.net?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] })), ...(this.net !== this.mainNet ? (this.mainNet?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] })) : []), ...(this.fabricErrors || []), ...(this.valueErrors || []), ...this.clashErrors(), ...(this.overErrors || [])];
     const b = $('#banner'), menu = $('#err-menu');
     this.errorList = all;
     if (!all.length) { const was = !b.hidden; b.hidden = true; menu.classList.remove('open'); if (was) this.fitSelBar(); return; }
@@ -3778,6 +3836,7 @@ function isDarkColor(c) {
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(SheetMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(NovaMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(SpiceMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(CodeMixin));
 if (typeof PartsMixin !== 'undefined') Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PartsMixin));
 window.app = new App();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {

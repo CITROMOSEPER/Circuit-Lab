@@ -290,7 +290,7 @@ class Editor {
   hitHandle(sx, sy, touch) {
     if (this.sel.size !== 1) return null;
     const id = [...this.sel][0];
-    const c = this.app.circuit.components.find((q) => q.id === id && q.sheet);
+    const c = this.app.circuit.components.find((q) => q.id === id && q.sheet && TYPES[q.type].hasSheet);
     if (c) {                                         // a sheet block: its bottom right corner resizes it
       const [hx, hy] = this.toScreen(...xf(c, c.sheet.w, c.sheet.h));
       return Math.hypot(hx - sx, hy - sy) < (touch ? 22 : 11) ? { block: c } : null;
@@ -918,7 +918,7 @@ class Editor {
   doubleTap(d, wx, wy, target) {
     if (!this.secondTap(d)) return false;
     // On a sheet block's edge: a new pin there.
-    const edge = target && target.sheet && hitSheetEdge(target, wx, wy, d.touch ? 0.7 : 0.45);
+    const edge = target && target.sheet && TYPES[target.type].hasSheet && hitSheetEdge(target, wx, wy, d.touch ? 0.7 : 0.45);
     if (edge) { this.app.addSheetPin(target, edge.side, edge.pos); return true; }
     if (target && target.type && TYPES[target.type].open) { TYPES[target.type].open(this.app, target); return true; }   // a sheet opens
     if (target && target.type) { this.app.editComponent(target); return true; }
@@ -1290,7 +1290,7 @@ class Editor {
 
   busColor(p) {
     if (p.werr) return '#ff3b30';
-    const S = this.app.sim.S;
+    const S = this.app.eyes.sim.S;
     if (!p.g || !this.app.simActive || this.print || !S) return this.colors.wire;
     let fl = 0, x = 0;
     for (const g of p.g) { const c = S.code(g); if (c === 2) fl++; else if (c === 3) x++; }
@@ -1305,7 +1305,7 @@ class Editor {
       tc(k) {
         if (g.sel) return g.fg;
         if (!g.el || !g.el.n || g.el.n[k] === undefined) return ed.colors.wire;
-        return ed.vcol((ed.app.shown || ed.app).sim.V(g.el.n[k]));
+        return ed.vcol((ed.app.shown || ed.app.eyes).sim.V(g.el.n[k]));
       },
       grad(x1, y1, x2, y2, k1, k2) {
         const a = g.tc(k1), b = g.tc(k2);
@@ -1413,7 +1413,7 @@ class Editor {
     g.sel = this.sel.has(c.id);
     g.fg = g.sel ? this.colors.accent : this.colors.fg;
     g.pinSel = this.pinSel && this.pinSel.comp === c ? this.pinSel.id : null;
-    TYPES[c.type].draw(g, c, el, el ? (this.app.shown || this.app).sim : null);
+    TYPES[c.type].draw(g, c, el, el ? (this.app.shown || this.app.eyes).sim : null);
     if (el && this.app.overIds?.has(el.id) && !this.print) this.drawOverload(g, c);
     ctx.restore();
   }
@@ -1597,8 +1597,9 @@ class Editor {
    */
   renderScene(ctx, o) {
     const dpr = o.dpr || 1, s = this.scale, W = o.W, H = o.H;
-    const app = this.app, res = app.shown, sim = (res || app).sim, net = app.net, settings = app.settings;
+    const app = this.app, res = app.shown, sim = (res || app.eyes).sim, net = app.net, settings = app.settings;
     const C = this.colors;
+    app.fabric?.look();
     const live = !!o.live;
     const board = app.circuit.board;
     const page = pageOf(board);
@@ -1728,7 +1729,7 @@ class Editor {
 
     // a single selected sheet block: its resize handle at the bottom right corner
     if (live && this.sel.size === 1) {
-      const c = app.circuit.components.find((q) => q.sheet && this.sel.has(q.id));
+      const c = app.circuit.components.find((q) => q.sheet && TYPES[q.type].hasSheet && this.sel.has(q.id));
       if (c) {
         const mv = this.moving?.comps.has(c.id), [hx, hy] = xf(c, c.sheet.w, c.sheet.h);
         ctx.beginPath(); ctx.arc(hx + (mv ? rx : 0), hy + (mv ? ry : 0), 6 / s, 0, Math.PI * 2);
@@ -1969,7 +1970,7 @@ class Editor {
     for (const c of app.circuit.components) {
       const p = L.map.get(c.id), def = TYPES[c.type];
       if (!p) continue;
-      const lines = labelLines(c, names, app.elOf(c), app.simActive && !this.print ? app.sim : null);
+      const lines = labelLines(c, names, app.elOf(c), app.simActive && !this.print ? app.eyes.sim : null);
       if (!lines.length) continue;
       const show = p.stack ? lines : [lines.join('  ')];
       let x = p.x, y = p.y;
@@ -2002,18 +2003,20 @@ class Editor {
         lines.push([`${h.comp.name || TYPES[h.comp.type].name}${nm ? ' · ' + nm : ''}`, '']);
       } else lines.push(['Wire', '']);
       if (p.werr) lines.push(['Widths', 'don’t match']);
-      if (p.g) lines.push(['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => app.sim.S.code(g)))]);
+      if (p.g) lines.push(['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => app.eyes.sim.S.code(g)))]);
+      else if (app.fabric) lines.push(['Value', app.fabric.live ? (app.fabric.V(p.node) > 1 ? '1' : '0') : '—']);
+      else if (p.lone) { const q = app.net.elements.find((e) => e.id === p.lone[0].id); lines.push(['Voltage', q?.st ? fmtSI(q.def.loneV(q, p.lone[1]), 'V') : '—']); }
       else lines.push(['Node voltage', p.node === 0 ? '0 V (ground)' : fmtSI((app.shown || app).sim.V(p.node), 'V')]);
       if (h.kind === 'wire') {
         const e = app.net.edges.find((q) => q.w === h.wire);
-        if (e && !p.g && !app.shown) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
+        if (e && !p.g && !app.shown && !app.fabric) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
       }
     } else if (h.kind === 'comp') {
       const el = app.shown ? app.shown.by.get((app.scopePrefix || '') + h.comp.id) : app.elOf(h.comp);
       const def = TYPES[h.comp.type];
       lines.push([h.comp.name ? `${h.comp.name} · ${def.name}` : def.name, '']);
       if (el && app.overIds?.has(el.id)) lines.push(['Overloaded', 'it would burn out']);
-      if (el && def.readout) for (const r of def.readout(el, (app.shown || app).sim)) lines.push(r);
+      if (el && def.readout) for (const r of def.readout(el, (app.shown || app.eyes).sim)) lines.push(r);
     } else return;
     if (lines.length < 2 && h.kind !== 'comp') return;
     const pad = 8, lh = 17;
@@ -2127,7 +2130,8 @@ class Editor {
     const dpr = window.devicePixelRatio || 1;
     const W = canvas.clientWidth || 44, H = canvas.clientHeight || 32;
     canvas.width = W * dpr; canvas.height = H * dpr;
-    const ctx = canvas.getContext('2d');
+    // (drawn once: kept in ordinary memory, where it outlives a restart of the browser's graphics process)
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const def = TYPES[type];
     const c = { id: '_icon', type, x: 0, y: 0, rot: 0, props: {} };
     for (const p of def.props) c.props[p.key] = p.def;
@@ -2150,7 +2154,7 @@ class Editor {
   static thumbnail(data, colors, W = 240, H = 160, images) {
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
-    const ctx = cv.getContext('2d');
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
     if (colors.fill) { ctx.fillStyle = colors.fill; ctx.fillRect(0, 0, W, H); }
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     const comps = (data.components || []).filter((c) => TYPES[c.type]);

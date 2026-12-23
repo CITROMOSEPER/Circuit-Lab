@@ -1,4 +1,4 @@
-"""A local web server for developing Circuit Lab: python serve.py [port]  (default 8765)
+"""A local web server for developing Circuit Lab: python serve.py [port] [folder]  (default 8765, this folder)
 
 Like `python -m http.server`, but it tells the browser never to reuse a file without asking
 (Cache-Control: no-cache). Without that, a browser may keep running some old scripts next to
@@ -16,8 +16,12 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 128  # (the page asks for some fifty files at once; by default five may wait)
+
+
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-handler = partial(NoCache, directory=str(Path(__file__).parent))
-with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as httpd:
+handler = partial(NoCache, directory=str(Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path(__file__).parent))
+with Server(("127.0.0.1", port), handler) as httpd:
     print(f"Circuit Lab: http://localhost:{port}")
     httpd.serve_forever()

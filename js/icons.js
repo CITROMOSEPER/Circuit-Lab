@@ -51,6 +51,8 @@ const ICONS = {
   group: s('<rect x="3.5" y="3.5" width="17" height="17" rx="3" stroke-dasharray="3 2.6"/><rect x="7" y="7" width="5" height="5" rx="1.2"/><rect x="12" y="12" width="5" height="5" rx="1.2"/>'),
   ungroup: s('<rect x="4" y="4" width="7" height="7" rx="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6"/><path d="M14 5.5h3a1.5 1.5 0 0 1 1.5 1.5v3M10 18.5H7A1.5 1.5 0 0 1 5.5 17v-3" stroke-dasharray="2 2.2"/>'),
   enter: s('<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9 9.5h6v6"/><path d="m9 15.5 6-6"/>'),
+  code: s('<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/>'),
+  blocks: s('<path d="M4 5.5h4c0 1.4 3.2 1.4 3.2 0H20v5.5h-8.8c0 1.4-3.2 1.4-3.2 0H4z"/><path d="M4 13.5h4c0 1.4 3.2 1.4 3.2 0H17V19H4z"/>'),
   chip: s('<rect x="6.5" y="4.5" width="11" height="15" rx="2"/><path d="M3.5 8h3M3.5 12h3M3.5 16h3M17.5 8h3M17.5 12h3M17.5 16h3"/>'),
   sheetpart: s('<rect x="6" y="5" width="12" height="14" rx="1.5"/><path d="M3 9h3M3 15h3M18 12h3"/><path d="M9 9h4M9 12h6M9 15h3"/>'),
   spark: s('<path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/><path d="M18.5 15.5c.2 1.3.9 2 2.2 2.2-1.3.2-2 .9-2.2 2.2-.2-1.3-.9-2-2.2-2.2 1.3-.2 2-.9 2.2-2.2z"/>'),

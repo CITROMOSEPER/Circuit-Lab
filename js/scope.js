@@ -51,7 +51,7 @@ class Scope {
   /* A wire's trace: its id is "w:" and the wire's (with its sheet's path). Its voltage is its node's;
      its current, the current through it (towards its second end, as reconstructed from the parts'). */
   wireOf(id) {
-    const net = this.app.net;
+    const net = this.app.mainNet;
     if (!net) return null;
     if (this.wnet !== net) {
       this.wnet = net; this.wmap = new Map();
@@ -69,8 +69,8 @@ class Scope {
 
   /** prune traces of deleted parts */
   sync() {
-    const ids = new Set((this.app.net?.elements || []).map((e) => e.id));     // (ids of parts inside sheets carry their path)
-    for (const e of this.app.net?.edges || []) ids.add('w:' + e.scope + e.w.id);
+    const ids = new Set((this.app.mainNet?.elements || []).map((e) => e.id));     // (ids of parts inside sheets carry their path)
+    for (const e of this.app.mainNet?.edges || []) ids.add('w:' + e.scope + e.w.id);
     const before = this.traces.length;
     this.traces = this.traces.filter((t) => ids.has(t.id));
     if (this.traces.length !== before) { this.dirty = true; return true; }
@@ -121,7 +121,7 @@ class Scope {
 
   labelOf(tr) {
     if (tr.id.startsWith('w:')) {
-      const e = this.wireOf(tr.id), net = this.app.net;
+      const e = this.wireOf(tr.id), net = this.app.mainNet;
       if (!e) return '?';
       const lab = net.elements.find((x) => x.type === 'netlabel' && x.n[0] === e.a.node && e.a.node);
       const name = e.a.node === 0 ? 'GND' : lab ? String(lab.c.props.name) : `N${e.a.node}`;

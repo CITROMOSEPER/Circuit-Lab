@@ -189,7 +189,7 @@ function sheetCurrents(links) {
 function hitSheetPin(comps, wx, wy, r) {
   for (let i = comps.length - 1; i >= 0; i--) {
     const c = comps[i];
-    if (!c.sheet) continue;
+    if (!c.sheet || !TYPES[c.type].hasSheet) continue;
     const s = c.sheet, [lx, ly] = toLocal(c, wx, wy);
     for (const p of s.pins) {
       const [tx, ty] = pinTerm(s, p), [ex, ey] = pinEdge(s, p);
@@ -328,9 +328,9 @@ const SheetMixin = {
     this.updateUndo();
     this.refreshInspector(true);
     this.updateSelBar();
-    this.renderCrumbs();
+    this.renderCrumbs(); this.fabricBar();
     this.editor.fit(!quiet, isSheet(c.sheet.board) ? 'page' : 'auto');
-    if (!quiet) this.toast(`${c.props.title || 'Sheet'} · Esc or the path at the top goes back`);
+    if (!quiet) this.toast(`${c.props.title || c.name || 'Sheet'} · Esc or the path at the top goes back`);
   },
   /** Back to the sheet (or circuit) holding this one: what changed here is one undo step there. */
   leaveSheet({ quiet = false } = {}) {
@@ -346,10 +346,12 @@ const SheetMixin = {
     this.updateUndo();
     this.refreshInspector(true);
     this.updateSelBar();
-    this.renderCrumbs();
+    this.renderCrumbs(); this.fabricBar();
     if (quiet) { this.editor.scale = e.view.s; this.editor.ox = e.view.x; this.editor.oy = e.view.y; this.editor.dirty = true; this.viewChanged?.(); }
     else this.editor.animateTo(e.view.s, e.view.x, e.view.y);
   },
+  /** The parts at hand are those that can be put here: other ones inside an FPGA. */
+  fabricBar() { const on = !!this.fabricBoard(); if (on === !!this.barFabric) return; this.barFabric = on; this.fillParts(); this.layoutPanels(); },
   leaveTo(depth, opt) { while (this.inSheet() && this.stack.length > depth) this.leaveSheet(opt); },
 
   /* Up a level, and the sheet shown (opening the tree of every sheet): under the undo bar, as in

@@ -10,6 +10,8 @@ Produces:
                             the first visit.
   circuit-lab-part.zip      The Claude skill that makes parts from datasheets
                             (.claude/skills/circuit-lab-part), ready to add on claude.ai.
+  circuit-lab-file.zip      The Claude skill that makes whole circuit files, with the app in it
+                            (.claude/skills/circuit-lab-file).
 """
 import base64
 import re
@@ -51,10 +53,11 @@ for name in ("manifest.webmanifest", "sw.js", ".nojekyll"):
     shutil.copy(root / name, web / name)
 for icon in (root / "icons").iterdir():
     shutil.copy(icon, web / "icons" / icon.name)
-# The notice for pdf.js (the one piece of third-party code) travels with the built app.
+# The notices for third-party code travel with the built app.
 shutil.copy(root / "THIRD-PARTY-NOTICES.md", web / "THIRD-PARTY-NOTICES.md")
 shutil.copy(root / "THIRD-PARTY-NOTICES.md", dist / "THIRD-PARTY-NOTICES.md")
-# pdf.js is loaded only when a PDF is opened, from js/vendor/ next to the page (too big to inline).
+# pdf.js is loaded only when a PDF is opened, and the Arduino and Verilog compilers when they are first needed, from js/vendor/
+# next to the page (too big to inline).
 shutil.copytree(root / "js" / "vendor", web / "js" / "vendor")
 
 # --- Single file (opened from disk: no manifest or separate icon files there) ---
@@ -73,14 +76,25 @@ out.write_text(single, encoding="utf-8", newline="\n")
     'start "" msedge --app="%URL%" || start "" chrome --app="%URL%"\r\n',
     encoding="utf-8", newline="")
 
-# --- The skill, zipped as claude.ai takes it (a folder with its SKILL.md) ---
-skill = root / ".claude" / "skills" / "circuit-lab-part"
-with zipfile.ZipFile(root / "circuit-lab-part.zip", "w", zipfile.ZIP_DEFLATED) as z:
-    for f in sorted(skill.rglob("*")):
-        if f.is_file():
-            z.write(f, "circuit-lab-part/" + f.relative_to(skill).as_posix())
+# --- The skills, zipped as claude.ai takes them (a folder with its SKILL.md) ---
+def zip_skill(name, more=()):
+    skill = root / ".claude" / "skills" / name
+    with zipfile.ZipFile(root / f"{name}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(skill.rglob("*")):
+            if f.is_file() and "__pycache__" not in f.parts:
+                z.write(f, f"{name}/" + f.relative_to(skill).as_posix())
+        for f, at in more:
+            z.write(f, f"{name}/{at}")
+
+
+zip_skill("circuit-lab-part")
+# The one that makes files carries the app, which it makes them with, and the block editor (not the compilers: too big, fetched when needed).
+blockly = root / "js" / "vendor" / "blockly"
+zip_skill("circuit-lab-file", [(web / "index.html", "engine/index.html"), (root / "THIRD-PARTY-NOTICES.md", "engine/THIRD-PARTY-NOTICES.md"), *(
+    (f, "engine/js/vendor/blockly/" + f.relative_to(blockly).as_posix()) for f in sorted(blockly.rglob("*")) if f.is_file() and (f.parent.name != "msg" or f.name == "en.js"))])
 
 print(f"{n_css} stylesheets and {n_js} scripts inlined")
 print(f"Single file: {out} ({out.stat().st_size // 1024} KB)")
 print(f"Website:     {web}  ({', '.join(sorted(p.name for p in web.iterdir()))})")
-print(f"Skill:       {root / 'circuit-lab-part.zip'}")
+for name in ("circuit-lab-part", "circuit-lab-file"):
+    print(f"Skill:       {root / name}.zip ({(root / f'{name}.zip').stat().st_size // 1024} KB)")

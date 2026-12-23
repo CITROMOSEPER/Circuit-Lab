@@ -1,7 +1,12 @@
 # Circuit Lab
 
-An interactive analog + digital circuit simulator that runs entirely in the browser.
-No build step, no dependencies — plain scripts, so it opens straight from disk and can be served as-is by GitHub Pages.
+An interactive circuit simulator that runs entirely in the browser: analog and digital parts, Arduino boards that run
+real sketches, and an FPGA programmed in Verilog, all in the same circuit.
+No build step and nothing to install — plain scripts, so it opens straight from disk and can be served as-is by GitHub
+Pages. The compilers for the boards run in the browser too: there is no server.
+
+**[Open the app](https://citromoseper.github.io/Circuit-Lab/)** ·
+**[Website, with tutorials](https://citromoseper.github.io/Circuit-Lab-site/)**
 
 ## Features
 
@@ -13,11 +18,17 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
   with their capacitances. So a Bode plot falls off where the real circuit's does.
 - **SPICE and KiCad**: read any diode, transistor, MOSFET or JFET `.model` line (pasted, or from a `.lib` file), or
   pick a common part by name; export the circuit as a SPICE netlist (LTspice, ngspice) or a KiCad schematic.
-- **Parts**: resistor, potentiometer, capacitor, inductor, transformer, lamp · DC / function generator
-  (sine, square, triangle, sawtooth, pulse) / current source / AC current source / voltage rail · switch, push button, changeover
-  switch · diode, Zener, LED, NPN/PNP, N/P-MOSFET, N/P-JFET, op-amp · 555 timer, delay timer (on, off or on-off delay) ·
-  NOT/AND/NAND/OR/NOR/XOR/XNOR, D flip-flop, clock, logic input/output · voltmeter, ammeter · net labels (KiCad's
-  shapes), text notes. Resistors and logic gates in US/ANSI or IEC symbols (Settings).
+- **Over 110 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
+  - *Basics*: resistor, potentiometer, capacitor, inductor, transformers, lamp, ground.
+  - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
+    controlled sources, and a sound file that plays into the circuit. *Switches*: switch, push buttons, changeover, relay.
+  - *Semiconductors*: diode, Zener, LED, NPN/PNP, N/P-MOSFET, N/P-JFET, op-amp, optocoupler, vactrol.
+  - *Outputs*: RGB LED, 7-segment display, LED matrix, buzzers, a speaker you can hear, DC motor.
+  - *Boards*: Arduino Uno and Nano, FPGA. *Modules and sensors*: see below.
+  - *Mixed-signal*: 555 timer, delay timer (on, off or on-off delay), ADC, DAC.
+  - *Digital*: gates and three-state buffers, latches and flip-flops, multiplexers, decoders, arithmetic (whole numbers and
+    floating point), registers, counters, RAM and ROM with a memory editor; buses of up to 32 wires, with splitters.
+  - *Instruments*: voltmeter, ammeter, ohmmeter, and the three below. Net labels (KiCad's shapes) and text notes.
 - **Bench instruments**, each a part to wire up with a front panel of its own (double-tap it):
   a **multimeter** (DC/AC/AC+DC volts, DC/AC amps, ohms, continuity, diode, frequency, duty; auto range,
   4½–6½ digits, hold, relative, min/max/avg, dBV/dBm), a four-channel **oscilloscope** (external trigger,
@@ -50,7 +61,8 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
   point), plotting the oscilloscope's probes, which can be wires too.
 - **Wires that follow**: dragged parts keep their wires at right angles, routed clear of other nets. A box drawn
   left to right selects what is wholly inside it, right to left whatever it touches (as in KiCad).
-- **Logic levels** per circuit (high level and threshold); an error when two outputs fight over a wire.
+- **Logic levels** per circuit (high level and threshold), and a list of what is wrong: outputs that fight over a wire,
+  bus widths that don't match, parts over their limits (marked on the board).
 - **Shake it**: shaking the phone or the board gives the circuit a second of noise (to start a ring oscillator).
 - **14 languages**, Whiteboard's: Arabic (right to left), Chinese, English, French, German, Hindi, Hungarian,
   Italian, Japanese, Portuguese, Russian, Spanish, Turkish and Ukrainian (Settings → Language).
@@ -69,7 +81,19 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
 - **Stickers**: save any group of parts as a sticker and put it on any board; built-in stickers included.
 - **Pictures and PDFs**: import PNG, JPEG, WebP, BMP, GIF and SVG pictures and PDF pages (drop, paste or
   menu); resize, fade or lock them to trace a schematic.
-- **Examples**: 33 circuits, from an LED and a switch to a boost converter and a Wien bridge.
+- **Arduino Uno and Nano**: a real ATmega328P (avr8js) in the circuit, running real sketches. Double-tap the board for its
+  code: tabs for several `.ino`, `.h` and `.cpp` files, Arduino's own compiler running in the browser (no server, works
+  offline and on tablets), errors marked at their lines, 40 libraries, a serial monitor. Pins change to the clock cycle.
+- **FPGA**: a board with a Lattice iCE40 HX1K, its logic written in Verilog or SystemVerilog and compiled by Yosys in the
+  browser. It runs with the circuit around it at its 12 MHz, clock cycle by clock cycle; pins and their I/O standards are chosen from
+  a list or in a `.pcf` file, and it says how much of the chip the design takes. (Logic delays aren't simulated.)
+- **Without writing code**: an Arduino can be programmed with blocks, as in Scratch (Blockly; over a
+  hundred, with events, lists, sensors and displays, and blocks that take code), and an FPGA by drawing its
+  inside as a schematic of gates, flip-flops, counters, memories and sheets, whose wires show their values while it runs.
+  Both show the code made from them, and can be converted to it for good.
+- **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
+  light, temperature, soil moisture, accelerometer. What a sensor senses is set in the side panel.
+- **Examples**: 58 circuits, from an LED and a switch to a boost converter and a Wien bridge.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).
@@ -81,7 +105,7 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
   (Dropbox) and an authorised JavaScript origin (Google).
 - **Share links and live sessions**: the circuit travels inside the link (`#c=…`), so it opens even when the
   sharer is offline. Turn on a live session (`&r=ROOM`) and everyone who opens the link edits together,
-  browser to browser over WebRTC (with a QR code to join from a phone). Undo only undoes your own steps.
+  browser to browser over WebRTC (with a QR code to join from a phone). The link carries the circuit's sheets, code and custom parts too. Undo only undoes your own steps.
   As in Whiteboard: the Live badge by the name lists who is here (tap your own name to set it), what
   someone is dragging is theirs until they let go (framed in their colour), and only laser pointers show.
 - Light/dark themes, responsive down to phones, honours reduced-motion / reduced-transparency / increased-contrast.
@@ -89,24 +113,31 @@ No build step, no dependencies — plain scripts, so it opens straight from disk
 ## Run locally
 
 Just double-click `index.html` — it uses plain `<script>` files (not ES modules), so it works straight from disk
-(reading PDFs, live sessions and cloud sync need it served over http(s)).
+(reading PDFs, live sessions and cloud sync need it served over http(s); the boards' compilers and the block editor are
+then loaded from the published app, so they need the internet the first time).
 You can also serve it: `python serve.py` and open <http://localhost:8765>. (It is `python -m http.server`
 that tells the browser not to reuse old copies of the files, so a change never runs half old, half new.)
 
 ## Build
 
 `python build.py` makes `dist/Circuit Lab.html` (one self-contained file that works offline, with
-`Circuit Lab.bat` to open it in an app window), `dist/web/` (the app as a small installable website with
-offline support, `sw.js`) and `circuit-lab-part.zip` (the skill below).
+`Circuit Lab.bat` to open it in an app window), `dist/web/` (the app as an installable website with
+offline support, `sw.js`; about 40 MB, nearly all of it the two compilers, which are downloaded only when a board is
+first programmed, and then kept) and `circuit-lab-part.zip` and `circuit-lab-file.zip` (the skills below).
 
-## The part-making skill for Claude
+## The skills for Claude
 
-[`circuit-lab-part`](.claude/skills/circuit-lab-part/) is a skill that turns a component's datasheet into a
-Circuit Lab part file.
+- [`circuit-lab-file`](.claude/skills/circuit-lab-file/) makes whole circuit files from a request in words: the schematic,
+  Arduino programs in C++ or blocks, FPGA designs in Verilog or as a schematic, pictures you give it, sheets, notes and sounds. It
+  also reads and changes existing files. It makes them with the app itself, opened unseen in Chrome, Edge or Chromium, so every file has been
+  wired, compiled and simulated before you get it.
+- [`circuit-lab-part`](.claude/skills/circuit-lab-part/) turns a component's datasheet into a Circuit Lab part file.
 
-- **claude.ai:** download [`circuit-lab-part.zip`](circuit-lab-part.zip) and add it under
-  **Settings → Capabilities → Skills**.
-- **Claude Code:** it is already here in `.claude/skills/`; elsewhere, copy the folder into `~/.claude/skills/`.
+To use them:
+
+- **claude.ai:** download [`circuit-lab-file.zip`](circuit-lab-file.zip) and [`circuit-lab-part.zip`](circuit-lab-part.zip) and add them
+  under **Settings → Capabilities → Skills**.
+- **Claude Code:** they are already here in `.claude/skills/`; for other folders, unpack the zips into `~/.claude/skills/`.
 
 ## Deploy to GitHub Pages
 
@@ -126,6 +157,8 @@ Circuit Lab part file.
 | `js/sim.js` | Netlist extraction (union-find over wires) and the MNA / Newton–Raphson solver |
 | `js/components.js` | Every part: terminals, schematic symbol, and its device model (`stamp` / `accept`) |
 | `js/files.js` | The `.crctlb` file format and the built-in stickers |
+| `js/digital.js` | The digital parts: buses, gates, flip-flops, plexers, arithmetic, memory |
+| `js/devices.js` | Relays, motors, displays, sound, controlled sources, timers, simple sensors, and the order parts are listed in |
 | `js/route.js` | Routes wires: when parts are dragged, and for the circuits Nova lays out |
 | `js/autobuild.js` | Circuits from a list of parts and nets (what Nova builds): read, checked by simulating them, and drawn as a schematic |
 | `js/board.js` | Board sizes: paper catalogue, sheets, keeping parts on the sheet |
@@ -142,6 +175,14 @@ Circuit Lab part file.
 | `js/examples.js` | Built-in example circuits |
 | `js/sheets.js` | Hierarchical sheets: the block, its pins, opening and leaving sheets |
 | `js/parts.js` | Custom parts: the `.crctlbpart` format (`PART_SPEC`), its formula language, the part editor, making parts with AI |
+| `js/mcu.js` | Arduino boards: the processor in the circuit, its pins, time, I²C and serial port |
+| `js/modules.js` | Servo, displays, addressable LEDs and sensors |
+| `js/fpga.js` | The FPGA board: a design from Yosys made into a function that runs it, its pins and time |
+| `js/fabric.js` | The FPGA's logic as a schematic: its pin parts, the Verilog made from it, what is on its wires |
+| `js/blocks.js` | The Arduino's blocks (Blockly): what they are and the sketch they make |
+| `js/code.js` | The code window: files, the compilers, the serial monitor, the FPGA's pins |
+| `js/vendor/` | Third-party code: pdf.js, avr8js, Arduino's compiler, Yosys and Blockly, each with its licence |
+| `js/example-programs.js` | The Arduino and FPGA examples' programs, compiled beforehand |
 | `js/spice.js` | SPICE: reading `.model` lines into parts, the parts known by name, and the netlist export |
 | `js/kicad.js` | The KiCad schematic export (one file, or a .zip with hierarchical sheets) |
 | `js/ai.js`, `js/picker.js` | From Whiteboard: AI with your own key (Settings → AI); the colour picker |
@@ -159,7 +200,7 @@ It shows up in the palette automatically. (Or, without code: write a `.crctlbpar
 
 ## About
 
-Made by Nemes Dániel. The app is open source under the [MIT License](LICENSE). The one piece of third-party code it contains, pdf.js (for reading PDFs), is credited in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Made by Nemes Dániel. The app is open source under the [MIT License](LICENSE). The third-party code it contains (pdf.js, avr8js, Yosys, Blockly, and Arduino's compiler, a separate program under the GPL) is credited in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Issues and suggestions are welcome on GitHub.
 
