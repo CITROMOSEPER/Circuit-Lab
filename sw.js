@@ -1,6 +1,6 @@
 /* Offline support (as in Whiteboard). Network first, so an online visit always gets the newest
    version; when the network is missing or too slow, the last copy saved on this device is used. */
-const CACHE = 'circuitlab-v24';
+const CACHE = 'circuitlab-v25';
 /* The Arduino compiler (js/vendor/avr-gcc) is large and changes only when it is replaced: kept through the app's
    updates, once it was fetched. Raise the number when its files change. */
 const COMPILER = 'circuitlab-avr-gcc-2';
@@ -30,8 +30,8 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== COMPILER && k !== SYNTH && k !== BLOCKLY && k !== PICO && k !== ESP).map((k) => caches.delete(k))))
+    caches.keys()                                          // (only this app's own: its sister apps, at the same address, keep theirs)
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('circuitlab-') && k !== CACHE && k !== COMPILER && k !== SYNTH && k !== BLOCKLY && k !== PICO && k !== ESP).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
