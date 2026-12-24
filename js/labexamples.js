@@ -72,7 +72,7 @@
   });
   add(A, 'Stairway light', 'Each press lights the stairs for five more seconds: an off-delay timer', () => {
     const b = builder(); plc(b, 0, 0, { tags: { Button: 'I0.0', Light: 'Q0.0' }, rungs: [rung('Stays on for 5 s after the button is let go', [k('Button'), { c: 'tof', a: 'T0', pt: '5s' }], coil('Light')), rung('How long it has left, on the analog output (1 V for each second)', [], calc('AQ0 := T0 * (5 - T0.ET)'))] });
-    const t = btn(b, -7, -6); b.w(-11, -6, -11, t, -7, t); b.c('lamp', -5, 11, { v: 24, p: 15 }); b.w(-9, 6, -9, 11, -7, 11); b.w(-3, 11, 9, 11); b.w(9, 6, 9, 11); b.w(7, 6, 7, 7, 14, 7); b.w(9, 11, 14, 11); const V = b.c('voltmeter', 14, 9, {}, 1); void V; return b.done({ ...AUTO });
+    const t = btn(b, -7, -6); b.w(-11, -6, -11, t, -7, t); b.c('lamp', -5, 11, { v: 24, p: 7 }); b.w(-9, 6, -9, 11, -7, 11); b.w(-3, 11, 9, 11); b.w(9, 6, 9, 11); b.w(7, 6, 7, 7, 14, 7); b.w(9, 11, 14, 11); const V = b.c('voltmeter', 14, 9, {}, 1); void V; return b.done({ ...AUTO });
   });
   add(A, 'Keep a tank filled', 'Water is always taken from the tank. The pump starts at the low float and stops at the high one', () => {
     const b = builder(); plc(b, 0, 0, { tags: { Low: 'I0.0', High: 'I0.1', Pump: 'Q0.0' }, rungs: [rung('Below the low float: start', [nc('Low')], coil('Pump', 'S')), rung('At the high float: stop', [k('High')], coil('Pump', 'R'))] });
