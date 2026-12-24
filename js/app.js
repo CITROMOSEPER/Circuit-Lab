@@ -3353,13 +3353,20 @@ class App {
 
   bindKeys() {
     document.addEventListener('contextrestored', () => this.repaintAll(), true);
+    /* The menu shows its shortcuts only where there is a keyboard to press them (as Whiteboard): the device is worked with a mouse or a
+       touchpad, or a key was pressed outside a text field (an on-screen keyboard only appears inside one, so that was a real one). */
+    const sawKeyboard = () => document.documentElement.classList.add('has-kbd');
+    if (matchMedia('(pointer: fine)').matches) sawKeyboard();
+    window.addEventListener('keydown', (e) => {
+      const t = e.target, field = t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && t.type !== 'range') || t?.isContentEditable;
+      if (!field || e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab' || e.key?.startsWith('Arrow')) sawKeyboard();
+    }, true);
     // The block editor has keys of its own (js/blocks.js). Seen before it acts: a block it deletes is gone from the page after.
     const forBlocks = new WeakSet();
     for (const kind of ['keydown', 'keyup', 'copy', 'cut', 'paste']) window.addEventListener(kind, (e) => { if (e.target.closest?.('#cd-blocks, .blocklyWidgetDiv, .blocklyDropDownDiv')) forBlocks.add(e); }, true);
     this.forBlocks = (e) => forBlocks.has(e);
     window.addEventListener('keydown', (e) => {
       if (this.forBlocks(e)) return;
-      document.documentElement.classList.add('has-kbd');
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), ed = this.editor;
       const typing = (e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT';
       if (e.key === 'Escape') {
