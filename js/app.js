@@ -1940,7 +1940,7 @@ class App {
   renderSearch() {
     const q = $('#search').value.trim().toLowerCase();
     const host = $('#search-results');
-    host.innerHTML = '';
+    host.innerHTML = ''; host.scrollTop = 0;
     // In the dock's order, under their categories' headings (as in the parts browser); your own parts last.
     const tr = (t) => (WB.l10n ? WB.l10n.t(t) : t);
     const hit = (d) => !d.hidden && this.partFits(d) && (!q || d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q)
