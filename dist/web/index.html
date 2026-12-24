@@ -1659,9 +1659,10 @@ body.an-mode #btn-run[aria-pressed="false"] { background: var(--accent); color: 
 .nm output { flex: none; width: 58px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--power); overflow: hidden; text-overflow: ellipsis; }
 #plc-props { flex: none; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 10px 12px 12px; max-height: 45%; overflow: auto; }
 #plc-props[hidden] { display: none; }
-#plc-props label { flex: 1 1 110px; min-width: 0; font-size: 0.75rem; color: var(--ink-2); }
-#plc-props label.wide { flex: 1 1 100%; }
-#plc-props label span { display: block; padding: 0 2px 4px; }
+#plc-props .pf { flex: 1 1 110px; min-width: 0; font-size: 0.75rem; color: var(--ink-2); }
+#plc-props .pf.wide { flex: 1 1 100%; }
+#plc-props .pf > span { display: block; padding: 0 2px 4px; }
+#plc-props .dd { width: 100%; background: var(--solid); height: 38px; font-size: 0.875rem; color: var(--ink); }
 #plc-props textarea.field { height: auto; padding: 8px 10px; resize: none; line-height: 1.4; }
 #plc-props p { flex: 1 1 100%; font-size: 0.75rem; line-height: 1.4; color: var(--ink-2); }
 #plc-props .err { color: #ff3b30; font-weight: 600; }
@@ -1706,7 +1707,7 @@ body.an-mode #btn-run[aria-pressed="false"] { background: var(--accent); color: 
 <!-- Top middle: running the simulation -->
 <div class="glass bar" id="bar-sim">
   <button class="ibtn run" id="btn-run" aria-pressed="true"></button>
-  <button class="ibtn chev" id="btn-mode" title="Analysis — time domain, DC operating point, DC sweep, AC sweep" aria-label="Analysis" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
+  <button class="ibtn chev" id="btn-mode" title="Analysis" aria-label="Analysis" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
   <button class="ibtn" id="btn-step" title="Single step (.)" aria-label="Single step"></button>
   <button class="ibtn" id="btn-reset" title="Reset simulation" aria-label="Reset simulation"></button>
   <div class="fslider" id="speed" role="slider" tabindex="0" aria-label="Simulation speed" aria-valuemin="0" aria-valuemax="100"><div class="fslider-fill"></div><span class="fslider-icon" id="speed-icon"></span><output id="speed-label"></output></div>
@@ -34027,7 +34028,7 @@ const PlcMixin = {
   plcMoveView() { const v = this.plc.v; $('#plc-body .chart > g')?.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.k})`); },
   /** The strip at the bottom: what is selected, to be changed; or what is wrong. */
   plcProps(P, R) {
-    const host = $('#plc-props'), S = this.plc, s = S.sel; host.innerHTML = ''; const err = R.errors.find((e) => e.where === s) || (!s && R.errors[0]), F = (label, val, on, o = {}) => { const l = document.createElement('label'); l.innerHTML = `<span>${label}</span>`; const i = document.createElement(o.rows ? 'textarea' : o.opts ? 'select' : 'input'); i.className = 'field'; if (o.rows) i.rows = o.rows; if (o.opts) { for (const [k, t] of Object.entries(o.opts)) i.add(new Option(WB.l10n ? WB.l10n.t(t) : t, k)); } else { i.spellcheck = false; i.autocomplete = 'off'; if (o.list) i.setAttribute('list', 'plc-list'); if (o.hint) i.placeholder = o.hint; } i.value = val; i.onchange = () => on(i.value); if (o.wide) l.className = 'wide'; l.append(i); host.append(l); return i; };
+    const host = $('#plc-props'), S = this.plc, s = S.sel; host.innerHTML = ''; const err = R.errors.find((e) => e.where === s) || (!s && R.errors[0]), F = (label, val, on, o = {}) => { const l = document.createElement(o.opts ? 'div' : 'label'); l.className = 'pf'; l.innerHTML = `<span>${label}</span>`; if (o.opts) { l.append(this.dropdown(Object.entries(o.opts).map(([value, t]) => ({ value, label: t })), val, on)); host.append(l); return l; } const i = document.createElement(o.rows ? 'textarea' : 'input'); i.className = 'field'; if (o.rows) i.rows = o.rows; i.spellcheck = false; i.autocomplete = 'off'; if (o.list) i.setAttribute('list', 'plc-list'); if (o.hint) i.placeholder = o.hint; i.value = val; i.onchange = () => on(i.value); if (o.wide) l.classList.add('wide'); l.append(i); host.append(l); return i; };
     const B = (t, fn, cls = '') => { const b = document.createElement('button'); b.className = 'pill-btn ' + cls; b.textContent = t; b.onclick = fn; host.append(b); }, set = (k) => (v) => this.plcEdit((Q) => { const q = Ladder.find(Q, s); if (q) q.item[k] = v; });
     if (s[0] === 'r' && !s.includes('.')) { const k = +s.slice(1); if (P.rungs[k]) { F('Note', P.rungs[k].note || '', (v) => this.plcEdit((Q) => { Q.rungs[k].note = v; }), { wide: true }); const mv = (d) => this.plcEdit((Q) => { const j = clamp(k + d, 0, Q.rungs.length - 1); Q.rungs.splice(j, 0, ...Q.rungs.splice(k, 1)); return 'r' + j; }); B('Up', () => mv(-1)); B('Down', () => mv(1)); B('Duplicate', () => this.plcEdit((Q) => { Q.rungs.splice(k + 1, 0, JSON.parse(JSON.stringify(Q.rungs[k]))); return `r${k + 1}`; })); B('Delete', () => this.plcDelete(), 'danger'); } }
     else if (s[0] === 'r') {

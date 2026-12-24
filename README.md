@@ -21,7 +21,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   circuits: SPICE netlists (`.cir`, `.net`…), LTspice schematics (`.asc`) and KiCad schematics (`.kicad_sch`, with their sheets) and
   netlists. A schematic keeps its drawing, and its connections are checked against the file's. What Circuit Lab has nothing like is left
   out, and a window lists it.
-- **Over 150 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
+- **Over 160 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
   - *Basics*: resistor, potentiometer, capacitor, inductor, transformers, lamp, ground.
   - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
     controlled sources, and a sound file that plays into the circuit. *Switches*: switch, push buttons, changeover, relay.
