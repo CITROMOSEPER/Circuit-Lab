@@ -477,6 +477,56 @@ C1 capacitor 1=N2 2=GND c=100n
 ```
 settings: dt 0.000005, rate 0.003
 
+### Insulation resistance (Lab exercises: insulators)
+500 V on glass and on polyester for ten minutes. Read the currents after 1 and 10 minutes: their ratio is the polarization index.
+```
+V1 dc +=N1 -=GND v=500
+S1 switch 1=N1 2=N2 closed=true
+IS1 insulator 1=N2 2=N3 d=2.85
+AM1 ammeter +=N3 -=GND
+IS2 insulator 1=N2 2=N4 mat=pet d=1.45
+AM2 ammeter +=N4 -=GND
+```
+settings: dt 0.02, rate 10
+
+### Surface resistance (Lab exercises: insulators)
+A comb of tracks is many squares in parallel: what is measured, times their number, is the resistance of one square.
+```
+V1 dc +=N1 -=GND v=100
+IS1 insulator 1=N1 2=N2 mat=pi how=comb sq=630
+AM1 ammeter +=N2 -=GND
+V2 dc +=N3 -=GND v=100
+IS2 insulator 1=N3 2=N4 mat=fr4 how=comb
+AM2 ammeter +=N4 -=GND
+```
+settings: dt 0.0001, rate 0.06
+
+### Permittivity and loss factor (Lab exercises: insulators)
+Phasors at 100 kHz: the same head with a sample in it and with air. The ratio of the currents, less the head’s own capacitance, is the permittivity.
+```
+V1 ac +=N1 -=GND amp=1 f=100k
+IS1 insulator 1=N1 2=N2 mat=fr4
+C1 capacitor 1=N1 2=N2 c=21.5p
+AM1 ammeter +=N2 -=GND
+C2 capacitor 1=N1 2=N3 c=37.6p
+C3 capacitor 1=N1 2=N3 c=21.5p
+AM2 ammeter +=N3 -=GND
+```
+settings: dt 1e-7, rate 0.00006
+
+### Ceramic capacitors by frequency (Lab exercises: insulators)
+AC sweep from 100 Hz to 5 MHz against a perfect capacitor: type I stays, type II loses some capacitance in every decade.
+```
+V1 ac +=N1 -=GND amp=1 f=100k
+IS1 insulator 1=N1 2=N2 mat=cer1 d=500m area=200m
+C1 capacitor 1=N2 2=GND c=30p
+R1 resistor 1=N2 2=GND r=1G
+IS2 insulator 1=N1 2=N3 mat=cer2 d=500m area=100m
+C2 capacitor 1=N3 2=GND c=354p
+R2 resistor 1=N3 2=GND r=1G
+```
+settings: dt 1e-7, rate 0.00006
+
 ### Blink (Arduino, code)
 The first program of every Arduino. Double-tap the board to change it.
 ```

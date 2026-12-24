@@ -160,3 +160,10 @@ What each is for, and its licence: [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOT
 | esp-emu (the ESP32) | <https://github.com/espressif/esp-emulator> | in its repository |
 | MicroPython (the Pico's and the ESP32's firmware) | <https://github.com/micropython/micropython> | <https://docs.micropython.org/> |
 | pdf.js | <https://github.com/mozilla/pdf.js> | in its repository |
+
+## Insulators
+
+The insulation sample's materials (resistivity, polarization index, loss factor, surface resistance) are as measured in a student lab;
+the permittivities are worked out again from its capacitances (glass 7.8, polyester 2.9, circuit board 4.8, epoxy 6.7), polyimide and
+the ceramics have usual textbook values. How it behaves in between (a current that falls as 1/t, a loss factor that is the same at every frequency) is the common model of a
+row of RC branches, one for every decade.

@@ -377,6 +377,64 @@ def('capacitor', {
   ...TWO_TERM,
 });
 
+/* ---------- an insulator between two electrodes ----------
+   Three currents (as a megohmmeter sees them): the plates charge, in a moment; the insulator polarizes, slower and slower, for minutes;
+   and a little leaks. The second is a row of capacitors, each behind its own resistor, one for every ten times longer. So its
+   resistance grows with time (polarization index: after 10 minutes over after 1), and with AC it has a loss factor and a permittivity that falls a little with
+   frequency. rho: Ω·m after a minute; pi: polarization index; er, tan: at 100 kHz; sq: surface resistance, Ω per square. */
+const INSULATORS = {
+  glass: { name: 'Glass', rho: 2.8e11, pi: 1.24, er: 7.8, tan: 0.0097, sq: 1e10 }, pet: { name: 'Polyester', rho: 1e14, pi: 2.22, er: 3, tan: 0.0067, sq: 1e12 },
+  fr4: { name: 'Circuit board (FR-4)', rho: 4.7e14, pi: 3, er: 4.8, tan: 0.0276, sq: 2.6e7 }, epoxy: { name: 'Epoxy resin', rho: 1.3e12, pi: 2, er: 6.7, tan: 0.0158, sq: 1e11 }, pi: { name: 'Polyimide', rho: 1e15, pi: 3, er: 3.4, tan: 0.004, sq: 3e7 },
+  cer1: { name: 'Ceramic, type I', rho: 1e10, pi: 1.5, er: 85, tan: 0.0008, sq: 1e11 }, cer2: { name: 'Ceramic, type II', rho: 1e9, pi: 1.5, er: 2000, tan: 0.011, sq: 1e11 },
+};
+const INS_FAST = 9, INS_SLOW = 4;                    // branches: 1 ns … 0.1 s, and 1 … 1000 s
+/** What a sample is made of: { g (leak), c, br: [[capacitance, time constant]…] }; a comb on its surface: only a leak. */
+function insulatorOf(p) {
+  const m = INSULATORS[p.mat] || INSULATORS.glass;
+  if (p.how === 'comb') return { g: p.sq / m.sq, c: 0, br: [] };
+  const A = p.area * 1e-4, d = p.d * 1e-3, g60 = A / (m.rho * d), g600 = g60 / m.pi, B = (g60 - g600) / (1 / 60 - 1 / 600), c = (8.854e-12 * m.er * A) / d;
+  // (at 100 kHz the branches up to a microsecond count as capacitance too: 3.74 of them)
+  return { g: Math.max(g600 - B / 600, g600 * 0.02), c: c * (1 - (3.74 * m.tan) / 0.682), br: [...Array.from({ length: INS_FAST }, (_, k) => [(m.tan * c) / 0.682, 10 ** (k - 9)]), ...Array.from({ length: INS_SLOW }, (_, k) => [B * Math.LN10, 10 ** k])] };
+}
+def('insulator', {
+  name: 'Insulation sample', cat: 'Basics', prefix: 'IS', terms: TWO, box: [-2, -1, 2, 1], labelOff: [0, -1.3],
+  desc: 'An insulator between two electrodes: its current falls for minutes, and with AC it has losses. Or a comb of tracks on its surface',
+  props: [
+    { key: 'mat', label: 'Material', type: 'select', options: Object.keys(INSULATORS), names: Object.fromEntries(Object.entries(INSULATORS).map(([k, m]) => [k, m.name])), def: 'glass' },
+    { key: 'how', label: 'Electrodes', type: 'select', options: ['plate', 'comb'], names: { plate: 'Plates on both sides', comb: 'A comb on its surface' }, def: 'plate' },
+    { key: 'd', label: 'Thickness', unit: 'mm', def: 1, min: 1e-3, max: 1000, when: (p) => p.how !== 'comb' }, { key: 'area', label: 'Electrode area', unit: 'cm²', def: 42.43, min: 1e-4, max: 1e6, when: (p) => p.how !== 'comb' },
+    { key: 'sq', label: 'Squares in parallel', def: 130, min: 1e-3, max: 1e6, when: (p) => p.how === 'comb' },
+  ],
+  label: (c) => (INSULATORS[c.props.mat] || INSULATORS.glass).name.replace(/ \(.*/, ''), vsrc: INS_FAST + INS_SLOW,
+  draw(g, c) {
+    if (c.props.how === 'comb') { g.line(-2, 0, -1.1, 0, g.tc(0)); g.line(1.1, 0, 2, 0, g.tc(1)); g.line(-1.1, -0.8, -1.1, 0.8, g.tc(0)); g.line(1.1, -0.8, 1.1, 0.8, g.tc(1)); for (let i = 0; i < 5; i++) { const y = -0.8 + i * 0.4; i % 2 ? g.line(1.1, y, -0.7, y, g.tc(1)) : g.line(-1.1, y, 0.7, y, g.tc(0)); } return; }
+    g.shape((x) => x.rect(-0.3, -0.75, 0.6, 1.5), g.fg, g.bg); for (const y of [-0.45, 0, 0.45]) g.line(-0.3, y + 0.2, 0.3, y - 0.2, g.muted || g.fg);
+    g.line(-2, 0, -0.55, 0, g.tc(0)); g.line(0.55, 0, 2, 0, g.tc(1)); g.line(-0.55, -0.95, -0.55, 0.95, g.sel ? g.fg : g.tc(0)); g.line(0.55, -0.95, 0.55, 0.95, g.sel ? g.fg : g.tc(1));
+  },
+  init(el) { el.st.v = 0; el.st.w = new Array(INS_FAST + INS_SLOW).fill(0); },
+  /* For the frequency analysis every branch keeps an unknown of its own (between its capacitor and its resistor); its row is divided by the
+     branch's conductance, which is too small for the solver as it is. */
+  acStamp(el, c) { const [a, b] = el.n, q = insulatorOf(el.c.props); c.G(a, b, q.c); q.br.forEach(([C, tau], k) => { const r = el.vrow + k; c.M(r, r, tau); c.M(r, a - 1, -tau); c.M(a - 1, r, -C); c.M(a - 1, a - 1, C); }); },
+  stamp(el, S) {
+    const [a, b] = el.n, q = insulatorOf(el.c.props), n = INS_FAST + INS_SLOW;
+    S.G(a, b, q.g);
+    for (let k = 0; k < n; k++) S.M(el.vrow + k, el.vrow + k, 1);
+    if (S.mode === 'ac') q.br.forEach(([C, tau], k) => { const r = el.vrow + k, G = C / tau; S.M(r, b - 1, -1); S.M(b - 1, r, -G); S.M(b - 1, b - 1, G); });
+    if (S.mode !== 'tran') return;
+    let g = q.c / S.dt, ih = -g * el.st.v;
+    q.br.forEach(([C, tau], k) => { const y = C / (tau + S.dt); g += y; ih -= y * el.st.w[k]; });
+    S.G(a, b, g); S.Isrc(a, b, ih);
+  },
+  accept(el, S) {
+    const v = S.V(el.n[0]) - S.V(el.n[1]), q = insulatorOf(el.c.props), st = el.st;
+    let i = q.g * v;
+    if (S.mode === 'tran') { i += (q.c * (v - st.v)) / S.dt; q.br.forEach(([C, tau], k) => { const y = (C * (v - st.w[k])) / (tau + S.dt); i += y; st.w[k] += (y * S.dt) / C; }); }
+    st.v = v; put2(el, i);
+  },
+  ...TWO_TERM,
+  readout(el, S) { const { v, i } = this.measure(el, S); return [['Voltage', fmtSI(v, 'V')], ['Current', fmtSI(i, 'A')], ['Resistance now', Math.abs(i) > 1e-18 ? fmtSI(Math.abs(v / i), 'Ω') : '—']]; },
+});
+
 def('inductor', {
   name: 'Inductor', cat: 'Basics', key: 'l', prefix: 'L', terms: TWO, box: [-2, -0.6, 2, 0.4], labelOff: [0, -0.9],
   props: [{ key: 'l', label: 'Inductance', unit: 'H', def: 1e-3, min: 1e-12 }],

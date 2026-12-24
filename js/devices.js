@@ -1200,7 +1200,7 @@ def('ohmmeter', {
 /* The order parts are listed in (the dock, the part search, the parts browser): by category, and
    within one from the simplest and commonest on. TYPES itself is put in this order. */
 const PART_ORDER = {
-  Basics: ['ground', 'resistor', 'pot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp'],
+  Basics: ['ground', 'resistor', 'pot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp', 'insulator'],
   Sources: ['dc', 'rail', 'ac', 'soundfile', 'isrc', 'iac', 'vcvs', 'vccs', 'ccvs', 'cccs'],
   Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
   Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'optocoupler', 'vactrol'],

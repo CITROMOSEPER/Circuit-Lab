@@ -169,6 +169,7 @@ const Spice = (() => {
       ldr: (n, p, id, c) => card('R', id, n, n6(TYPES.ldr.ohms(c))), ntc: (n, p, id, c) => card('R', id, n, n6(TYPES.ntc.ohms(c))),
       lamp: (n, p, id) => card('R', id, n, n6((p.v * p.v) / p.p)),
       speaker: (n, p, id) => card('R', id, n, n6(p.r)), buzzer: (n, p, id) => card('R', id, n, n6(p.r)), buzzer_a: (n, p, id) => card('R', id, n, n6(p.r)),
+      insulator: (n, p, id) => { const q = insulatorOf(p); card('R', id + '_leak', n, n6(1 / q.g)); if (q.c) card('C', id + '_c', n, n6(q.c), false); q.br.forEach(([C, tau], k) => { const m = inner(id, 'b' + k); card('C', `${id}_c${k}`, [n[0], m], n6(C), false); card('R', `${id}_r${k}`, [m, n[1]], n6(tau / C)); }); },
       ohmmeter: (n, p, id) => { const m = inner(id, 'm'); card('V', id, [m, n[1]], 'DC 1'); card('R', id, [n[0], m], '1k'); },
       capacitor: (n, p, id) => card('C', id, n, n6(p.c), false),
       inductor: (n, p, id) => card('L', id, n, n6(p.l)),

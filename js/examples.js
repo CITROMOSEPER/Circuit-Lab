@@ -27,7 +27,7 @@ function builder() {
   };
 }
 
-const EXAMPLE_GROUPS = ['Basics', 'Power', 'Transistors', 'Op-amps', 'Oscillators', 'Filters', 'Logic', 'Simulation types', 'Arduino', 'Arduino in blocks', 'Arduino Mega', 'Mega in blocks', 'Raspberry Pi Pico', 'Pico in blocks', 'ESP32', 'ESP32 in blocks', 'FPGA', 'FPGA as a schematic'];
+const EXAMPLE_GROUPS = ['Basics', 'Power', 'Transistors', 'Op-amps', 'Oscillators', 'Filters', 'Logic', 'Simulation types', 'Lab exercises: insulators', 'Arduino', 'Arduino in blocks', 'Arduino Mega', 'Mega in blocks', 'Raspberry Pi Pico', 'Pico in blocks', 'ESP32', 'ESP32 in blocks', 'FPGA', 'FPGA as a schematic'];
 /** An FPGA's logic as a schematic: its inside, made with a builder of its own. */
 const drawn = (name) => { const p = EXAMPLE_PROGRAMS[name] || ['', '']; return { prog: p[1], progOf: p[0] }; };
 const withInside = (d, inner) => { const n = {}; for (const c of inner.components) { const p = TYPES[c.type].prefix; if (p) c.name = p + (n[p] = (n[p] || 0) + 1); } Object.assign(d.components.find((c) => TYPES[c.type].fabric), { sheet: { w: 8, h: 6, pins: [], board: { kind: 'infinite' }, components: inner.components, wires: inner.wires, pictures: [] } }); return d; };
@@ -643,6 +643,55 @@ const EXAMPLES = [
       b.c('ac', 0, 0, { amp: 1, f: 1000 }); b.r(4, -4, 1000); const c = b.cap(10, 0, 100e-9, 1); b.gnd(0, 4);
       b.w(0, -2, 0, -4, 2, -4); b.w(6, -4, 10, -4, 10, -2); b.w(10, 2, 10, 4, 0, 4, 0, 2);
       return b.done({ dt: 5e-6, speed: 10, mc: { kinds: { r: 5, c: 10 } } }, { timeDiv: 5e-4, traces: [{ id: c, kind: 'v' }] });
+    },
+  },
+
+  /* ---------- a student lab on insulators ---------- (materials as measured there) */
+  {
+    name: 'Insulation resistance', group: 'Lab exercises: insulators',
+    desc: '500 V on glass and on polyester for ten minutes. Read the currents after 1 and 10 minutes: their ratio is the polarization index.',
+    build() {
+      const b = builder();
+      b.c('dc', 0, 0, { v: 500 }); b.c('switch', 5, -6, { closed: true }); const g = b.c('insulator', 14, -6, { mat: 'glass', d: 2.85 }); b.c('ammeter', 21, -6); const p = b.c('insulator', 14, -1, { mat: 'pet', d: 1.45 }); b.c('ammeter', 21, -1); b.gnd(0, 6);
+      b.w(0, -2, 0, -6, 3, -6); b.w(7, -6, 9, -6, 12, -6); b.w(9, -6, 9, -1, 12, -1); b.w(16, -6, 19, -6); b.w(16, -1, 19, -1); b.w(23, -6, 26, -6, 26, -1); b.w(23, -1, 26, -1, 26, 6, 0, 6); b.w(0, 6, 0, 2);
+      b.c('text', 0, 9, { text: 'R = U / I, and ρ = R · A / d with A = 42.43 cm².\nAt first the plates charge: clear the oscilloscope after a second. Then the current falls for minutes.', size: 0.9 });
+      return b.done({ dt: 0.02, speed: 8, rate: 10 }, { timeDiv: 60, split: true, traces: [{ id: g, kind: 'i' }, { id: p, kind: 'i' }] });
+    },
+  },
+  {
+    name: 'Surface resistance', group: 'Lab exercises: insulators',
+    desc: 'A comb of tracks is many squares in parallel: what is measured, times their number, is the resistance of one square.',
+    build() {
+      const b = builder();
+      [['pi', 630, 0], ['fr4', 130, 6]].forEach(([mat, sq, y]) => { b.c('dc', 0, y, { v: 100 }); const s = b.c('insulator', 6, y - 2, { mat, how: 'comb', sq }); b.c('ammeter', 13, y - 2); b.gnd(0, y + 2); b.w(0, y - 2, 4, y - 2); b.w(8, y - 2, 11, y - 2); b.w(15, y - 2, 17, y - 2, 17, y + 2, 0, y + 2); void s; });
+      b.c('text', 20, 0, { text: 'R□ = (U / I) · d/l\nd/l: 630 and 130 squares', size: 0.9 });
+      return b.done({ dt: 1e-4, speed: 10 });
+    },
+  },
+  {
+    name: 'Permittivity and loss factor', group: 'Lab exercises: insulators',
+    desc: 'Phasors at 100 kHz: the same head with a sample in it and with air. The ratio of the currents, less the head’s own capacitance, is the permittivity.',
+    analysis: { mode: 'phasor', f: 100e3 },
+    build() {
+      const b = builder();
+      b.c('ac', 0, 0, { amp: 1, f: 100e3 }); b.gnd(0, 16);
+      b.c('insulator', 16, -8, { mat: 'fr4', d: 1 }); b.cap(16, -1, 21.5e-12); b.c('ammeter', 28, -8); b.cap(16, 6, 37.6e-12); b.cap(16, 13, 21.5e-12); b.c('ammeter', 28, 6);
+      b.w(0, -2, 0, -8, 8, -8, 14, -8); b.w(8, -8, 8, -1, 14, -1); b.w(8, -1, 8, 6, 14, 6); b.w(8, 6, 8, 13, 14, 13); b.w(18, -8, 24, -8, 26, -8); b.w(18, -1, 24, -1, 24, -8); b.w(18, 6, 24, 6, 26, 6); b.w(18, 13, 24, 13, 24, 6); b.w(30, -8, 34, -8, 34, 6); b.w(30, 6, 34, 6, 34, 16, 0, 16); b.w(0, 16, 0, 2);
+      b.c('text', 0, 20, { text: 'Above: a circuit board of 1 mm. Below: air of 1 mm, 37.6 pF. The head itself adds 21.5 pF to both.\nC = I / (2π f U), εr = (C − Chead) / Cair. tan δ: how far the angle is from 90°.', size: 0.9 });
+      return b.done({ dt: 1e-7, speed: 10 });
+    },
+  },
+  {
+    name: 'Ceramic capacitors by frequency', group: 'Lab exercises: insulators',
+    desc: 'AC sweep from 100 Hz to 5 MHz against a perfect capacitor: type I stays, type II loses some capacitance in every decade.',
+    analysis: { mode: 'ac', acF0: 100, acF1: 5e6, acPpd: 20 },
+    build() {
+      const b = builder(), out = [];
+      b.c('ac', 0, 0, { amp: 1, f: 1e5 }); b.gnd(0, 4);
+      [['cer1', 0.2, 0.5, 30e-12, 12], ['cer2', 0.1, 0.5, 354e-12, 20]].forEach(([mat, area, d, c, x]) => { b.c('insulator', x, -3, { mat, area, d }, 1); b.cap(x, 2, c, 1); out.push(b.w(x, -1, x, 0)); b.r(x + 3, 2, 1e9, 1); b.w(x, 0, x + 3, 0); });
+      b.w(0, -2, 0, -6, 12, -6, 12, -5); b.w(12, -6, 20, -6, 20, -5); b.w(12, 4, 15, 4, 20, 4, 23, 4); b.w(0, 4, 12, 4); b.w(0, 4, 0, 2);
+      b.c('text', 0, 7, { text: 'Each sample stands over a perfect capacitor of about its size: −6 dB where they are alike.\nFalling: less capacitance. The angle: losses.', size: 0.9 });
+      return b.done({ dt: 1e-7, speed: 10 }, { timeDiv: 1e-5, traces: out.map((id) => ({ id, kind: 'v' })) });
     },
   },
 

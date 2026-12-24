@@ -53,6 +53,12 @@ A transformer whose secondary has a tap; scroll over it, or press and hold then 
 - box: -2 -1 2 1
 - values: `v` Rated voltage [V] = 12; `p` Rated power [W] = 5
 
+### `insulator` Insulation sample
+An insulator between two electrodes: its current falls for minutes, and with AC it has losses. Or a comb of tracks on its surface
+- pins: 1@-2,0  2@2,0
+- box: -2 -1 2 1
+- values: `mat` Material: glass / pet / fr4 / epoxy / pi / cer1 / cer2 = glass; `how` Electrodes: plate / comb = plate; `d` Thickness [mm] = 1; `area` Electrode area [cm²] = 42.43; `sq` Squares in parallel = 130
+
 ## Sources
 
 ### `dc` DC Voltage
