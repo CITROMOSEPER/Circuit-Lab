@@ -106,6 +106,26 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
   file may get into the function's text as it is. After a change there, compare it with a real simulator on random designs.
 - FPGA examples keep their compiled designs in `js/example-programs.js` too, in the same way as the Arduino ones.
 
+## Signals and control
+
+- A signal wire (`js/signals.js`) is a node like any other whose "voltage" is its number; every output sets it by a row of its own, so loops
+  without a delay are solved exactly. `checkSignals` keeps signals and voltages apart. A new block needs `stamp`, `now` or `tf`, and for the
+  frequency analyses `acAt` when it isn't R + jωL.
+- `js/control.js` works from the same matrices. After a change, compare the margins and poles with textbook loops.
+
+## PLC
+
+- A program is data only (`plcProgram` reads it, only known things of the right kind and size): expressions are read by `plcExpr`, never run
+  as code. What an older program does must not change. Its form is described at the top of `js/plc.js`, in `js/nova.js` (Nova writes programs) and in the
+  skill's `SKILL.md`: change them together.
+- Machines are made with `machine()`: their signals are 24 V, or 5 V for a microcontroller.
+
+## Three-phase power
+
+- Parts of `js/power.js` are sets of coupled branches (`windings`). After a change, check ratios and angles of the transformer groups, the motor at
+  its nameplate and the generator's droop against theory. In a row, their lines lie at y = −3, −1 and 1, and the neutral at 3.
+- A source with phasors of its own has `phasors`, `freq` and `inject`; a part with three phases says in `three` what the phasor diagram can show.
+
 ## Blocks and schematics
 
 - How a board is programmed is chosen once (`modeOf` in `js/code.js`): the text made from blocks or a schematic is read-only

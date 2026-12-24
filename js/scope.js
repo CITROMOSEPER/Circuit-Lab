@@ -34,14 +34,14 @@ class Scope {
     return true;
   }
   remove(i) { this.traces.splice(i, 1); this.dirty = true; }
-  clear() { this.n = 0; this.head = 0; this.lastT = -Infinity; this.b0 = undefined; for (const t of this.traces) t.data.fill(0); this.dirty = true; }
+  clear() { this.un = 0; this.ut = undefined; this.n = 0; this.head = 0; this.lastT = -Infinity; this.b0 = undefined; for (const t of this.traces) t.data.fill(0); this.dirty = true; }
 
-  serialize() { return { timeDiv: this.timeDiv, ...(this.split ? { split: true } : {}), traces: this.traces.map((t) => ({ id: t.id, kind: t.kind })) }; }
+  serialize() { return { timeDiv: this.timeDiv, ...(this.split ? { split: true } : {}), ...(this.spec ? { spec: true } : {}), traces: this.traces.map((t) => ({ id: t.id, kind: t.kind })) }; }
   load(s) {
     this.traces = [];
     if (!s) return;
     if (s.timeDiv) this.timeDiv = s.timeDiv;
-    this.split = !!s.split;
+    this.split = !!s.split; this.spec = !!s.spec; this.app.showScopeSpec?.();
     this.app.showScopeSplit?.();
     const dd = document.getElementById('scope-tdiv');
     if (dd && dd.setValue) dd.setValue(this.timeDiv);
@@ -83,6 +83,7 @@ class Scope {
      isn't there. */
   sample(time) {
     if (this.frozen || !this.traces.length) return;
+    this.evenly(time);
     const bin = (this.timeDiv * 10) / (this.cap * 0.45);
     if (time < this.lastT) { this.lastT = -Infinity; this.b0 = undefined; }
     if (time - this.lastT < bin / 12) return;                  // (a dozen looks at each moment are plenty)
@@ -111,6 +112,26 @@ class Scope {
     this.b0 = undefined;
     this.dirty = true;
   }
+  /** A trace's value now. */
+  now(tr) {
+    if (tr.id.startsWith('w:')) return this.wireValue(tr.id, tr.kind);
+    const el = this.app.elById.get(tr.id); if (!el) return 0; const m = el.def.measure(el, this.app.sim); return tr.kind === 'v' ? m.v : m.i;
+  }
+  /* For the spectrum the traces are kept a second way: at even distances in time (SPEC_N to a screen), each the mean of what happened in between,
+     so that what is too fast to be shown fades out instead of coming back as something slow. */
+  evenly(time) {
+    const d = (this.timeDiv * 10) / SPEC_N;
+    if (this.ut === undefined || time < this.ut - d) { this.ut = time; this.ul = time; this.un = 0; for (const tr of this.traces) { tr.us = 0; tr.uv = this.now(tr); (tr.u ||= new Float64Array(SPEC_N)); } return; }
+    if (this.traces.some((t) => t.kind === 'i')) { this.app.sim.catchUp(); if (this.traces.some((t) => t.kind === 'i' && t.id.startsWith('w:'))) this.app.sim.wireCurrents(); }
+    const vals = this.traces.map((tr) => this.now(tr)); let from = this.ul, n = 0;
+    while (this.ut + d <= time && n++ < SPEC_N) {
+      const e = this.ut + d, i = this.un % SPEC_N;
+      this.traces.forEach((tr, k) => { const at = (x) => (time > this.ul ? tr.uv + ((vals[k] - tr.uv) * (x - this.ul)) / (time - this.ul) : vals[k]); tr.us += ((at(from) + at(e)) / 2) * (e - from); (tr.u ||= new Float64Array(SPEC_N))[i] = tr.us / d; tr.us = 0; });
+      this.un++; this.ut = e; from = e;
+    }
+    this.traces.forEach((tr, k) => { const a = time > this.ul ? tr.uv + ((vals[k] - tr.uv) * (from - this.ul)) / (time - this.ul) : vals[k]; tr.us = (tr.us || 0) + ((a + vals[k]) / 2) * (time - from); tr.uv = vals[k]; });
+    this.ul = time;
+  }
   push(time, of) {
     const i = this.head;
     this.t[i] = time;
@@ -119,17 +140,26 @@ class Scope {
     if (this.n < this.cap) this.n++;
   }
 
+  /** Is this trace a signal's (js/signals.js), a number without a unit? */
+  isSignal(tr) {
+    if (tr.kind !== 'v') return false;
+    if (tr.id.startsWith('w:')) return !!this.wireOf(tr.id)?.a.sig;
+    const el = this.app.elById.get(tr.id), d = el?.def; return !!(d?.signal && (d.sigOut(el.c).size || d.terms.length === 1));
+  }
+  unitOf(tr) { return tr.kind === 'v' ? (this.isSignal(tr) ? '' : 'V') : 'A'; }
+  text(tr, v, d = 3) { return this.isSignal(tr) ? fmtNum(v, d + 1) : fmtSI(v, this.unitOf(tr), d); }
+
   labelOf(tr) {
     if (tr.id.startsWith('w:')) {
       const e = this.wireOf(tr.id), net = this.app.mainNet;
       if (!e) return '?';
       const lab = net.elements.find((x) => x.type === 'netlabel' && x.n[0] === e.a.node && e.a.node);
       const name = e.a.node === 0 ? 'GND' : lab ? String(lab.c.props.name) : `N${e.a.node}`;
-      return `Wire ${name} ${tr.kind === 'v' ? 'V' : 'I'}`;
+      return `Wire ${name}${tr.kind === 'v' ? (e.a.sig ? '' : ' V') : ' I'}`;
     }
     const c = this.app.elById.get(tr.id)?.c;
     if (!c) return '?';
-    return `${c.name || TYPES[c.type].name} ${tr.kind === 'v' ? 'V' : 'I'}`;
+    return `${c.name || TYPES[c.type].name}${tr.kind === 'v' ? (this.isSignal(tr) ? '' : ' V') : ' I'}`;
   }
 
   render() {
@@ -149,6 +179,7 @@ class Scope {
     const pw = W - L - R, ph = H - T - B;
     if (pw < 40 || ph < 20) return;
 
+    if (this.spec && this.traces.length) { this.renderSpectrum(ctx, { L, T, pw, ph, ink, ink1, grid, css }); return; }
     const span = this.timeDiv * 10;
     const now = this.n ? this.t[(this.head - 1 + this.cap) % this.cap] : this.app.sim.t;
     const t0 = Math.max(0, now - span);
@@ -202,11 +233,11 @@ class Scope {
       ctx.textAlign = align; ctx.textBaseline = 'middle';
       for (let i = 0; i <= 4; i++) {
         const v = r[1] - ((r[1] - r[0]) * i) / 4;
-        ctx.fillText(fmtSI(v, unit, 3), x, T + (ph * i) / 4);
+        ctx.fillText(unit === '' ? fmtNum(v, 3) : fmtSI(v, unit, 3), x, T + (ph * i) / 4);
       }
     };
     ctx.fillStyle = ink;
-    axis(rv, L - 6, 'right', 'V');
+    axis(rv, L - 6, 'right', this.traces.some((t) => t.kind === 'v' && !this.isSignal(t)) ? 'V' : '');
     axis(ri, L + pw + 6, 'left', 'A');
 
     ctx.save();
@@ -237,7 +268,7 @@ class Scope {
       ctx.beginPath(); ctx.moveTo(x + 0.5, T); ctx.lineTo(x + 0.5, T + ph); ctx.stroke();
       ctx.globalAlpha = 1;
       const lines = [[fmtSI(this.t[best], 's'), ink1]];
-      for (const tr of this.traces) lines.push([`${this.labelOf(tr)}: ${fmtSI(tr.data[best], tr.kind === 'v' ? 'V' : 'A')}`, tr.color]);
+      for (const tr of this.traces) lines.push([`${this.labelOf(tr)}: ${this.text(tr, tr.data[best])}`, tr.color]);
       ctx.font = `500 11px ${SCOPE_FONT}`;
       const w = Math.max(...lines.map((l) => ctx.measureText(l[0]).width)) + 14;
       const bx = x + w + 12 > L + pw ? x - w - 8 : x + 8;
@@ -250,6 +281,33 @@ class Scope {
   }
 }
 
+const SPEC_N = 4096;
+/** The spectrum of a trace's last screen: amplitudes (peak) by frequency. A Hann window keeps a line narrow whatever its phase at the ends. */
+function spectrumOf(u, count) {
+  let n = 1; while (n * 2 <= Math.min(count, SPEC_N)) n *= 2; if (n < 64) return null;
+  const re = new Float64Array(n), im = new Float64Array(n), first = count - n; let mean = 0; for (let i = 0; i < n; i++) mean += u[(first + i) % SPEC_N]; mean /= n;
+  for (let i = 0; i < n; i++) re[i] = (u[(first + i) % SPEC_N] - mean) * (1 - Math.cos((2 * Math.PI * i) / n));
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) [re[i], re[j]] = [re[j], re[i]]; }
+  for (let s = 2; s <= n; s *= 2) for (let k = 0; k < s / 2; k++) { const a = (-2 * Math.PI * k) / s, c = Math.cos(a), d = Math.sin(a); for (let i = k; i < n; i += s) { const j = i + s / 2, x = re[j] * c - im[j] * d, y = re[j] * d + im[j] * c; re[j] = re[i] - x; im[j] = im[i] - y; re[i] += x; im[i] += y; } }
+  const A = new Float64Array(n / 2); A[0] = Math.abs(mean); for (let i = 1; i < n / 2; i++) A[i] = (2 * Math.hypot(re[i], im[i])) / n; return { A, n };
+}
+Scope.prototype.renderSpectrum = function (ctx, o) {
+  const { L, T, pw, ph, ink, ink1, grid, css } = o, d = (this.timeDiv * 10) / SPEC_N, S = this.traces.map((tr) => (tr.u ? spectrumOf(tr.u, this.un || 0) : null)), f1 = 0.1 / d / 2, top = Math.max(1e-12, ...S.filter(Boolean).map((s) => Math.max(...s.A)));
+  const hi = Math.ceil((20 * Math.log10(top)) / 20) * 20, lo = hi - 100, X = (f) => L + (f / f1) * pw, Y = (a) => T + ph - ((clamp(20 * Math.log10(Math.max(a, 1e-15)), lo, hi) - lo) / (hi - lo)) * ph;
+  ctx.strokeStyle = grid; ctx.fillStyle = ink; ctx.lineWidth = 1; ctx.font = `500 10.5px ${SCOPE_FONT}`; ctx.beginPath(); ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let v = lo; v <= hi; v += 20) { const y = Math.round(Y(10 ** (v / 20))) + 0.5; ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.fillText(`${v} dB`, L - 6, y); }
+  const st = niceStep(f1 / 8); ctx.textAlign = 'center'; ctx.textBaseline = 'top'; for (let f = 0; f <= f1 * 1.0001; f += st) { const x = Math.round(X(f)) + 0.5; ctx.moveTo(x, T); ctx.lineTo(x, T + ph); ctx.fillText(fmtSI(f, 'Hz', 3), x, T + ph + 5); } ctx.stroke();
+  if (!S.some(Boolean)) { ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(WB.l10n ? WB.l10n.t('The spectrum comes once a little has been recorded') : 'The spectrum comes once a little has been recorded', L + pw / 2, T + ph / 2); return; }
+  ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip(); ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+  this.traces.forEach((tr, k) => { const s = S[k]; if (!s) return; const df = 1 / (s.n * d); ctx.strokeStyle = tr.color; ctx.beginPath(); for (let i = 0; i < s.A.length && i * df <= f1 * 1.02; i++) { const x = X(i * df), y = Y(s.A[i]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); } ctx.stroke(); }); ctx.restore();
+  if (this.cursor === null || this.cursor < L || this.cursor > L + pw) return;
+  // the tallest line near the pointer
+  let best = null; const at = ((this.cursor - L) / pw) * f1, w = (8 / pw) * f1; this.traces.forEach((tr, k) => { const s = S[k]; if (!s) return; const df = 1 / (s.n * d); for (let i = Math.max(0, Math.floor((at - w) / df)); i * df <= at + w && i < s.A.length; i++) if (!best || s.A[i] > best.a) best = { a: s.A[i], f: i * df }; }); if (!best) return;
+  const x = X(best.f); ctx.strokeStyle = ink; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, T + ph); ctx.stroke(); ctx.globalAlpha = 1;
+  const lines = [[fmtSI(best.f, 'Hz', 4), ink1], ...this.traces.map((tr, k) => { const s = S[k]; if (!s) return null; const i = Math.round(best.f * s.n * d), a = Math.max(s.A[i] || 0, s.A[i - 1] || 0, s.A[i + 1] || 0); return [`${this.labelOf(tr)}: ${this.text(tr, a)} (${(20 * Math.log10(Math.max(a, 1e-15))).toFixed(1)} dB)`, tr.color]; }).filter(Boolean)];
+  ctx.font = `500 11px ${SCOPE_FONT}`; const bw = Math.max(...lines.map((l) => ctx.measureText(l[0]).width)) + 14, bx = x + bw + 12 > L + pw ? x - bw - 8 : x + 8; ctx.fillStyle = css.getPropertyValue('--tip').trim(); ctx.beginPath(); ctx.roundRect(bx, T + 4, bw, lines.length * 15 + 8, 7); ctx.fill(); ctx.textAlign = 'left'; ctx.textBaseline = 'top'; lines.forEach(([s, c], i) => { ctx.fillStyle = c; ctx.fillText(s, bx + 7, T + 9 + i * 15); });
+};
+
 /* Separate channels: each trace in a band of its own, with its own scale at the left. */
 Scope.prototype.renderSplit = function (ctx, o) {
   const { L, T, pw, ph, t0, span, idx, ink, ink1, grid, css } = o, n = this.traces.length, bh = ph / n;
@@ -261,14 +319,14 @@ Scope.prototype.renderSplit = function (ctx, o) {
     if (!Number.isFinite(lo)) { lo = 0; hi = 1; }
     if (hi - lo < 1e-12) { const m = Math.abs(hi) || (tr.kind === 'v' ? 1 : 1e-3); lo -= m * 0.5; hi += m * 0.5; }
     const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
-    const unit = tr.kind === 'v' ? 'V' : 'A', Y = (v) => y0 + bh - ((v - lo) / (hi - lo)) * bh;
+    const Y = (v) => y0 + bh - ((v - lo) / (hi - lo)) * bh;
     // the band's frame, its middle, and its scale
     ctx.strokeStyle = grid; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(L, Math.round(y0 + bh) + 0.5); ctx.lineTo(L + pw, Math.round(y0 + bh) + 0.5); ctx.stroke();
     ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(L, Math.round(y0 + bh / 2) + 0.5); ctx.lineTo(L + pw, Math.round(y0 + bh / 2) + 0.5); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = ink; ctx.font = `500 10px ${SCOPE_FONT}`; ctx.textAlign = 'right';
-    ctx.textBaseline = 'top'; ctx.fillText(fmtSI(hi, unit, 3), L - 6, y0 + 2);
-    ctx.textBaseline = 'bottom'; ctx.fillText(fmtSI(lo, unit, 3), L - 6, y0 + bh - 2);
+    ctx.textBaseline = 'top'; ctx.fillText(this.text(tr, hi, 2), L - 6, y0 + 2);
+    ctx.textBaseline = 'bottom'; ctx.fillText(this.text(tr, lo, 2), L - 6, y0 + bh - 2);
     ctx.fillStyle = tr.color; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = `600 10.5px ${SCOPE_FONT}`;
     ctx.fillText(this.labelOf(tr), L + pw + 6, y0 + 3);
     ctx.save(); ctx.beginPath(); ctx.rect(L, y0, pw, bh); ctx.clip();
@@ -284,7 +342,7 @@ Scope.prototype.renderSplit = function (ctx, o) {
     for (const i of idx) { const d = Math.abs(this.t[i] - tc); if (d < bd) { bd = d; best = i; } }
     const x = L + ((this.t[best] - t0) / span) * pw;
     ctx.strokeStyle = ink; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.moveTo(x + 0.5, T); ctx.lineTo(x + 0.5, T + ph); ctx.stroke(); ctx.globalAlpha = 1;
-    const lines = [[fmtSI(this.t[best], 's'), ink1], ...this.traces.map((tr) => [`${this.labelOf(tr)}: ${fmtSI(tr.data[best], tr.kind === 'v' ? 'V' : 'A')}`, tr.color])];
+    const lines = [[fmtSI(this.t[best], 's'), ink1], ...this.traces.map((tr) => [`${this.labelOf(tr)}: ${this.text(tr, tr.data[best])}`, tr.color])];
     ctx.font = `500 11px ${SCOPE_FONT}`;
     const w = Math.max(...lines.map((l) => ctx.measureText(l[0]).width)) + 14, bx = x + w + 12 > L + pw ? x - w - 8 : x + 8;
     ctx.fillStyle = css.getPropertyValue('--tip').trim(); ctx.beginPath(); ctx.roundRect(bx, T + 4, w, lines.length * 15 + 8, 7); ctx.fill();

@@ -20,7 +20,8 @@ const SWEPT = [{ v: 'tran', label: 'Time domain' }, { v: 'op', label: 'DC operat
 ANALYSES.push({ v: 'step', label: 'Parameter sweep', sub: 'A curve for each value of a part' }, { v: 'mc', label: 'Monte Carlo', sub: 'What the parts’ tolerances do' });
 ANALYSIS_ICONS.step = '<svg viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M6 17c5 0 6-3 14-3M6 17c5 0 6-7 14-7M6 17c4 0 5-11 14-11"/></svg>';
 ANALYSIS_ICONS.mc = '<svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 20v-4M9 20v-8M12 20V6M15 20v-8M18 20v-4"/></svg>';
-const MANY = (mode) => mode === 'step' || mode === 'mc';
+const MANY = (mode) => mode === 'step' || mode === 'mc' || mode === 'ctl';          // (analyses with a window of their own making)
+const panelOf = (mode) => (mode === 'ctl' ? ControlPanel : SweepPanel);             // (js/control.js)
 /** Numbers at random, the same ones for the same seed. */
 const randomOf = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 

@@ -923,3 +923,85 @@ body.an-mode #btn-run[aria-pressed="false"] { background: var(--accent); color: 
 .np-bar .field { flex: 1; min-width: 0; margin: 0; }
 #np-frame { width: 100%; height: min(46vh, 420px); border: 1px solid var(--hairline); border-radius: calc(12px * var(--sq)); corner-shape: squircle; background: #fff; }
 #np-log { margin: 10px 0 0; max-height: 96px; overflow: auto; font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- a PLC's program (js/plcedit.js) ---------- */
+#plc {
+  position: fixed; z-index: 11; display: flex; flex-direction: column; overflow: hidden; outline: none;
+  border-radius: calc(20px * var(--sq)); corner-shape: squircle; background: var(--material-thick); box-shadow: var(--shadow-deep), inset 0 1px 0 var(--edge);
+  -webkit-backdrop-filter: blur(40px) saturate(180%); backdrop-filter: blur(40px) saturate(180%);
+  opacity: 0; scale: 0.96; transition: opacity 160ms ease, scale 260ms var(--ease-out); --power: #23a94a;
+}
+:root[data-theme="dark"] #plc { --power: #32d15b; }
+#plc.on { opacity: 1; scale: 1; }
+#plc.big { z-index: 26; }
+#plc[hidden] { display: none; }
+#plc .ibtn { width: 36px; height: 36px; border-radius: calc(11px * var(--sq)); corner-shape: squircle; flex: none; }
+#plc .ibtn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#plc-big .out, #plc.big #plc-big .in { display: none; }
+#plc.big #plc-big .out { display: block; }
+#plc-sub { font-size: 0.75rem; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plc-bar { padding: 0 12px 8px; flex: none; }
+#plc-tools { display: flex; gap: 2px; padding: 0 10px 8px; overflow-x: auto; flex: none; scrollbar-width: none; }
+#plc-tools .pill-btn { margin-right: 6px; flex: none; }
+#plc[data-view="ladder"] #plc-tools button { touch-action: pan-x; }
+#plc-body { flex: 1; min-height: 0; overflow: auto; background: var(--solid); border-block: 0.5px solid var(--hairline); overscroll-behavior: contain; }
+#plc[data-view="states"] #plc-body { overflow: hidden; touch-action: none; }
+.plc-none { padding: 28px 24px; text-align: center; color: var(--ink-2); font-size: 0.875rem; line-height: 1.45; }
+.rung { display: flex; padding: 6px 8px 6px 0; border-bottom: 0.5px solid var(--hairline); }
+.rung.sel { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.rn { flex: none; width: 30px; align-self: stretch; font-size: 0.75rem; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.rung.sel .rn { color: var(--accent); }
+.rb { flex: 1; min-width: 0; }
+.rnote { font-size: 0.75rem; color: var(--ink-2); padding: 2px 4px 4px; line-height: 1.35; user-select: none; }
+.rs { overflow-x: auto; overflow-y: hidden; }
+.lad { display: block; }
+.lad, .chart { font: 500 12px/1 var(--font, system-ui), sans-serif; color: var(--ink); user-select: none; -webkit-user-select: none; }
+.lad path, .chart path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.lad text, .chart text { fill: currentColor; stroke: none; }
+.lad .k, .chart .k { font-weight: 700; }
+.lad .m, .chart .m { opacity: 0.75; }
+.lad .s, .chart .s { font-size: 10px; opacity: 0.55; }
+.lad .rail { stroke-width: 2.4; stroke: var(--power); }
+.lad .on { stroke: var(--power); stroke-width: 2.6; }
+.lad .c { stroke-width: 2.2; }
+.lad .c.on { stroke-width: 3.4; }
+.lad .box { fill: var(--fill); stroke: currentColor; stroke-width: 1.4; }
+.lad .hit { fill: transparent; }
+.lad .it { cursor: pointer; }
+.lad .it:hover > .hit { fill: var(--fill); }
+.lad .it.sel > .hit, .lad .or.sel > .hit { fill: color-mix(in srgb, var(--accent) 20%, transparent); stroke: var(--accent); stroke-width: 1.5; }
+.lad .bad > .hit { stroke: #ff3b30; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.lad .live { fill: var(--power); opacity: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.plc-mark { position: fixed; z-index: 60; width: 4px; height: 34px; margin: -17px 0 0 -2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.cw, .chart { width: 100%; height: 100%; display: block; }
+.chart { cursor: grab; }
+.chart .st, .chart .tr { cursor: pointer; }
+.chart .box { fill: var(--material-thick); fill: color-mix(in srgb, var(--ink) 5%, var(--solid)); stroke: currentColor; stroke-width: 1.6; }
+.chart .first { fill: none; stroke: currentColor; stroke-width: 1; opacity: 0.6; }
+.chart .st.on .box { fill: color-mix(in srgb, var(--power) 24%, var(--solid)); stroke: var(--power); stroke-width: 2.6; }
+.chart .st.sel .box { stroke: var(--accent); stroke-width: 2.6; }
+.chart .bad .box, .chart .bad .tag { stroke: #ff3b30; stroke-dasharray: 4 3; }
+.chart .grab { stroke: transparent; stroke-width: 18; }
+.chart .tag { fill: var(--solid); stroke: var(--hairline); }
+.chart .tr.sel .line { stroke: var(--accent); stroke-width: 2.4; }
+.chart .tr.sel .tag { stroke: var(--accent); stroke-width: 1.6; }
+.chart .hand { fill: var(--accent); stroke: var(--solid); stroke-width: 2.5; cursor: crosshair; }
+.chart .new { stroke: var(--accent); stroke-width: 2.4; stroke-dasharray: 6 5; pointer-events: none; }
+.names { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.nm { display: flex; gap: 6px; align-items: center; }
+.nm .field { min-width: 0; flex: 1.4; background: var(--fill); }
+.nm .field + .field { flex: 1; }
+.nm output { flex: none; width: 58px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--power); overflow: hidden; text-overflow: ellipsis; }
+#plc-props { flex: none; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 10px 12px 12px; max-height: 45%; overflow: auto; }
+#plc-props[hidden] { display: none; }
+#plc-props label { flex: 1 1 110px; min-width: 0; font-size: 0.75rem; color: var(--ink-2); }
+#plc-props label.wide { flex: 1 1 100%; }
+#plc-props label span { display: block; padding: 0 2px 4px; }
+#plc-props textarea.field { height: auto; padding: 8px 10px; resize: none; line-height: 1.4; }
+#plc-props p { flex: 1 1 100%; font-size: 0.75rem; line-height: 1.4; color: var(--ink-2); }
+#plc-props .err { color: #ff3b30; font-weight: 600; }
+
+/* what the phasor diagram shows (js/power.js) */
+.ph-pick { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 12px; }
+.ph-pick button { height: 28px; padding: 0 11px; border-radius: 14px; background: var(--fill); color: var(--ink-2); font-size: 0.75rem; font-weight: 500; }
+.ph-pick button[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--c); }

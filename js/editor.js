@@ -1707,7 +1707,7 @@ class Editor {
         ctx.stroke();
         continue;
       }
-      ctx.strokeStyle = selW ? C.accent : this.vcol(sim.V(nodeAt(at[0], at[1])));
+      ctx.strokeStyle = selW ? C.accent : pt?.sig ? SIG_COLOR[this.print || document.documentElement.dataset.theme !== 'dark' ? 'light' : 'dark'] : this.vcol(sim.V(nodeAt(at[0], at[1])));
       ctx.lineWidth = 0.1; ctx.stroke();
     }
 
@@ -2006,10 +2006,11 @@ class Editor {
       if (p.g) lines.push(['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => app.eyes.sim.S.code(g)))]);
       else if (app.fabric) lines.push(['Value', app.fabric.live ? (app.fabric.V(p.node) > 1 ? '1' : '0') : '—']);
       else if (p.lone) { const q = app.net.elements.find((e) => e.id === p.lone[0].id); lines.push(['Voltage', q?.st ? fmtSI(q.def.loneV(q, p.lone[1]), 'V') : '—']); }
+      else if (p.sig) lines.push(['Signal', fmtNum((app.shown || app).sim.V(p.node))]);
       else lines.push(['Node voltage', p.node === 0 ? '0 V (ground)' : fmtSI((app.shown || app).sim.V(p.node), 'V')]);
       if (h.kind === 'wire') {
         const e = app.net.edges.find((q) => q.w === h.wire);
-        if (e && !p.g && !app.shown && !app.fabric) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
+        if (e && !p.g && !p.sig && !app.shown && !app.fabric) lines.push(['Current', fmtSI(Math.abs(e.I), 'A')]);
       }
     } else if (h.kind === 'comp') {
       const el = app.shown ? app.shown.by.get((app.scopePrefix || '') + h.comp.id) : app.elOf(h.comp);

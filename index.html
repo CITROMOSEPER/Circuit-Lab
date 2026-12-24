@@ -41,10 +41,14 @@
 <script defer src="js/wifi.js"></script>
 <script defer src="js/fpga.js"></script>
 <script defer src="js/fabric.js"></script>
+<script defer src="js/signals.js"></script>
+<script defer src="js/plc.js"></script>
+<script defer src="js/power.js"></script>
 <script defer src="js/devices.js"></script>
 <script defer src="js/memedit.js"></script>
 <script defer src="js/analysis.js"></script>
 <script defer src="js/sweep.js"></script>
+<script defer src="js/control.js"></script>
 <script defer src="js/files.js"></script>
 <script defer src="js/sim.js"></script>
 <script defer src="js/route.js"></script>
@@ -55,6 +59,7 @@
 <script defer src="js/icons.js"></script>
 <script defer src="js/example-programs.js"></script>
 <script defer src="js/examples.js"></script>
+<script defer src="js/labexamples.js"></script>
 <script defer src="js/store.js"></script>
 <script defer src="js/io.js"></script>
 <script defer src="js/pdf.js"></script>
@@ -74,6 +79,7 @@
 <script defer src="js/kicad.js"></script>
 <script defer src="js/import.js"></script>
 <script defer src="js/code.js"></script>
+<script defer src="js/plcedit.js"></script>
 <script defer src="js/blocks.js"></script>
 <script defer src="js/pyblocks.js"></script>
 <script defer src="js/richtext.js"></script>
@@ -152,6 +158,20 @@
     <div id="cd-out" role="log"></div>
     <form id="cd-send" autocomplete="off" hidden><input class="field" id="cd-line" type="text" spellcheck="false" autocapitalize="off" placeholder="Send to the board" aria-label="Send to the board"><span id="cd-baud" data-l10n="off"></span><button class="pill-btn quiet" type="button" id="cd-stop" title="Stop the program (Ctrl C)" hidden>Stop</button><button class="pill-btn quiet" type="submit">Send</button></form>
   </div>
+</section>
+
+<!-- A PLC's program (js/plcedit.js): ladder, states and names, in a panel at the right -->
+<section class="glass" id="plc" aria-label="PLC program" tabindex="-1" hidden>
+  <header class="cd-head">
+    <div class="cd-title"><b id="plc-name" data-l10n="off"></b><span id="plc-sub"></span></div>
+    <button class="ibtn" id="plc-big" title="Full screen" aria-label="Full screen"><svg viewBox="0 0 24 24"><path class="in" d="M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5"/><path class="out" d="M20 10h-6V4M14 10l6.5-6.5M4 14h6v6M10 14l-6.5 6.5"/></svg></button>
+    <button class="ibtn" id="plc-close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </header>
+  <div class="plc-bar"><div class="seg" data-seg="plcview" role="radiogroup" aria-label="Show"><button data-value="ladder">Ladder</button><button data-value="states">States</button><button data-value="names">Names</button></div></div>
+  <div id="plc-tools" role="toolbar" aria-label="Add"></div>
+  <div id="plc-body"></div>
+  <div id="plc-props"></div>
+  <datalist id="plc-list"></datalist>
 </section>
 
 <!-- Nova (js/nova.js): the AI that knows this circuit, in a panel at the right -->
@@ -269,6 +289,7 @@
     <div id="scope-traces" class="chips"></div>
     <div class="flex"></div>
     <button class="dd" id="scope-tdiv" title="Time per division" aria-haspopup="listbox"></button>
+    <button class="ibtn sm" id="scope-spec" title="Spectrum — how much of each frequency is in the traces" aria-label="Spectrum" aria-pressed="false"></button>
     <button class="ibtn sm" id="scope-split" title="Separate channels — each trace in a band of its own" aria-pressed="false"></button>
     <button class="ibtn sm" id="scope-freeze" title="Freeze display"></button>
     <button class="ibtn sm" id="scope-clear" title="Clear"></button>

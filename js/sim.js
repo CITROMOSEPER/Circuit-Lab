@@ -246,7 +246,9 @@ function buildNetlist(root, scope0 = '') {
   const adj = list.map(() => []);
   for (const e of edges) { adj[e.a.i].push(e); adj[e.b.i].push(e); }
 
-  return { points: pts, list, edges, adj, elements, nodeCount: N, autoGround, gnode: Int32Array.from(gnode), biasNodes, widthErrors };
+  const net = { points: pts, list, edges, adj, elements, nodeCount: N, autoGround, gnode: Int32Array.from(gnode), biasNodes, widthErrors };
+  checkSignals(net);                                         // (which nets carry signals, and who drives them: js/signals.js)
+  return net;
 }
 
 /* ------------------------------------------------------------------ */
@@ -455,7 +457,7 @@ class Simulator {
 
   setNetlist(net) {
     for (const el of this.net?.elements || []) if (el.st) el.st.ti = el.ti;       // (a part keeps its currents through a change)
-    this.net = net;
+    this.net = net; net.sim = this;
     this.side = 0; this.turns = this.looks = 0;                 // (see falls)
     const nodeRows = net.nodeCount - 1;
     let rows = nodeRows;
@@ -505,8 +507,9 @@ class Simulator {
     const logic = (el) => el.def.digital || el.def.logicOuts?.length || el.def.stepwise;
     this.between = this.accepters.filter((el) => !logic(el));
     this.watch = [];
-    for (const el of net.elements) { const w = WATCH[el.type]; if (w) for (const get of Array.isArray(w) ? w : [w]) this.watch.push({ el, get, amps: AMPS.has(el.type) }); }
+    for (const el of net.elements) { const w = WATCH[el.type] || el.def.watch?.(el); if (w) for (const get of Array.isArray(w) ? w : [w]) this.watch.push({ el, get, amps: AMPS.has(el.type) }); }
     this.waves = net.elements.filter((el) => el.type === 'ac' || el.type === 'iac' || el.type === 'clock');
+    this.edged = net.elements.filter((el) => el.def.edge); this.swings = net.elements.filter((el) => el.def.fastest);       // (signal sources: js/signals.js)
     const nw = this.watch.length;
     this.w0 = new Float64Array(nw); this.w1 = new Float64Array(nw); this.w2 = new Float64Array(nw); this.wn = new Float64Array(nw); this.wtop = new Float64Array(nw);
     // Parts with a time of their own (a processor, a sensor's pulses): those that only wait first, then the
@@ -739,12 +742,14 @@ class Simulator {
       const ph = t * p.f + (p.phase || 0) / 360, base = Math.floor(ph);
       for (const a of at) next = Math.min(next, t + (base + a + (base + a > ph + 1e-9 ? 0 : 1) - ph) / p.f);
     }
+    if (this.care) for (const el of this.edged) next = Math.min(next, el.def.edge(el, t));
     return next;
   }
   /** At least how fine the parts have to be for the sine waves put in: 20 to a cycle (where that can be had). */
   waveFloor() {
     let f = 0;
     for (const el of this.waves) { const p = waveOf(el); if (p.amp && p.f > f) f = p.f; }
+    for (const el of this.swings) f = Math.max(f, el.def.fastest(el));
     const k = Math.ceil(Math.log2(20 * f * this.dt));
     return k > 0 && k <= FINEST ? k : 0;
   }

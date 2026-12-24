@@ -406,7 +406,7 @@ const CodeMixin = {
   /** The window, for a board. view: 'output' or 'serial'. */
   openCode(c, view) {
     this.closeMenus();
-    if (this.novaOpen) this.closeNova();
+    if (this.novaOpen) this.closeNova(); this.closePlc();
     const same = this.code.id === c.id;
     this.code.id = c.id;
     if (!same) Object.assign(this.code, { tab: modeOf(c) === 'blocks' ? -1 : 0, notes: [], done: null, log: '', marks: new Map(), views: {}, shown: null });

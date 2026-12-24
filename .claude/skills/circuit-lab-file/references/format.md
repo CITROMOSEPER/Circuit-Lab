@@ -28,6 +28,7 @@ on ground, both exactly on the pin. Then no wires are needed, and nothing can be
 - **Arduino**: `props.files`: `[{ "name": "main.ino", "text": "…" }]`. Without `prog` (the compiled program) it runs once the user presses Upload.
   With `dt` 1e-4, `speed` 167 and `rate` 1 it runs in real time. **FPGA** in Verilog: the same, with `.v` and `.pcf` files.
   **Raspberry Pi Pico** and **ESP32**: `main.py` and others; `prog` is the same files as JSON text, `[["main.py", "…"], …]`.
+- **PLC**: `props.prog` is its program as JSON text: `{"tags": {…}, "rungs": […], "steps": […], "trans": […]}`, as under `ladder` in SKILL.md.
 - **Sheet**: type `subsheet`, `props.title`, and `sheet`: `{ "w": 8, "h": 6, "pins": [{ "id": "p1", "name": "IN", "kind": "input", "side": "l", "pos": 2 }],
   "board": { "kind": "infinite" }, "components": […], "wires": […], "pictures": [] }`. Its pins are one step outside the block (whose corner is x, y): on the left at (−1, pos), on
   the right at (w + 1, pos). Inside, each has a part `{ "type": "sheetpin", "props": { "pin": "p1", "name": "IN", "kind": "input" } }`, joined at its x, y.

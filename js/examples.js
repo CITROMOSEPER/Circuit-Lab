@@ -593,7 +593,7 @@ const EXAMPLES = [
   {
     name: 'Phasors of a series circuit', group: 'Simulation types',
     desc: 'AC phasors: amplitude and angle at one frequency. At 1.59 kHz the coil and the capacitor cancel out: try it in the bar.',
-    analysis: { mode: 'phasor', f: 1000 },
+    analysis: { mode: 'phasor', f: 1000, phChain: true },
     build() {
       const b = builder();
       b.c('ac', 0, 0, { amp: 5, f: 1000 }); b.r(9, -7, 100); b.c('inductor', 21, -7, { l: 10e-3 }); b.cap(34, 0, 1e-6, 1); b.gnd(0, 6);

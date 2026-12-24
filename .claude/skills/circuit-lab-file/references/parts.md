@@ -73,6 +73,12 @@ Fixed voltage with respect to ground.
 - box: -0.6 -1.8 0.6 0
 - values: `v` Voltage [V] = 5
 
+### `solar` Solar Panel
+A panel of solar cells, from its data sheet: the current depends on the light, the voltage hardly. Its power has a peak at one voltage.
+- pins: 1@0,-2  2@0,2
+- box: -1.7 -2 1.7 2
+- values: `g` Light [W/m²] = 1k; `voc` Open-circuit voltage [V] = 22; `isc` Short-circuit current [A] = 5.5; `temp` Cell temperature [°C] = 25
+
 ### `ac` Function Generator
 Sine, square, triangle, sawtooth or pulse voltage source.
 - pins: +@0,-2  -@0,2
@@ -324,6 +330,94 @@ A slower clock made from the board’s 12 MHz: wire CLK to its input and set the
 - box: -3 -1.1 3 1.1
 - values: `f` Frequency [Hz] = 1
 
+## Three-phase
+
+### `src3` Three-Phase Source
+Three sine voltages a third of a cycle apart, star-connected, behind a small impedance. The voltage is between two lines, RMS.
+- pins: L1@4,-3  L2@4,-1  L3@4,1  N@4,3
+- box: -3 -4 4 4
+- values: `v` Line voltage (RMS) [V] = 400; `f` Frequency [Hz] = 50; `phase` Phase [°] = 0; `r` Resistance [Ω] = 20m; `l` Inductance [H] = 100µ
+
+### `sm3` Synchronous Generator
+A generator turned by a turbine, with a governor. Alone it sets the frequency; on a grid it keeps step, and its load angle grows with its power.
+- pins: L1@4,-3  L2@4,-1  L3@4,1  N@4,3
+- box: -3 -4 4 4
+- values: `s` Rated power [VA] = 50k; `v` Line voltage (RMS) [V] = 400; `f` Frequency [Hz] = 50; `pm` Turbine power [W] = 30k; `ex` Excitation (%) = 110; `x` Synchronous reactance (%) = 60; `h` Inertia constant [s] = 1; `droop` Governor’s droop (%, 0: none) = 4; `d` Damping = 12
+
+### `line3` Power Line
+Three wires of a line or a cable, by its length: resistance and inductance of each wire.
+- pins: L1in@-4,-3  L2in@-4,-1  L3in@-4,1  L1out@4,-3  L2out@4,-1  L3out@4,1
+- box: -4 -4 4 2
+- values: `km` Length (km) = 1; `r` Resistance per km [Ω] = 300m; `l` Inductance per km [H] = 1m
+
+### `xfmr3` Three-Phase Transformer
+A three-phase transformer from its nameplate: power, voltages, connection, and the short-circuit voltage.
+- pins: 1U@-4,-3  1V@-4,-1  1W@-4,1  2U@4,-3  2V@4,-1  2W@4,1  2N@4,3
+- box: -4 -4 4 4
+- values: `group` Connection: Dy11 / Yy0 / Yd11 / Dd0 = Dy11; `s` Rated power [VA] = 100k; `v1` First side, between lines [V] = 10k; `v2` Second side, between lines [V] = 400; `uk` Short-circuit voltage (%) = 4; `pk` Copper loss (%) = 1.5; `i0` No-load current (%) = 1; `f` Frequency [Hz] = 50
+
+### `load3` Three-Phase Load
+Three equal impedances in star or in delta, from their power and power factor at the rated voltage.
+- pins: L1@-4,-3  L2@-4,-1  L3@-4,1  N@-4,3
+- box: -4 -4 3 4
+- values: `conn` Connection: Star / Delta = Star; `p` Power [W] = 10k; `pf` Power factor = 800m; `v` Line voltage (RMS) [V] = 400; `f` Frequency [Hz] = 50
+
+### `im3` Induction Motor
+A squirrel-cage motor from its nameplate, with its start: the inrush current, the torque, and the slip. Swap two of its wires and it turns the other way.
+- pins: U@-4,-3  V@-4,-1  W@-4,1
+- box: -4 -4 4 2
+- values: `p` Rated power [W] = 4k; `v` Line voltage (RMS) [V] = 400; `f` Frequency [Hz] = 50; `pairs` Pole pairs = 2; `n` Rated speed (rpm) = 1.44k; `j` Inertia [kg·m²] = 30m; `kind` Kind of load: Constant torque / Fan or pump = Fan or pump; `load` Load, of its rated torque = 1
+
+### `break3` Three-Pole Breaker
+Tap it to close or to open. It opens by itself at once on a short circuit, and after a while when overloaded; each pole breaks when its current passes zero.
+- pins: L1in@-4,-3  L2in@-4,-1  L3in@-4,1  L1out@4,-3  L2out@4,-1  L3out@4,1
+- box: -4 -4 4 2
+- values: `closed` Closed = true; `at` Closes after [s] = 0; `auto` Protection = true; `in` Rated current (RMS) [A] = 32; `mag` Trips at once from (× rated) = 8
+
+### `fault3` Fault
+A short circuit between phases or to ground, from a moment on, for as long as it is set to last.
+- pins: L1@-4,-3  L2@-4,-1  L3@-4,1
+- box: -4 -4 2 2
+- values: `kind` Kind of fault: Three phases / Two phases / One phase to ground / Two phases to ground / Three phases to ground = Three phases; `t` Begins at [s] = 100m; `len` Lasts (0: stays) [s] = 0; `r` Resistance [Ω] = 10m
+
+### `meter3` Power Meter
+Real, reactive and apparent power, power factor, and the RMS voltage and current of three lines, over whole cycles. With nothing on N it finds the middle of the three by itself.
+- pins: L1in@-4,-3  L2in@-4,-1  L3in@-4,1  L1out@4,-3  L2out@4,-1  L3out@4,1  N@-4,3
+- box: -4 -4 4 4
+- values: `f` Frequency [Hz] = 50
+
+## Automation
+
+### `plc` PLC
+A programmable controller with 8 inputs and 8 outputs at 24 V, two analog inputs and an output (0 to 10 V). Double-tap it to write its program as ladder rungs or states.
+- pins: +24V@-11,-6  M@-9,-6  I0.0@-7,-6  I0.1@-5,-6  I0.2@-3,-6  I0.3@-1,-6  I0.4@1,-6  I0.5@3,-6  I0.6@5,-6  I0.7@7,-6  AI0@9,-6  AI1@11,-6  Q0.0@-9,6  Q0.1@-7,6  Q0.2@-5,6  Q0.3@-3,6  Q0.4@-1,6  Q0.5@1,6  Q0.6@3,6  Q0.7@5,6  AQ0@7,6  M@9,6
+- box: -13 -6 13 6
+- values: `scan` Scan time [s] = 10m
+
+### `m_tank` Tank
+A water tank with a pump that fills it and a valve that empties it, two float switches and a level sensor. It holds 100 litres.
+- pins: PUMP@-10,-2  VALVE@-10,0  LOW@10,-2  HIGH@10,0  LEVEL@10,2
+- box: -10 -7 10 7
+- values: `level` Signals: 24 / 5 = 24; `fill` Pump [L/s] = 12; `drain` Valve [L/s] = 8; `use` Always used [L/s] = 0; `v0` At the start [L] = 20
+
+### `m_belt` Conveyor
+Boxes come in at the left, some of metal. A light barrier and a metal sensor sit in front of a pusher, which takes a box off the belt into the bin.
+- pins: BELT@-14,-2  PUSH@-14,0  EYE@14,-2  METAL@14,0  END@14,2
+- box: -14 -5 14 6
+- values: `level` Signals: 24 / 5 = 24; `v` Belt speed [m/s] = 500m; `every` A box every [s] = 2.5; `share` Of metal = 400m
+
+### `m_lift` Lift
+A lift between three floors: a switch at each floor, a call button at each (tap it), a motor each way and a door that opens while OPEN is on.
+- pins: UP@-9,-6  DOWN@-9,-4  OPEN@-9,-2  F1@9,-6  F2@9,-4  F3@9,-2  B1@9,0  B2@9,2  B3@9,4  CLOSED@9,6
+- box: -9 -9 9 9
+- values: `level` Signals: 24 / 5 = 24; `v` Speed [floors/s] = 500m
+
+### `m_cross` Crossing
+A crossing with two sets of traffic lights: 1 for the main road (across), 2 for the side road. CAR is on while somebody waits in the side road; WALK while its button is pressed (tap it).
+- pins: R1@-12,-6  Y1@-12,-4  G1@-12,-2  R2@-12,0  Y2@-12,2  G2@-12,4  CAR@12,-6  WALK@12,-4
+- box: -12 -9 12 9
+- values: `level` Signals: 24 / 5 = 24; `q1` Main road: a car every [s] = 1.6; `q2` Side road: a car every [s] = 5
+
 ## Modules
 
 ### `servo` Servo
@@ -411,6 +505,194 @@ MPU-6050 on I²C: acceleration, turning rate and temperature (Adafruit MPU6050).
 - pins: VCC@-3,4  GND@-1,4  SCL@1,4  SDA@3,4
 - box: -4 -4 4 4
 - values: `pitch` Tilt forward = 0; `roll` Tilt sideways = 0; `temp` Temperature = 25
+
+## Signals
+
+### `sigconst` Constant
+A number that stays the same: a setpoint, a bias. Its slider changes it while it runs.
+- pins: Out@3,0
+- box: -2 -1.2 3 1.3
+- values: `v` Value = 1
+
+### `sigstep` Step
+Jumps from one value to another at a moment you choose: the usual test of a control loop.
+- pins: Out@3,0
+- box: -2 -1.2 3 1.3
+- values: `t` Time of the step [s] = 100m; `a` Before = 0; `b` After = 1
+
+### `sigramp` Ramp
+Rises steadily from a moment on, up to a limit if you set one.
+- pins: Out@3,0
+- box: -2 -1.2 3 1.3
+- values: `t` From [s] = 100m; `k` Slope [1/s] = 1; `max` Stops at (0: never) = 0
+
+### `siggen` Signal Generator
+A sine, square, triangle, sawtooth or pulse, or a sweep of frequencies (a chirp).
+- pins: Out@3,0
+- box: -2 -1.2 3 1.3
+- values: `wave` Waveform: sine / square / triangle / sawtooth / pulse / chirp = sine; `amp` Amplitude = 1; `f` Frequency [Hz] = 1; `offset` Offset = 0; `phase` Phase [°] = 0; `duty` Duty cycle = 500m; `f2` Sweep up to [Hz] = 20; `T` Sweep time [s] = 10
+
+### `signoise` Noise
+Random numbers around 0, a new one every so often: what a real sensor adds.
+- pins: Out@3,0
+- box: -2 -1.2 3 1.3
+- values: `rms` RMS = 50m; `Ts` New one every [s] = 10m; `seed` Seed = 1
+
+### `sigsum` Sum
+Adds its inputs, or takes them away: choose each one’s sign. For an error, setpoint minus measurement.
+- pins: In1@-2,0  In2@0,2  Out@2,0
+- box: -1.1 -1.1 1.1 1.1
+- values: `s1` Left: + / − = +; `s2` Below: + / − = −; `s3` Above: + / − / none = none
+
+### `siggain` Gain
+Multiplies by a number.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.4 3 1.4
+- values: `k` Gain = 2
+
+### `sigmul` Product
+Multiplies two signals, or divides the first by the second.
+- pins: In1@-3,-1  In2@-3,1  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `op` Operation: multiply / divide = multiply
+
+### `sigfn` Function
+A function of its input: absolute value, square, root, sine (in radians) and others.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `fn` Function: abs / square / sqrt / sin / cos / exp / ln / reciprocal / sign = abs
+
+### `sigint` Integrator
+Adds up its input over time, from where it starts, within limits if you set them.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `k` Gain [1/s] = 1; `y0` Starts at = 0; `lim` Limited = false; `lo` Lower limit = -1; `hi` Upper limit = 1
+
+### `sigder` Derivative
+How fast its input changes, smoothed over a short time (a pure derivative would only show noise).
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `k` Gain [s] = 1; `T` Smoothed over [s] = 10m
+
+### `siglag` First-Order Lag
+Follows its input with a delay: after one time constant it is 63 % of the way there. A heater, a tank, an RC filter.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `k` Gain = 1; `T` Time constant [s] = 500m
+
+### `sigosc` Second-Order System
+A mass on a spring, an RLC circuit: how fast it swings, and how damped it is (below 1 it overshoots).
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `k` Gain = 1; `wn` Natural frequency [rad/s] = 5; `z` Damping ratio = 300m
+
+### `sigtf` Transfer Function
+Any transfer function: write the coefficients from the highest power of s down, like 1, 3, 2 for s² + 3s + 2.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `num` Numerator = 1; `den` Denominator = 1, 1, 1
+
+### `sigfilter` Filter
+A second-order filter: low-pass, high-pass, band-pass or notch. A Q of 0.707 is the flattest (Butterworth).
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `kind` Kind: low-pass / high-pass / band-pass / notch = low-pass; `f` Frequency [Hz] = 10; `q` Q = 707m
+
+### `sigpid` PID Controller
+Drives an error to zero: in proportion to it, to its sum over time and to how fast it changes. Set a gain to 0 to leave that part out.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `kp` Kp = 2; `ki` Ki [1/s] = 1; `kd` Kd [s] = 0; `N` Derivative filter [rad/s] = 100; `lim` Output limited = false; `lo` Lower limit = 0; `hi` Upper limit = 10
+
+### `sigdelay` Delay
+What comes in goes out unchanged, a set time later: a conveyor, a long pipe, a slow network.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `T` Delay [s] = 200m
+
+### `sigsat` Saturation
+Passes its input on, but never above or below its limits: what every real actuator does.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `lo` Lower limit = -1; `hi` Upper limit = 1
+
+### `sigdead` Dead Zone
+Nothing comes out until the input is large enough: friction, play in a gear.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `w` Half its width = 200m
+
+### `sigrelay` On-Off Relay
+On above one value, off below another, and in between it stays as it is: a thermostat.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `on` On above = 100m; `off` Off below = -100m; `y1` Output when on = 1; `y0` Output when off = 0
+
+### `sigquant` Quantizer
+Rounds to whole steps: what a converter with few bits does.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `q` Step = 100m
+
+### `sigrate` Rate Limiter
+Follows its input, but no faster than a set rate: a valve that takes its time.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `up` Rises at most [1/s] = 1; `down` Falls at most [1/s] = 1
+
+### `sigswitch` Signal Switch
+Passes A on while Select is at or above the threshold, otherwise B.
+- pins: A@-3,-1  Select@-3,0  B@-3,1  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `th` Threshold = 500m
+
+### `sigzoh` Sampler (Hold)
+Looks at its input at regular moments and holds what it saw until the next: how a computer sees the world.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `Ts` Sample time [s] = 100m
+
+### `sigdtf` Discrete Transfer Function
+A digital filter or controller: coefficients from the highest power of z down, worked out once every sample time.
+- pins: In@-3,0  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `num` Numerator = 0.2, 0; `den` Denominator = 1, -0.8; `Ts` Sample time [s] = 100m
+
+### `v2s` Voltage to Signal
+Measures the voltage between its two terminals and gives it as a number. It takes no current.
+- pins: +@-3,-1  -@-3,1  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `k` Gain [1/V] = 1; `b` Offset = 0
+
+### `i2s` Current to Signal
+Measures the current through it, from + to −, and gives it as a number. It is a wire to the circuit.
+- pins: +@-3,-1  -@-3,1  Out@3,0
+- box: -3 -1.2 3 1.3
+- values: `k` Gain [1/A] = 1; `b` Offset = 0
+
+### `s2v` Signal to Voltage
+A voltage source set by a signal: the way from a controller out into the circuit.
+- pins: In@-3,0  +@3,-1  -@3,1
+- box: -3 -1.2 3 1.3
+- values: `k` Gain [V] = 1; `r` Output resistance [Ω] = 0
+
+### `s2i` Signal to Current
+A current source set by a signal: it flows out of + and back into −.
+- pins: In@-3,0  +@3,-1  -@3,1
+- box: -3 -1.2 3 1.3
+- values: `k` Gain [A] = 1
+
+### `encmotor` Motor with Encoder
+A DC motor that gives its speed (rad/s) and its angle (rad) as signals, and takes a load torque (N·m) as one.
+- pins: +@-4,-1  -@-4,1  Loadtorque@0,3  Speed@4,-1  Angle@4,1
+- box: -4 -2 4 3
+- values: `r` Winding resistance [Ω] = 1; `l` Winding inductance [H] = 500µ; `k` Motor constant [V·s/rad] = 50m; `j` Rotor inertia [kg·m²] = 100µ; `b` Friction [N·m·s] = 100µ
+
+### `sigmeter` Signal Display
+Shows a signal’s number.
+- pins: In@-3,0
+- box: -3 -1 2.6 1
+- values: `unit` Unit
 
 ## Mixed-signal
 

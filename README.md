@@ -21,7 +21,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   circuits: SPICE netlists (`.cir`, `.net`…), LTspice schematics (`.asc`) and KiCad schematics (`.kicad_sch`, with their sheets) and
   netlists. A schematic keeps its drawing, and its connections are checked against the file's. What Circuit Lab has nothing like is left
   out, and a window lists it.
-- **Over 110 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
+- **Over 150 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
   - *Basics*: resistor, potentiometer, capacitor, inductor, transformers, lamp, ground.
   - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
     controlled sources, and a sound file that plays into the circuit. *Switches*: switch, push buttons, changeover, relay.
@@ -108,9 +108,19 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   hundred, with events, lists, sensors and displays, and blocks that take code), and an FPGA by drawing its
   inside as a schematic of gates, flip-flops, counters, memories and sheets, whose wires show their values while it runs.
   Both show the code made from them, and can be converted to it for good.
+- **Signals and control**: blocks that carry numbers on one-way wires, in the same circuit as the electronics and solved together with it: sources,
+  sums, gains, integrators, transfer functions, filters, PID with limits and anti-windup, delays, limiters, samplers and digital transfer
+  functions, with converters to and from voltages and currents, and a motor with an encoder. **Loop analysis** cuts any loop, of blocks or of
+  electronics, and shows its step response, Bode plot with margins, Nyquist curve, root locus and poles; the oscilloscope has a spectrum.
+- **PLC**: a controller with 24 V and analog inputs and outputs, programmed in **ladder** (contacts, coils, timers, counters, comparisons,
+  calculations) and as a **chart of states**, side by side, lit up where there is power while it runs. Machines to run with it: a tank, a conveyor
+  that sorts boxes, a lift and a crossing with traffic lights. (Microcontrollers can run them too.)
+- **Three-phase power**: source, synchronous generator with a governor, line, transformer (Dy11, Yy0, Yd11, Dd0), load in star or delta, induction
+  motor from its nameplate, breaker that trips, faults, power meter, solar panel; and a **phasor diagram**, from the middle or tip to tail, with
+  real and reactive power.
 - **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
   light, temperature, soil moisture, accelerometer, Bluetooth module, and a Wi-Fi module (ESP-01 with AT commands) that puts an Arduino on the app's network. What a sensor senses is set in the side panel.
-- **Examples**: 92 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
+- **Examples**: 123 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).
@@ -184,13 +194,17 @@ To use them:
 | `js/instruments.js` | Bench instruments: multimeter, oscilloscope, waveform generator, and their front panels |
 | `js/analysis.js` | The analyses besides time domain: DC operating point, AC phasors, DC sweep, AC sweep, and what they show |
 | `js/sweep.js` | Parameter sweep and Monte Carlo: the analyses run again and again, tolerances, statistics |
+| `js/control.js` | Loop analysis: a circuit as equations of state, its loop cut open, margins, Nyquist, root locus, poles and step response |
+| `js/signals.js` | Signals: the blocks, their one-way wires, and the converters to and from the circuit |
+| `js/plc.js`, `js/plcedit.js` | The PLC with its language and the machines it runs; its window, with ladder, states and names |
+| `js/power.js` | Three-phase power, the solar panel, and the phasor diagram |
 | `js/lang.js`, `js/lang-data.js` | The interface's languages: translates what the page shows, by its English text |
 | `js/app.js` | Bars, dock, parameters, menus and windows, per-object undo, files, import / export, sharing |
 | `js/io.js` | Export writers (raster, BMP, vector SVG and PDF via a recording canvas), picture import, embedded circuits |
 | `js/store.js` | Autosave in the browser |
 | `js/share.js`, `js/live.js` | Share links; live boards (versioned objects synced between browsers) |
 | `js/gallery.js`, `js/sync.js`, `js/p2p.js`, `js/qr.js`, `js/pdf.js`, `js/i18n.js` | From Whiteboard: gallery and stickers, cloud sync, WebRTC rooms, QR codes, reading PDFs (pdf.js, Apache 2.0, in `js/vendor/pdfjs/`), its strings |
-| `js/examples.js` | Built-in example circuits |
+| `js/examples.js`, `js/labexamples.js` | Built-in example circuits; those on control, PLCs and power |
 | `js/sheets.js` | Hierarchical sheets: the block, its pins, opening and leaving sheets |
 | `js/parts.js` | Custom parts: the `.crctlbpart` format (`PART_SPEC`), its formula language, the library |
 | `js/partbench.js` | A custom part on a bench of its own: what is on its pins, and its tests |

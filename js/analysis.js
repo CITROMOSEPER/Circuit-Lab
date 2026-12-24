@@ -36,7 +36,7 @@ const ANALYSIS_ICONS = {
   ac: '<svg viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M6 7h6c3 0 4 3 7 9"/></svg>',
 };
 ANALYSIS_ICONS.phasor = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 12l5-5M13.6 6.8H17v3.4M12 12H7.5"/></svg>';
-const ANALOG = new Set(['Basics', 'Sources', 'Switches', 'Semiconductors', 'Outputs', 'Mixed-signal']);      // (parts whose currents are shown)
+const ANALOG = new Set(['Basics', 'Sources', 'Switches', 'Semiconductors', 'Outputs', 'Mixed-signal', 'Three-phase']);      // (parts whose currents are shown)
 const ON_BOARD = (mode) => mode === 'op' || mode === 'phasor';      // (its results are shown on the circuit)
 const SWEEP_KEYS = { dc: 'v', rail: 'v', isrc: 'i', ac: 'offset', iac: 'offset' };
 const IS_CURRENT = (e) => e.type === 'isrc' || e.type === 'iac';
@@ -144,15 +144,18 @@ const Analysis = {
       for (const el of only ? [only] : net.elements) el.def.acStamp?.(el, sc, sl);
       return { Cm, Lm };
     };
-    return { n, A0, stampAll, reactive, ...reactive() };
+    /* What is neither: the parts that say themselves what they add at a frequency (acAt: js/signals.js), as [row, column, real, imaginary]. */
+    const own = net.elements.filter((el) => el.def.acAt), at = (w) => { const X = []; for (const el of own) el.def.acAt(el, w, (i, j, re, im) => X.push([i, j, re, im])); return X; };
+    return { n, A0, stampAll, reactive, at, ...reactive() };
   },
   /** Solve (A0 + jωC − j/ω·L)·x = er + j·ei, as a real system of twice the size: [real parts…, imaginary…], or null. */
-  solveAt(n, A0, Cm, Lm, w, er, ei) {
+  solveAt(n, A0, Cm, Lm, w, er, ei, X = []) {
     const N2 = 2 * n, M2 = new Float64Array(N2 * N2), rhs = new Float64Array(N2);
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const ar = A0[i * n + j], ai = w * Cm[i * n + j] - Lm[i * n + j] / w;
       M2[i * N2 + j] = ar; M2[i * N2 + j + n] = -ai; M2[(i + n) * N2 + j] = ai; M2[(i + n) * N2 + j + n] = ar;
     }
+    for (const [i, j, re, im] of X) { M2[i * N2 + j] += re; M2[i * N2 + j + n] -= im; M2[(i + n) * N2 + j] += im; M2[(i + n) * N2 + j + n] += re; }
     for (let i = 0; i < n; i++) { rhs[i] = er[i]; rhs[i + n] = ei[i]; }
     return solve(M2, rhs, N2) ? rhs : null;
   },
@@ -168,13 +171,14 @@ const Analysis = {
       res.amps = (el, k) => (Number.isFinite(el.ti?.[k]) ? [el.ti[k], 0] : null);
       return res;
     }
-    const gens = sim.net.elements.filter((e) => e.def.acSource);
+    const gens = sim.net.elements.filter((e) => e.def.acSource || e.def.phasors);
     if (!gens.length) return { mode, error: 'There is no AC source: put down a function generator or a waveform generator.' };
-    const own = gens.map((e) => (e.type === 'ac' || e.type === 'iac' ? +e.c.props.f : e.type === 'awg' ? num(e.c.props.f1, 1000) : 0)).find((f) => f > 0) || 1000;
+    const own = gens.map((e) => (e.type === 'ac' || e.type === 'iac' ? +e.c.props.f : e.type === 'awg' ? num(e.c.props.f1, 1000) : e.def.freq?.(e) || 0)).find((f) => f > 0) || 1000;
     const f = res.f = freq > 0 ? freq : own, w = 2 * Math.PI * f, S = sim.S;
     const L = this.linear(sim), { n } = L, er = new Float64Array(n), ei = new Float64Array(n), exOf = new Map();
     for (const el of gens) {                                        // each generator, at its own amplitude and phase
       const p = el.c.props, r1 = new Float64Array(n), i1 = new Float64Array(n);
+      if (el.def.phasors) { el.def.inject(el, w, (i, re, im) => { r1[i] += re; i1[i] += im; }); exOf.set(el, [r1, i1]); for (let i = 0; i < n; i++) { er[i] += r1[i]; ei[i] += i1[i]; } continue; }      // (one that knows its own phasors: js/power.js)
       const outs = el.type === 'awg' ? [1, 2].map((k) => ({ ch: k, amp: p[`out${k}`] && p[`w${k}`] !== 'dc' ? (num(p[`a${k}`], 2) / 2) * (p[`ld${k}`] === '50' && num(p[`z${k}`], 50) === 50 ? 2 : 1) : 0, ph: num(p[`ph${k}`], 0) })) : [{ amp: +p.amp || 0, ph: +p.phase || 0 }];
       const b0 = L.stampAll(0, el);
       for (const o of outs) {
@@ -186,7 +190,7 @@ const Analysis = {
       exOf.set(el, [r1, i1]);
       for (let i = 0; i < n; i++) { er[i] += r1[i]; ei[i] += i1[i]; }
     }
-    const x = this.solveAt(n, L.A0, L.Cm, L.Lm, w, er, ei);
+    const x = this.solveAt(n, L.A0, L.Cm, L.Lm, w, er, ei, L.at(w));
     if (!x) { S.mode = 'dc'; S.acx = 0; return { mode, error: 'The circuit can’t be solved at this frequency.' }; }
     res.volts = (k) => (k > 0 ? [x[k - 1], x[n + k - 1]] : [0, 0]);
     // What flows into a part: what it alone adds to its nodes' equations.
@@ -195,6 +199,7 @@ const Analysis = {
       const ks = el.n.map((q, k) => k).filter((k) => el.n[k] > 0 && el.n.filter((q) => q === el.n[k]).length === 1);
       if (!ks.length) continue;
       L.stampAll(0, el);
+      const own = []; el.def.acAt?.(el, w, (i, j, re, im) => own.push([i, j, re, im]));
       const { Cm, Lm } = L.reactive(el), ex = exOf.get(el), out = el.n.map(() => null);
       for (const k of ks) {
         const i = el.n[k] - 1;
@@ -203,6 +208,7 @@ const Analysis = {
           const gr = sim.A[i * n + j], gi = w * Cm[i * n + j] - Lm[i * n + j] / w;
           if (gr || gi) { a += gr * x[j] - gi * x[n + j]; c += gr * x[n + j] + gi * x[j]; }
         }
+        for (const [q, j, re, im] of own) if (q === i) { a += re * x[j] - im * x[n + j]; c += re * x[n + j] + im * x[j]; }
         out[k] = [a - (ex ? ex[0][i] : 0), c - (ex ? ex[1][i] : 0)];
       }
       if (out.length === 2 && el.n[0] !== el.n[1]) { if (!out[0]) out[0] = out[1].map((v) => -v); if (!out[1]) out[1] = out[0].map((v) => -v); }
@@ -225,7 +231,7 @@ const Analysis = {
     const net = sim.net;
     if (!net.elements.some((e) => e.def.acSource)) return { error: 'There is no AC source: put down a function generator or a waveform generator. Each one is a 1 V source for this sweep.' };
     if (!probes.length) return { error: 'No voltage probes yet. Select a part or a wire and choose Scope voltage: those are what the sweep plots.' };
-    const { n, A0, Cm, Lm, stampAll } = this.linear(sim), b0 = stampAll(0);
+    const { n, A0, Cm, Lm, stampAll, at } = this.linear(sim), b0 = stampAll(0);
     const ex = stampAll(1).map((v, i) => v - b0[i]);
     sim.S.mode = 'dc'; sim.S.acx = 0;
     const f0 = Math.max(1e-3, num(cfg.f0, 10)), f1 = Math.max(f0 * 1.001, num(cfg.f1, 1e6)), ppd = clamp(Math.round(num(cfg.ppd, 20)), 2, 200);
@@ -236,7 +242,7 @@ const Analysis = {
     for (let q = 0; q < N; q++) {
       const f = f0 * Math.pow(f1 / f0, q / (N - 1)), w = 2 * Math.PI * f;
       freqs.push(f);
-      const rhs = this.solveAt(n, A0, Cm, Lm, w, ex, none);
+      const rhs = this.solveAt(n, A0, Cm, Lm, w, ex, none, at(w));
       if (!rhs) { probes.forEach((_, k) => { mags[k].push(NaN); phs[k].push(NaN); }); continue; }
       const Sr = { V: (k) => (k > 0 ? rhs[k - 1] : 0), I: (r) => rhs[r] }, Si = { V: (k) => (k > 0 ? rhs[n + k - 1] : 0), I: (r) => rhs[n + r] };
       probes.forEach((p, k) => {
@@ -472,7 +478,7 @@ class AnalysisPanel extends InstrPanel {
     csv.title = 'Copy the results as comma-separated values';
     this.tools.append(again, csv);
     const g = this.group(this.body);
-    if (MANY(this.mode)) SweepPanel.controls(this, g);
+    if (MANY(this.mode)) panelOf(this.mode).controls(this, g);
     else if (this.mode === 'op') {
       this.note(g, 'Capacitors open, inductors shorted, every source at its DC value (a function generator at its offset).');
     } else if (this.mode === 'phasor') {
@@ -500,7 +506,7 @@ class AnalysisPanel extends InstrPanel {
     this.showResult();
   }
   run(again) {
-    if (MANY(this.mode)) { this.net = this.app.net; SweepPanel.run(this, again); return; }
+    if (MANY(this.mode)) { this.net = this.app.net; panelOf(this.mode).run(this, again); return; }
     this.job = null;
     const t0 = performance.now();
     let res;
@@ -520,10 +526,11 @@ class AnalysisPanel extends InstrPanel {
       const rows = [];
       if (el.n.length === 2) { const a = r.volts(el.n[0]), b = r.volts(el.n[1]); rows.push(row('Voltage', [a[0] - b[0], a[1] - b[1]], 'V')); if (el.ph[0]) rows.push(row('Current', el.def.cat === 'Sources' ? el.ph[0].map((x) => -x) : el.ph[0], 'A')); const z = impedanceOf(r, el); if (z) rows.push(row('Impedance', z, 'Ω')); }      // (a source's: what it gives, as on the circuit)
       else el.ph.forEach((z, k) => { if (z) rows.push(row(termName(el.c, k) || String(k + 1), z, 'A')); });
+      const pw = PhasorDiagram.power(r, el); if (pw && Math.hypot(...pw) > 1e-12) { rows.push(['Real power', fmtSI(Math.abs(pw[0]) < 1e-9 * Math.hypot(...pw) ? 0 : pw[0], 'W')], ['Reactive power', fmtSI(Math.abs(pw[1]) < 1e-9 * Math.hypot(...pw) ? 0 : pw[1], 'var')]); if (!el.def.through) rows.push(['Power factor', (Math.abs(pw[0]) / Math.hypot(...pw)).toFixed(3)]); }
       const path = el.scope ? sheetPathName(app, el.scope) : '';
       if (rows.length) parts.push({ name: (el.c.name || el.def.name) + (path ? `  ·  ${path}` : ''), type: el.type, rows });
     }
-    return { parts, probes: [], f: r.f };
+    return { parts, probes: [], f: r.f, vec: PhasorDiagram.list(app, r) };
   }
   showResult() {
     const r = this.result, out = this.out;
@@ -532,8 +539,9 @@ class AnalysisPanel extends InstrPanel {
     this.cv = null;
     if (!r || r.mode !== this.mode) return;
     if (r.error) { const p = document.createElement('p'); p.className = 'an-msg'; p.textContent = r.error; out.appendChild(p); return; }
-    if (MANY(this.mode)) { SweepPanel.show(this, out); return; }
+    if (MANY(this.mode)) { panelOf(this.mode).show(this, out); return; }
     if (ON_BOARD(this.mode)) {
+      if (this.mode === 'phasor') PhasorDiagram.show(this, out);
       if (r.probes.length) {
         const g = this.group(out, 'Probes');
         for (const p of r.probes) {
@@ -570,14 +578,15 @@ class AnalysisPanel extends InstrPanel {
   draw() {
     const r = this.result;
     if (!this.cv || !r || r.error || r.mode !== this.mode) return;
-    if (MANY(this.mode)) { SweepPanel.draw(this); return; }
+    if (MANY(this.mode)) { panelOf(this.mode).draw(this); return; }
+    if (this.mode === 'phasor') { PhasorDiagram.draw(this); return; }
     const f = this.fit(this.cv);
     if (!f) return;
     const { ctx, W, H } = f, ink2 = this.css('--ink-2'), grid = this.css('--scope-grid');
     ctx.font = `500 10.5px ${FONT}`;
     if (this.mode === 'dc') {
       const vs = r.series.filter((s) => s.kind === 'v'), is = r.series.filter((s) => s.kind === 'i');
-      plotXY(ctx, { x: 52, y: 8, w: W - 104, h: H - 30 }, { xs: r.xs, xUnit: r.src.unit, left: vs, leftUnit: 'V', right: is, rightUnit: 'A', grid, ink: ink2, hover: this.hoverAt, tip: this.css('--tip'), tipInk: this.css('--tip-ink'), xLabel: r.src.label });
+      plotXY(ctx, { x: 52, y: 8, w: W - 104, h: H - 30 }, { xs: r.xs, xUnit: r.src.unit, left: vs, leftUnit: vs.every((s) => this.app.scope.isSignal(s)) ? '' : 'V', right: is, rightUnit: 'A', grid, ink: ink2, hover: this.hoverAt, tip: this.css('--tip'), tipInk: this.css('--tip-ink'), xLabel: r.src.label });
     } else {
       const top = { x: 52, y: 8, w: W - 70, h: (H - 46) * 0.55 }, bot = { x: 52, y: top.y + top.h + 18, w: W - 70, h: (H - 46) * 0.45 };
       plotXY(ctx, top, { xs: r.freqs, log: true, xUnit: 'Hz', left: r.series.map((s) => ({ ...s, y: s.mag })), leftUnit: 'dB', grid, ink: ink2, hover: this.hoverAt, tip: this.css('--tip'), tipInk: this.css('--tip-ink'), noXLabels: true, dbAxis: true });
@@ -588,7 +597,7 @@ class AnalysisPanel extends InstrPanel {
     const r = this.result;
     if (!r || r.error) return;
     let rows;
-    if (MANY(this.mode)) { rows = SweepPanel.csv(r); if (!rows) return; }
+    if (MANY(this.mode)) { rows = panelOf(this.mode).csv(r); if (!rows) return; }
     else if (ON_BOARD(this.mode)) rows = [['Part', 'Quantity', 'Value', ...(this.mode === 'phasor' ? ['Complex form'] : [])], ...r.probes.map((p) => ['Probe', p.label, p.value]), ...r.parts.flatMap((p) => p.rows.map((q) => [p.name, ...q]))];
     else if (this.mode === 'dc') rows = [[r.src.label, ...r.series.map((s) => s.label)], ...r.xs.map((x, i) => [x, ...r.series.map((s) => s.y[i])])];
     else rows = [['Frequency (Hz)', ...r.series.flatMap((s) => [`${s.label} (dB)`, `${s.label} (°)`])], ...r.freqs.map((x, i) => [x, ...r.series.flatMap((s) => [s.mag[i], s.ph[i]])])];
@@ -600,6 +609,7 @@ class AnalysisPanel extends InstrPanel {
 /* A plot of series against x (linear or logarithmic), with a left and an optional right axis, and
    a readout where the pointer is. */
 function plotXY(ctx, R, o) {
+  const fmtSI = (v, unit, d) => (unit === '' ? fmtNum(v, d) : unit === 'rad/s' ? `${fmtNum(v, d)} rad/s` : window.fmtSI(v, unit, d));      // (a signal's number has no unit)
   const xs = o.xs, n = xs.length;
   if (!n) return;
   const lx = o.log ? (v) => Math.log10(v) : (v) => v;

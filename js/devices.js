@@ -1201,14 +1201,17 @@ def('ohmmeter', {
    within one from the simplest and commonest on. TYPES itself is put in this order. */
 const PART_ORDER = {
   Basics: ['ground', 'resistor', 'pot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp', 'insulator'],
-  Sources: ['dc', 'rail', 'ac', 'soundfile', 'isrc', 'iac', 'vcvs', 'vccs', 'ccvs', 'cccs'],
+  Sources: ['dc', 'rail', 'solar', 'ac', 'soundfile', 'isrc', 'iac', 'vcvs', 'vccs', 'ccvs', 'cccs'],
   Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
   Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'optocoupler', 'vactrol'],
   Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],
   Microcontrollers: ['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'],
   'Board pins': ['fpgain', 'fpgaout', 'clkdiv'],
+  'Three-phase': ['src3', 'sm3', 'line3', 'xfmr3', 'load3', 'im3', 'break3', 'fault3', 'meter3'],
+  Automation: ['plc', 'm_tank', 'm_belt', 'm_lift', 'm_cross'],
   Modules: ['servo', 'lcd', 'oled', 'neopixel', 'btmodule', 'wifimodule'],
   Sensors: ['ultrasonic', 'dht', 'pir', 'ldr', 'ntc', 'tmp36', 'soil', 'imu'],
+  Signals: ['sigconst', 'sigstep', 'sigramp', 'siggen', 'signoise', 'sigsum', 'siggain', 'sigmul', 'sigfn', 'sigint', 'sigder', 'siglag', 'sigosc', 'sigtf', 'sigfilter', 'sigpid', 'sigdelay', 'sigsat', 'sigdead', 'sigrelay', 'sigquant', 'sigrate', 'sigswitch', 'sigzoh', 'sigdtf', 'v2s', 'i2s', 's2v', 's2i', 'encmotor', 'sigmeter'],
   'Mixed-signal': ['timer555', 'delaytimer', 'adc', 'dac'],
   'Digital I/O': ['logicin', 'clock', 'const', 'slider', 'joystick', 'logicout', 'splitter'],
   Logic: ['buf', 'not', 'and', 'nand', 'or', 'nor', 'xor', 'xnor', 'tribuf', 'triinv'],

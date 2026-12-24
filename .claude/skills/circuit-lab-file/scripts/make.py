@@ -181,7 +181,7 @@ def load(recipe, folder):
         p = {'files': many(p)} if isinstance(p, (str, list)) else dict(p)
         if 'files' in p:
             p['files'] = [text(x) for x in many(p['files'])]
-        for k in ('blocks', 'schematic'):
+        for k in ('blocks', 'schematic', 'ladder'):
             if isinstance(p.get(k), str):
                 p[k] = json.loads(find(p[k]).read_text(encoding='utf-8-sig'))
         programs[ref] = p
@@ -285,7 +285,7 @@ def main():
         print('warning:', w)
     for ref, p in (r.get('programs') or {}).items():
         if p:
-            print(f'--- {ref}: ' + ('compiled' if p.get('compiled') else 'not compiled') + (f'\n{p["log"]}' if p.get('log') else ''))
+            print(f'--- {ref}: ' + (f'{p["rungs"]} rungs, {p["states"]} states' if 'rungs' in p else 'compiled' if p.get('compiled') else 'not compiled') + (f'\n{p["log"]}' if p.get('log') else ''))
             for k in ('sketch', 'verilog'):
                 if p.get(k):
                     print(f'its {k} (made by the app):\n{p[k]}')

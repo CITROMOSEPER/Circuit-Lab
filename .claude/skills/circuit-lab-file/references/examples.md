@@ -347,7 +347,7 @@ Adds two bits and the carry from the digit before.
 ```
 IN1 logicin Y=N1 high=true label=A
 IN2 logicin Y=N2 high=true label=B
-IN3 logicin Y=N3 label=Carry in
+IN3 logicin Y=N3 label=Carryin
 U1 xor A=N1 B=N2 Y=N4
 U2 xor A=N4 B=N3 Y=N5
 U3 and A=N4 B=N3 Y=N6
@@ -388,9 +388,9 @@ On delay, off delay and both, on one input. Click it.
 IN1 logicin Y=N1 label=IN
 KT1 delaytimer IN=N1 OUT=N2
 OUT1 logicout A=N2
-KT2 delaytimer IN=N1 OUT=N3 mode=off delay
+KT2 delaytimer IN=N1 OUT=N3 mode=offdelay
 OUT2 logicout A=N3
-KT3 delaytimer IN=N1 OUT=N4 mode=on-off delay
+KT3 delaytimer IN=N1 OUT=N4 mode=on-offdelay
 OUT3 logicout A=N4
 ```
 settings: dt 0.001, rate 0.96
@@ -401,7 +401,7 @@ Press the button: the lamp goes out by itself 3 seconds later.
 V1 rail +=VCC v=5
 S1 button 1=VCC 2=N1
 R1 resistor 1=N1 2=GND r=10k
-KT1 delaytimer IN=N1 OUT=N2 mode=off delay toff=3
+KT1 delaytimer IN=N1 OUT=N2 mode=offdelay toff=3
 M1 nmos G=N2 D=N3 S=GND k=2
 LA1 lamp 1=VCC2 2=N3
 V2 rail +=VCC2 v=12
@@ -570,7 +570,7 @@ An ultrasonic sensor and an LCD. Select the sensor to move the obstacle.
 ```
 A1 uno 5V=5V GND=GND GND=GND A4=N1 A5=N2 SCL=N2 SDA=N1 GND=GND D7=N3 D6=N4
 US1 ultrasonic VCC=5V TRIG=N3 ECHO=N4 GND=GND dist=42
-LCD1 lcd GND=GND VCC=5V SDA=N1 SCL=N2 wiring=I²C (4 wires)
+LCD1 lcd GND=GND VCC=5V SDA=N1 SCL=N2 wiring=I²C(4wires)
 ```
 settings: dt 0.0001, rate 1
 
@@ -668,7 +668,7 @@ Temperature and humidity on an LCD, read every two seconds. Change them on the s
 ```
 A1 uno 5V=5V GND=GND GND=GND A4=N1 A5=N2 SCL=N2 SDA=N1 GND=GND D7=N3
 DHT1 dht VCC=5V DATA=N3 GND=GND temp=22.5 hum=48
-LCD1 lcd GND=GND VCC=5V SDA=N1 SCL=N2 wiring=I²C (4 wires)
+LCD1 lcd GND=GND VCC=5V SDA=N1 SCL=N2 wiring=I²C(4wires)
 ```
 settings: dt 0.0001, rate 1
 
@@ -1176,3 +1176,339 @@ R1 resistor 1=N3 2=N2 r=1k
 R2 resistor 1=N2 2=GND r=2k
 ```
 settings: dt 0.0001, rate 1
+
+### PID control loop (Signals and control)
+The controller brings a slow, swinging system to its setpoint. Change Kp, Ki and Kd while it runs
+```
+S1 sigstep Out=N1 t=500m
+A1 sigsum In1=N1 In2=N2 Out=N3
+C1 sigpid In=N3 Out=N4 kp=3 ki=2.5 kd=1 N=60
+P1 sigosc In=N4 Out=N2 wn=2 z=250m
+Y1 sigmeter In=N2
+```
+settings: dt 0.001, rate 1
+
+### P, PI and PID side by side (Signals and control)
+The same plant with three controllers: what is left over, what overshoots, what is quick
+```
+S1 sigstep Out=N1 t=200m
+A1 sigsum In1=N1 In2=N2 Out=N3
+C1 sigpid In=N3 Out=N4 kp=3 ki=0
+P1 sigtf In=N4 Out=N2 den=0.4;1.4;1
+A2 sigsum In1=N1 In2=N5 Out=N6
+C2 sigpid In=N6 Out=N7 kp=3 ki=2.4
+P2 sigtf In=N7 Out=N5 den=0.4;1.4;1
+A3 sigsum In1=N1 In2=N8 Out=N9
+C3 sigpid In=N9 Out=N10 kp=6 ki=5 kd=1.4 N=80
+P3 sigtf In=N10 Out=N8 den=0.4;1.4;1
+```
+settings: dt 0.001, rate 1
+
+### How far from swinging (Signals and control)
+A loop with three lags. Its gain margin says how much more gain it can take: try the gain at 8
+```
+S1 sigstep Out=N1 t=200m
+A1 sigsum In1=N1 In2=N2 Out=N3
+G1 siggain In=N3 Out=N4 k=3
+P1 sigtf In=N4 Out=N2 den=1;3;3;1
+Y1 sigmeter In=N2
+```
+settings: dt 0.001, rate 1
+
+### Root locus (Signals and control)
+Where the poles go as the gain grows: at first quicker, then swinging, in the end unstable
+```
+S1 sigstep Out=N1
+A1 sigsum In1=N1 In2=N2 Out=N3
+G1 siggain In=N3 Out=N4
+P1 sigtf In=N4 Out=N2 num=1;3 den=1;7;14;8;0
+Y1 sigmeter In=N2
+```
+settings: dt 0.001, rate 1
+
+### Nyquist and a delay (Signals and control)
+A delay in the loop turns the curve round the middle, closer and closer to −1
+```
+S1 sigstep Out=N1
+A1 sigsum In1=N1 In2=N2 Out=N3
+C1 sigpid In=N3 Out=N4 kp=1.2 ki=900m
+P1 siglag In=N4 Out=N5 T=1
+P2 sigdelay In=N5 Out=N2 T=600m
+Y1 sigmeter In=N2
+```
+settings: dt 0.001, rate 1
+
+### Motor speed control (Signals and control)
+A real motor in the loop: signals set its voltage, its encoder gives the speed back, and a load comes on at 2 s
+```
+S1 sigstep Out=N1 t=200m b=100
+A1 sigsum In1=N1 In2=N2 Out=N3
+C1 sigpid In=N3 Out=N4 kp=120m ki=1.6 lim=true hi=24
+X1 s2v In=N4 +=N5 -=GND
+M1 encmotor +=N5 -=GND Loadtorque=N6 Speed=N2
+S2 sigstep Out=N6 t=2 b=150m
+Y1 sigmeter In=N2 unit=rad/s
+```
+settings: dt 0.001, rate 1
+
+### Wind-up (Signals and control)
+Both controllers can give at most 3. The upper one is told so; the lower one goes on adding, and overshoots
+```
+S1 sigstep Out=N1 t=200m b=2
+A1 sigsum In1=N1 In2=N2 Out=N3
+C1 sigpid In=N3 Out=N4 ki=3 lim=true lo=-3 hi=3
+N1 sigsat In=N4 Out=N5 lo=-3 hi=3
+P1 siglag In=N5 Out=N2 T=1.5
+A2 sigsum In1=N1 In2=N6 Out=N7
+C2 sigpid In=N7 Out=N8 ki=3 lo=-3 hi=3
+N2 sigsat In=N8 Out=N9 lo=-3 hi=3
+P2 siglag In=N9 Out=N6 T=1.5
+```
+settings: dt 0.001, rate 1
+
+### Digital controller (Signals and control)
+The same controller worked out ten times a second: it looks, thinks, and holds its answer
+```
+S1 sigstep Out=N1 t=500m
+A1 sigsum In1=N1 In2=N2 Out=N3
+Z1 sigzoh In=N3 Out=N4
+Z2 sigdtf In=N4 Out=N5 num=2.2;-2 den=1;-1
+P1 siglag In=N5 Out=N2 T=1
+Y1 sigmeter In=N2
+```
+settings: dt 0.001, rate 1
+
+### Thermostat (Signals and control)
+On below, off above: a relay with two thresholds never comes to rest, and doesn’t need to
+```
+K1 sigconst Out=N1 v=21
+A1 sigsum In1=N1 In2=N2 Out=N3
+N1 sigrelay In=N3 Out=N4 on=500m off=-500m
+G1 siggain In=N4 Out=N5 k=20
+A2 sigsum In1=N5 In2=N6 Out=N7 s2=+
+K2 sigconst Out=N6 v=8
+P1 siglag In=N7 Out=N2 T=20
+Y1 sigmeter In=N2 unit=°C
+```
+settings: dt 0.01, rate 10
+
+### Spectrum of a noisy signal (Signals and control)
+Two sines hidden in noise: hard to see in time, two clear lines in the spectrum
+```
+S1 siggen Out=N1 f=50
+S2 siggen Out=N2 amp=400m f=120
+S3 signoise Out=N3 rms=800m Ts=500µ
+A1 sigsum In1=N2 In2=N3 Out=N4 In3=N1 s2=+ s3=+
+P1 sigfilter In=N4 f=80
+```
+settings: dt 0.0001, rate 0.1
+
+### Electronics and its block diagram (Signals and control)
+An RLC circuit, and the transfer function that describes it: one curve lies on the other
+```
+S1 siggen Out=N1 wave=square amp=500m f=20 offset=500m
+X1 s2v In=N1 +=N2 -=GND
+R1 resistor 1=N2 2=N3 r=20
+L1 inductor 1=N3 2=N4 l=10m
+C1 capacitor 1=N4 2=GND c=10µ
+X2 v2s +=N4 -=GND
+P1 sigtf In=N1 den=1e-7;2e-4;1
+```
+settings: dt 0.00001, rate 0.02
+
+### Start and stop (PLC and automation)
+A PLC with two buttons and a lamp. Press Start and let go: the lamp stays on by its own contact. Double-tap the PLC to see its ladder
+```
+PLC1 plc +24V=N1 M=N2 I0.0=N3 I0.1=N4 Q0.0=N5 M=N2
+S1 button 1=N1 2=N3
+S2 button 1=N1 2=N4
+LA1 lamp 1=N5 2=N2 v=24
+```
+settings: dt 0.001, rate 1
+
+### Stairway light (PLC and automation)
+Each press lights the stairs for five more seconds: an off-delay timer
+```
+PLC1 plc +24V=N1 M=N2 I0.0=N3 Q0.0=N4 AQ0=N5 M=N2
+S1 button 1=N1 2=N3
+LA1 lamp 1=N4 2=N2 v=24 p=15
+VM1 voltmeter +=N5 -=N2
+```
+settings: dt 0.001, rate 1
+
+### Keep a tank filled (PLC and automation)
+Water is always taken from the tank. The pump starts at the low float and stops at the high one
+```
+PLC1 plc M=N1 I0.0=Low I0.1=High Q0.0=Pump M=N1
+TK1 m_tank PUMP=Pump LOW=Low HIGH=High use=5 v0=35
+```
+settings: dt 0.001, rate 1
+
+### Tank level in volts (PLC and automation)
+The level sensor gives 0 to 10 V. The program compares it with a setpoint in a memory word and opens the pump or the valve
+```
+PLC1 plc +24V=N1 M=N2 I0.0=N3 I0.1=N4 AI0=Level Q0.0=Pump Q0.1=Valve AQ0=Setpoint M=N2
+S1 button 1=N1 2=N3
+S2 button 1=N1 2=N4
+TK1 m_tank PUMP=Pump VALVE=Valve LEVEL=Level v0=10
+```
+settings: dt 0.001, rate 1
+
+### Sort the metal boxes (PLC and automation)
+A conveyor with a light barrier, a metal sensor and a pusher: metal goes into the bin, the rest to the end
+```
+PLC1 plc M=N1 I0.0=Eye I0.1=Metal I0.2=End Q0.0=Belt Q0.1=Push M=N1
+CV1 m_belt BELT=Belt PUSH=Push EYE=Eye METAL=Metal END=End
+```
+settings: dt 0.001, rate 1
+
+### Five boxes at a time (PLC and automation)
+States and a counter: the belt runs until five boxes have left, then waits three seconds for the next crate
+```
+PLC1 plc M=N1 I0.0=End Q0.0=Belt Q0.7=N2 M=N1
+CV1 m_belt BELT=Belt END=End every=1.5 share=0
+LA1 lamp 1=N2 2=N1 v=24
+```
+settings: dt 0.001, rate 1
+
+### Traffic lights (PLC and automation)
+A chart of states drives a crossing. The side road gets its green only when a car waits there, or somebody presses WALK
+```
+PLC1 plc M=N1 I0.0=Car I0.1=Walk Q0.0=R1 Q0.1=Y1 Q0.2=G1 Q0.3=R2 Q0.4=Y2 Q0.5=G2 M=N1
+TL1 m_cross R1=R1 Y1=Y1 G1=G1 R2=R2 Y2=Y2 G2=G2 CAR=Car WALK=Walk
+```
+settings: dt 0.001, rate 1
+
+### Lift for three floors (PLC and automation)
+Calls are remembered in ladder, the ride is a chart of states. Tap the call buttons at the floors
+```
+PLC1 plc M=N1 I0.0=F1 I0.1=F2 I0.2=F3 I0.3=B1 I0.4=B2 I0.5=B3 I0.6=Closed Q0.0=Up Q0.1=Down Q0.2=Open M=N1
+LF1 m_lift UP=Up DOWN=Down OPEN=Open F1=F1 F2=F2 F3=F3 B1=B1 B2=B2 B3=B3 CLOSED=Closed
+```
+settings: dt 0.001, rate 1
+
+### Three phases (Three-phase power)
+Three voltages a third of a cycle apart, a load in star, and a power meter. The three currents add up to nothing: no current flows in the neutral
+```
+G1 src3 L1=L1 L2=L2 L3=L3 N=GND r=50m l=200µ
+PM1 meter3 L1in=L1 L2in=L2 L3in=L3 L1out=N1 L2out=N2 L3out=N3 N=GND
+Z1 load3 L1=N1 L2=N2 L3=N3 N=GND
+```
+settings: dt 0.0001, rate 0.02
+
+### Phasors of a three-phase load (Three-phase power)
+The same as arrows: voltages 120° apart, and each current behind its voltage by the load’s angle
+```
+G1 src3 L1=N1 L2=N2 L3=N3 N=GND r=50m l=200µ
+Z1 load3 L1=N1 L2=N2 L3=N3 N=GND
+```
+settings: dt 0.0001, rate 0.02
+
+### Star and delta (Three-phase power)
+The same three resistors take three times the power in delta: each has the whole line voltage across it
+```
+G1 src3 L1=N1 L2=N2 L3=N3 N=GND r=50m l=200µ
+PM1 meter3 L1in=N1 L2in=N2 L3in=N3 L1out=N4 L2out=N5 L3out=N6
+PM2 meter3 L1in=N1 L2in=N2 L3in=N3 L1out=N7 L2out=N8 L3out=N9
+Z1 load3 L1=N4 L2=N5 L3=N6 p=2k pf=1
+Z2 load3 L1=N7 L2=N8 L3=N9 conn=Delta p=6k pf=1
+```
+settings: dt 0.0001, rate 0.05
+
+### Power factor correction (Three-phase power)
+Three capacitors give the reactive power the load needs, so the grid doesn’t have to: close the breaker and watch the current fall
+```
+G1 src3 L1=N1 L2=N2 L3=N3 N=GND r=50m l=200µ
+PM1 meter3 L1in=N1 L2in=N2 L3in=N3 L1out=N4 L2out=N5 L3out=N6
+Z1 load3 L1=N4 L2=N5 L3=N6 pf=700m
+Q1 break3 L1in=N4 L2in=N5 L3in=N6 L1out=N7 L2out=N8 L3out=N9 closed=false auto=false
+C1 capacitor 1=N7 2=N10 c=203µ
+C2 capacitor 1=N8 2=N10 c=203µ
+C3 capacitor 1=N9 2=N10 c=203µ
+```
+settings: dt 0.0001, rate 0.05
+
+### From 10 kV to a house (Three-phase power)
+A transformer in Dy11, a kilometre of cable and a load. In the phasors: the 30° between its sides, and what the cable takes
+```
+G1 src3 L1=N1 L2=N2 L3=N3 N=GND v=10k r=500m l=5m
+T1 xfmr3 1U=N1 1V=N2 1W=N3 2U=N4 2V=N5 2W=N6 2N=GND
+W1 line3 L1in=N4 L2in=N5 L3in=N6 L1out=N7 L2out=N8 L3out=N9 km=500m r=200m l=300µ
+Z1 load3 L1=N7 L2=N8 L3=N9 N=GND p=40k pf=900m
+```
+settings: dt 0.0001, rate 0.02
+
+### Starting a motor (Three-phase power)
+An induction motor straight on the grid: some seven times its current until it is up to speed. The breaker has to put up with that
+```
+G1 src3 L1=N1 L2=N2 L3=N3 N=GND r=50m l=200µ
+Q1 break3 L1in=N1 L2in=N2 L3in=N3 L1out=N4 L2out=N5 L3out=N6 at=50m in=10 mag=12
+PM1 meter3 L1in=N4 L2in=N5 L3in=N6 L1out=N7 L2out=N8 L3out=N9
+M1 im3 U=N7 V=N8 W=N9 j=50m
+```
+settings: dt 0.0001, rate 0.1
+
+### A short circuit (Three-phase power)
+After 60 ms the cable is short-circuited. The breaker trips, and each pole breaks as its current passes zero. Tap it twice to close it again
+```
+G1 src3 L1=N1 L2=N2 L3=N3 N=GND r=50m l=200µ
+Q1 break3 L1in=N1 L2in=N2 L3in=N3 L1out=N4 L2out=N5 L3out=N6
+W1 line3 L1in=N4 L2in=N5 L3in=N6 L1out=N7 L2out=N8 L3out=N9 km=100m
+Z1 load3 L1=N7 L2=N8 L3=N9
+K1 fault3 L1=N7 L2=N8 L3=N9 t=60m
+```
+settings: dt 0.0001, rate 0.02
+
+### One phase to ground (Three-phase power)
+The commonest fault. In a grid with its neutral grounded, that phase’s current is large and its voltage gone
+```
+G1 src3 L1=N1 L2=N2 L3=N3 N=GND r=50m l=200µ
+W1 line3 L1in=N1 L2in=N2 L3in=N3 L1out=N4 L2out=N5 L3out=N6 km=300m
+Z1 load3 L1=N4 L2=N5 L3=N6
+K1 fault3 L1=N4 L2=N5 L3=N6 kind=Onephasetoground t=50m r=50m
+```
+settings: dt 0.0001, rate 0.02
+
+### A generator on the grid (Three-phase power)
+The turbine pushes its rotor ahead of the grid until it gives what it gets. It swings to its place: change the turbine’s power, or its excitation
+```
+G1 sm3 L1=N1 L2=N2 L3=N3 N=GND
+PM1 meter3 L1in=N1 L2in=N2 L3in=N3 L1out=N4 L2out=N5 L3out=N6
+G2 src3 L1=N4 L2=N5 L3=N6 N=GND r=50m l=200µ
+```
+settings: dt 0.0001, rate 0.2
+
+### A generator alone (Three-phase power)
+After a second a second load comes on. The frequency falls, and the governor holds it a little lower than before
+```
+G1 sm3 L1=N1 L2=N2 L3=N3 N=GND pm=20k h=600m
+Z1 load3 L1=N1 L2=N2 L3=N3 p=15k pf=950m
+Q1 break3 L1in=N1 L2in=N2 L3in=N3 L1out=N4 L2out=N5 L3out=N6 at=1 auto=false
+Z2 load3 L1=N4 L2=N5 L3=N6 p=15k pf=950m
+```
+settings: dt 0.0001, rate 0.2
+
+### Six-pulse rectifier (Three-phase power)
+Three phases and six diodes: hardly any ripple even without a capacitor
+```
+G1 src3 L1=N1 L2=N2 L3=N3 v=24 r=50m l=10µ
+D1 diode A=N1 K=N4
+D2 diode A=GND K=N1
+D3 diode A=N2 K=N4
+D4 diode A=GND K=N2
+D5 diode A=N3 K=N4
+D6 diode A=GND K=N3
+R1 resistor 1=N4 2=GND r=330
+```
+settings: dt 0.00005, rate 0.02
+
+### The peak of a solar panel (Three-phase power)
+A sweep of the voltage across the panel. Its current hardly changes until near the end; the power, worked out by signals, has a peak: the point its electronics have to find
+```
+PV1 solar 1=N1 2=GND
+X1 i2s +=N1 -=N2 Out=N3
+V1 dc +=N2 -=GND v=18
+X2 v2s +=N2 -=GND Out=N4
+A1 sigmul In1=N3 In2=N4
+```
+settings: dt 0.001, rate 0.1

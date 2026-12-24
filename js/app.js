@@ -211,7 +211,7 @@ class App {
     else if (history === 'step') this.commit(true, { before, after: this.docState() });
     else this.snap = this.snapMap();
     this.showTitle();
-    this.followCode();
+    this.followCode(); if (this.plc) this.plc.id = null; this.followPlc();
     this.loadNova(data);                             // (after the title: its chats belong to this circuit)
     this.updateSpeedTitle();
     this.refreshInspector(true);
@@ -252,6 +252,7 @@ class App {
       const m = e.def.misfit(e.c), [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y];
       return m && { msg: `${e.c.name || e.def.name}: the value ${m.value} doesn’t fit in ${m.bits} bits`, places: [{ scope: e.scope, id: e.c.id, x, y }] };
     }).filter(Boolean);
+    for (const e of this.net.elements) { const w = !e.internal && e.def.wrong?.(e.c); if (w) { const [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y]; this.valueErrors.push({ msg: `${e.c.name || e.def.name}: ${WB.l10n ? WB.l10n.t(w) : w}`, places: [{ scope: e.scope, id: e.c.id, x, y }] }); } }
     this.clashes = new Map(); this.clashKey = '';
     this.renderErrors();
     if (this.results) { clearTimeout(this.resT); this.resT = setTimeout(() => this.showResults(), 120); }
@@ -370,7 +371,7 @@ class App {
     this.changed();
     Live.changed();
     this.autosave();
-    if (this.codeOpen) this.renderCode();
+    if (this.codeOpen) this.renderCode(); this.followPlc();
     this.refreshInspector(true);
     this.updateUndo();
     this.updateSelBar();
@@ -1070,7 +1071,7 @@ class App {
     bar.classList.toggle('bad', !!r.error);
     $('#res-f').hidden = r.mode !== 'phasor' || !!r.error;
     if (r.f && document.activeElement !== $('#res-freq')) $('#res-freq').value = fmtSI(r.f, 'Hz');
-    $('#res-table').hidden = !!r.error;
+    $('#res-table').hidden = !!r.error; $('#res-table').textContent = r.mode === 'phasor' ? 'Diagram' : 'Table'; $('#res-table').title = r.mode === 'phasor' ? 'The phasor diagram, and all the results in a table' : 'All the results in a table';
     // Phasors as amplitude and angle, or as complex numbers: here for the circuit (the table has both).
     const form = $('#res-form');
     form.hidden = $('#res-f').hidden; form.textContent = '';
@@ -1533,17 +1534,17 @@ class App {
       if (el === insp) el.style.setProperty('--hx', edge === 'left' ? '-12px' : '12px');
     }
     // Nova's panel, or a board's code: at the right, between what lies at the top and the bottom; the board makes room.
-    const nv = this.codeOpen ? $('#code') : $('#nova'), side = this.codeOpen || this.novaOpen;
+    const nv = this.codeOpen ? $('#code') : this.plcOpen ? $('#plc') : $('#nova'), side = this.codeOpen || this.plcOpen || this.novaOpen;
     if (side && nv) {
-      const w = this.codeOpen ? ($('#code').dataset.mode === 'blocks' ? clamp(innerWidth * 0.5, 300, 760) : clamp(innerWidth * 0.42, 300, 560)) : Math.min(360, Math.max(260, innerWidth - 40)), narrow = innerWidth <= 640;
+      const w = this.codeOpen ? ($('#code').dataset.mode === 'blocks' ? clamp(innerWidth * 0.5, 300, 760) : clamp(innerWidth * 0.42, 300, 560)) : this.plcOpen ? clamp(innerWidth * 0.46, 300, 660) : Math.min(360, Math.max(260, innerWidth - 40)), narrow = innerWidth <= 640;
       nv.style.width = (narrow ? innerWidth - 16 : w) + 'px';
       nv.style.left = Math.round(narrow ? 8 : off.right - w) + 'px';
       nv.style.top = Math.round(off.top) + 'px';
       nv.style.height = Math.max(200, Math.round(off.bottom - off.top)) + 'px';
       if (!narrow) { off.right -= w + GAP; sides.push({ el: nv, edge: 'right' }); }
       // The code window can take the whole screen, but for a little space around it.
-      const big = !!(this.codeOpen && this.code.big), P = narrow ? 8 : 12;
-      $('#code').classList.toggle('big', big);
+      const big = !!((this.codeOpen && this.code.big) || (this.plcOpen && this.plc.big)), P = narrow ? 8 : 12;
+      nv.classList.toggle('big', big);
       if (big) Object.assign(nv.style, { left: P + 'px', top: P + 'px', width: innerWidth - 2 * P + 'px', height: innerHeight - 2 * P + 'px' });
     }
     // With Nova open, the selection bar centres in the room left of it.
@@ -2111,7 +2112,7 @@ class App {
     if (p.type === 'bool') return this.toggle(v, (x) => set(x, true));
     if (p.type === 'select') {
       const name = (o) => o[0].toUpperCase() + o.slice(1);
-      return this.dropdown(p.options.map((o) => ({ value: o, label: name(o) })), v, (x) => { set(x, true); this.refreshInspector(true); });
+      return this.dropdown(p.options.map((o) => ({ value: o, label: p.names?.[o] ?? name(o) })), v, (x) => { set(x, true); this.refreshInspector(true); });
     }
     if (p.type === 'multiline') {
       // Several lines: Enter starts a new line; Ctrl Enter (or leaving it) is done.
@@ -2335,7 +2336,7 @@ class App {
     this.renderReadouts(rows);
     const kinds = this.scopeKinds(c);
     if (kinds.length) {
-      const acts = this.actions(host, kinds.map((k) => ['wave', this.scope.has(this.pid(c.id), k) ? `Remove ${k.toUpperCase()}` : `Scope ${k.toUpperCase()}`, () => this.scopeToggle(c, k), kinds.length === 1 ? 'wide' : '']));
+      const acts = this.actions(host, kinds.map((k) => ['wave', kinds.length === 1 && d.signal ? (this.scope.has(this.pid(c.id), k) ? 'Remove from scope' : 'Show on scope') : this.scope.has(this.pid(c.id), k) ? `Remove ${k.toUpperCase()}` : `Scope ${k.toUpperCase()}`, () => this.scopeToggle(c, k), kinds.length === 1 ? 'wide' : '']));
       void acts;
     }
   }
@@ -2372,6 +2373,7 @@ class App {
     this.updateLive();
     const id = 'w:' + this.pid(w.id);
     if (this.fabric || this.ptAt(w.x1, w.y1)?.g) return;                  // (a bus: no voltage or current to show)
+    if (this.ptAt(w.x1, w.y1)?.sig) { this.actions(host, [['wave', this.scope.has(id, 'v') ? 'Remove from scope' : 'Show on scope', () => this.scopeToggleWire(w, 'v'), 'wide']]); return; }
     this.actions(host, [
       ['wave', this.scope.has(id, 'v') ? 'Remove V' : 'Scope V', () => this.scopeToggleWire(w, 'v')],
       ['wave', this.scope.has(id, 'i') ? 'Remove I' : 'Scope I', () => this.scopeToggleWire(w, 'i')],
@@ -2453,6 +2455,7 @@ class App {
       const e = this.net?.edges.find((q) => q.w === w);
       if (p?.g) this.renderReadouts([['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => this.eyes.sim.S.code(g)))]]);
       else if (this.fabric) this.renderReadouts([['Value', this.fabric.live && p ? (this.fabric.V(p.node) > 1 ? '1' : '0') : '—']]);
+      else if (p?.sig) this.renderReadouts([['Signal', fmtNum(this.sim.V(p.node))]]);
       else this.renderReadouts([['Node voltage', p ? (p.node === 0 ? '0 V (ground)' : fmtSI(this.sim.V(p.node), 'V')) : '—'], ['Current', e ? fmtSI(Math.abs(e.I), 'A') : '—']]);
     }
   }
@@ -2478,6 +2481,10 @@ class App {
       this.scope.timeDiv = v; dd.setValue(v); this.scope.dirty = true; this.autosave();
     }, { passive: false });
     // Each trace in a band of its own, so they don't overlap.
+    const spec = $('#scope-spec'); spec.innerHTML = ICONS.spectrum;
+    const showSpec = () => { spec.setAttribute('aria-pressed', String(!!this.scope.spec)); };
+    spec.onclick = () => { this.scope.spec = !this.scope.spec; this.scope.dirty = true; showSpec(); this.autosave(); };
+    this.showScopeSpec = showSpec; showSpec();
     const split = $('#scope-split');
     split.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 7.5c2-3 4-3 6 0s4 3 6 0 4-3 6 0M3 16.5c2-3 4-3 6 0s4 3 6 0 4-3 6 0"/><path d="M3 12h18" stroke-dasharray="2 2.5"/></svg>';
     const showSplit = () => split.setAttribute('aria-pressed', String(!!this.scope.split));
@@ -2720,6 +2727,7 @@ class App {
     this.buildNav();
     this.buildNova();
     this.buildCode();
+    this.buildPlc();
     this.buildExport();
     this.buildShare();
     this.buildSettings();
@@ -2854,7 +2862,7 @@ class App {
     if (ex.analysis) {
       const { mode, f, ...set } = ex.analysis, id = (n) => this.root.components.find((c) => c.name === n)?.id;
       for (const k of ['stepId', 'dcSrc']) if (set[k]) set[k] = id(set[k]);
-      Object.assign(this.analysisCfg(), { mark: null }, JSON.parse(JSON.stringify(set))); if (f) this.phasorF = f;
+      Object.assign(this.analysisCfg(), { mark: null, phPick: null, phChain: false }, JSON.parse(JSON.stringify(set))); if (f) this.phasorF = f;
       this.setAnalysis(mode); this.exampleMode = mode !== 'tran';
       const pn = Instruments.panels.get('__analysis'); if (pn && !ON_BOARD(mode) && mode !== 'tran') { pn.build(); pn.run(); }
     } else if (this.exampleMode) this.setAnalysis('tran');
@@ -3825,7 +3833,9 @@ class App {
   errorText(e) {
     return e.kind === 'label' ? `Net label “${e.name}” joins nets of different widths (${e.wa}-bit and ${e.wb}-bit)`
       : e.kind === 'pin' ? `Sheet pin “${e.name}” has different widths outside and inside (${e.wa}-bit and ${e.wb}-bit)`
-        : 'Wires of different widths are joined (a bus with a 1-bit wire or an analog part)';
+        : e.kind === 'signal' ? 'A signal and a voltage are joined: put a converter between them (Voltage to Signal, or Signal to Voltage)'
+          : e.kind === 'driven' ? `Two outputs drive the same signal: ${e.name}`
+            : 'Wires of different widths are joined (a bus with a 1-bit wire or an analog part)';
   }
   renderErrors() {
     const all = [...(this.simErrors || []), ...(this.net?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] })), ...(this.net !== this.mainNet ? (this.mainNet?.widthErrors || []).map((e) => ({ msg: this.errorText(e), places: e.places || [] })) : []), ...(this.fabricErrors || []), ...(this.valueErrors || []), ...this.clashErrors(), ...(this.overErrors || [])];
@@ -3922,6 +3932,7 @@ Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(SpiceMix
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(ImportMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(NetMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(CodeMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PlcMixin));
 if (typeof PartsMixin !== 'undefined') Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PartsMixin));
 window.app = new App();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {

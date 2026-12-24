@@ -1,6 +1,6 @@
 ---
 name: circuit-lab-file
-description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, sheets), Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
+description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, control loops, three-phase power, sheets), PLC programs in ladder or states, Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
 ---
 
 # Making a Circuit Lab file
@@ -163,7 +163,30 @@ plexers, arithmetic, registers, counters, memories, `const`, `splitter`, sheets,
 ] } } }
 ```
 
+**PLC** (`plc`): `{ "ladder": { "tags": …, "rungs": […], "steps": […], "trans": […] } }`. It has inputs I0.0–I0.7 (24 V; its own supply is the pin
+`+24V`, its ground `M`), outputs Q0.0–Q0.7, analog inputs AI0, AI1 and output AQ0 (0 to 10 V). Machines for it: `m_tank`, `m_belt`, `m_lift`, `m_cross`.
+
+```json
+"programs": { "PLC1": { "ladder": {
+  "tags": { "Start": "I0.0", "Stop": "I0.1", "Motor": "Q0.0" },
+  "rungs": [{ "note": "Start holds itself", "s": [{ "or": [[{ "c": "no", "a": "Start" }], [{ "c": "no", "a": "Motor" }]] }, { "c": "nc", "a": "Stop" }], "o": [{ "q": "=", "a": "Motor" }] }],
+  "steps": [{ "n": 1, "name": "Wait", "x": 0, "y": 0, "first": true, "acts": [] }, { "n": 2, "name": "Fill", "x": 0, "y": 150, "acts": ["Q0.1"] }],
+  "trans": [{ "from": 1, "to": 2, "when": "Start" }, { "from": 2, "to": 1, "when": "X2.T >= 2s" }]
+} } }
+```
+
+- `s`, items in series: contacts `no`, `nc`, `p` (rising edge), `n` (falling edge) with `a`; `{ "c": "cmp", "e": "MW0 >= 5" }`; timers `ton`, `tof`, `tp`
+  with `a` (T0–T31) and `pt` (`"2s"`, `"500ms"`); counters `ctu`, `ctd` with `a` (C0–C31), `pv` and `r` (what resets it); `{ "or": [[…], […]] }` branches.
+- `o`, outputs: `q` is `=`, `/` (inverted), `S` (set) or `R` (reset) with `a`; or `{ "q": "calc", "e": "MW0 := MW0 + 1" }`.
+- Other addresses: bits M0.0–M15.7, numbers MW0–MW63, `T0.ET`, `C0.CV`, `X1` (state 1 is on), `X1.T`. Words: AND, OR, XOR, NOT, MOD.
+- A state's `acts`: an output that is on while the state is, `"S Q0.1"`, `"R Q0.1"`, or a calculation done on entering. Never write an output in both the
+  ladder and a state. The first transition whose condition is true is taken.
+
 ## What goes wrong
+
+- Signal blocks (`sigstep`, `sigpid`, `sigtf`…) carry numbers, not volts: only `v2s`, `i2s`, `s2v`, `s2i` (and `encmotor`) join them to a circuit. Two
+  outputs may not be joined. Coefficients are written without spaces: `num=1;3 den=1;2;1`. Circuits of blocks alone want `dt` 1e-3 and `rate` 1.
+- Three-phase parts give and take voltages between lines, RMS; with them take `dt` 1e-4 and `rate` 0.02 to 0.2. A source's `N` goes to GND.
 
 - Buses: parts with `bits` have pins that are several wires wide. Both ends must have the same width; a `splitter` (`bus`, `0`, `1`, …; set
   `bits` and `fan`) takes a bus apart. Pins that depend on a value (`inputs=3`, `bits=8`, `sel=2`) exist once the value is in the same line.

@@ -159,7 +159,12 @@
 
   async function program(ref, p, r) {
     const c = refOf(app.circuit, ref);
-    if (!c || !['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type)) { bad(`“programs” has ${ref}, but no Arduino, Pico or FPGA board is called that`); return null; }
+    if (c?.type === 'plc') {
+      if (!p.ladder) { bad(`${ref}: a PLC's program is "ladder"`); return null; }
+      c.props.prog = JSON.stringify(plcProgram(p.ladder)); const q = plcReady(c.props.prog); for (const e of q.errors) bad(`${ref}, at ${e.where}: ${e.msg}`);
+      return { board: 'plc', rungs: q.d.rungs.length, states: q.d.steps.length };
+    }
+    if (!c || !['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type)) { bad(`“programs” has ${ref}, but no Arduino, Pico, FPGA or PLC is called that`); return null; }
     const hdl = c.type === 'fpga', py = isPython(c), info = { board: c.type };
     for (const k of ['files', 'blocks', 'prog', 'progOf']) delete c.props[k];
     if (hdl) delete c.sheet;
@@ -279,6 +284,7 @@
     const out = { parts: listOf(circ, false) }, sheets = {};
     for (const c of circ.components) {
       if (c.type === 'subsheet') { const net = buildNetlist({ components: circ.components, wires: circ.wires }); sheets[c.name] = { title: c.props.title, pins: c.sheet.pins.map((p) => `${p.name} ${p.kind}`), ...describe(c.sheet) }; out.parts.push(`${c.name} sheet   (joined at: ${termPos(c).map((p, k) => `${c.sheet.pins[k].name}@${p}`).join(' ')})`); void net; }
+      if (c.type === 'plc' && c.props.prog) (out.programs ||= {})[c.name] = { ladder: plcProgram(c.props.prog) };
       if (['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type)) { const m = modeOf(c); (out.programs ||= {})[c.name] = m === 'schematic' ? { schematic: describe(c.sheet) } : m === 'blocks' ? { blocks: JSON.parse(c.props.blocks), sketch: c.props.files?.[0]?.text } : { files: sketchOf(c) }; }
       if (c.type === 'text') (out.texts ||= []).push({ text: c.props.text, at: [c.x, c.y], size: c.props.size });
     }

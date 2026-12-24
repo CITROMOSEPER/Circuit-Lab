@@ -23,7 +23,7 @@ const PIN_ALIASES = {
 };
 const OPAMP_PINS = { '-': ['in-', 'inv', 'inverting', '-in', 'v-', 'vin-', 'inn', 'n', 'in_neg', 'inm', 'minus', '1'], '+': ['in+', 'noninv', 'non-inverting', 'noninverting', '+in', 'v+', 'vin+', 'inp', 'p', 'in_pos', 'plus', '2'], out: ['output', 'o', 'vout', '3'] };
 const plainPin = (s) => {
-  s = String(s).trim().replace(/−/g, '-').replace(/–/g, '-').replace(/\s*\[\d+\]$/, '');
+  s = String(s).trim().replace(/−/g, '-').replace(/–/g, '-').replace(/\s*\[\d+\]$/, '').replace(/\s+/g, '');
   return s.includes('\u0305') || s.includes('\u0304') ? 'n' + s.replace(/[\u0304\u0305]/g, '') : s;
 };
 /** What the pins of a part are called in a list: plain letters, in terminal order. */
@@ -44,7 +44,9 @@ function pinIndex(c, name) {
 function pinOptional(c, k) {
   const d = TYPES[c.type], n = pinNames(c)[k];
   if (d.optTerms && k >= termsOf(c).length - d.optTerms) return true;
-  if (['Microcontrollers', 'Modules', 'Sensors'].includes(d.cat)) return true;
+  if (['Microcontrollers', 'Modules', 'Sensors', 'Automation'].includes(d.cat)) return true;
+  if (d.sig) return (d.sigOut?.(c)?.has(k) ?? false) || c.type === 'sigsum' || c.type === 'encmotor' && k === 2;
+  if (d.power3) return /N$/.test(n);
   if (['Instruments', 'Annotation'].includes(d.cat) && !['voltmeter', 'ammeter'].includes(c.type)) return true;
   if (d.digital) return (d.outPins?.(c) || []).includes(k) || !/^(buf|not|n?and|n?or|xn?or|tri|[sjdt]+[rk]*ff|srlatch|logicout)/.test(c.type);
   return { relay: ['NC', 'NO'], spdt: ['A', 'B'], pot: ['1', '2'], cttransformer: ['CT'], timer555: ['CTRL', 'RESET', 'DIS'], optocoupler: [], }[c.type]?.includes(n) || ['seg7', 'ledmatrix', 'rgbled'].includes(c.type) || (c.type === 'relay' && /^(NC|NO|COM)/.test(n) && k > 4);
@@ -212,6 +214,7 @@ function tryBuild(parts, on, at) {
       if (!sim.step()) { out.push('the simulation fails: ' + String(sim.error)); break; }
       if (sim.conflicts().length) clash++;
     }
+    for (const w of sim.net.widthErrors || []) if (w.kind === 'signal' || w.kind === 'driven') out.push(w.kind === 'signal' ? 'a signal is joined to a normal wire: it needs a converter between them (v2s, i2s, s2v or s2i)' : `two outputs drive the same signal: ${w.name}`);
     const nameOf = (id) => mine.get(id) || on?.components?.find((c) => c.id === id)?.name;
     for (const id of dc.error ? [] : dc.overloaded()) if (!before.has(id) && nameOf(id)) out.push(`too much current flows through ${nameOf(id)}: it would burn out (is a series resistor missing, or is it across the supply?)`);
     if (clash > 80) out.push('two logic outputs drive the same net to different values');
@@ -475,7 +478,7 @@ function listOf(d, ends_ = true) {
     const t = TYPES[c.type];
     if (['ground', 'netlabel', 'text'].includes(c.type) || t.annotation || t.hidden || t.hasSheet) continue;
     const pre = t.prefix || 'X', ref = c.name || pre + (count[pre] = (count[pre] || 0) + 1);
-    const vals = t.props.filter((p, i) => !p.hidden && c.props[p.key] !== undefined && c.props[p.key] !== '' && (c.props[p.key] !== p.def || (i === 0 && ['resistor', 'capacitor', 'inductor', 'dc', 'rail', 'zener', 'clock'].includes(c.type)))).map((p) => `${p.key}=${typeof c.props[p.key] === 'number' ? fmtSI(c.props[p.key], '', 3, false) : c.props[p.key]}`);
+    const vals = t.props.filter((p, i) => !p.hidden && c.props[p.key] !== undefined && c.props[p.key] !== '' && (c.props[p.key] !== p.def || (i === 0 && ['resistor', 'capacitor', 'inductor', 'dc', 'rail', 'zener', 'clock'].includes(c.type)))).map((p) => `${p.key}=${typeof c.props[p.key] === 'number' ? fmtSI(c.props[p.key], '', 3, false) : String(c.props[p.key]).replace(/\s*,\s*/g, ';').replace(/\s+/g, '')}`);
     lines.push([ref, c.type, ...termPos(c).map(([x, y], k) => { const n = key(x, y); return n === null || unused.has(c.id + '.' + k) ? null : `${pinNames(c)[k]}=${nameOf(n)}`; }).filter(Boolean), ...vals].join(' '));
   }
   return lines;
