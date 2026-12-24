@@ -277,6 +277,22 @@ The Uno’s ATmega328P on a smaller board, with two more analog inputs. Double-t
 - pins: D13@-5,-7  3V3@-5,-6  AREF@-5,-5  A0@-5,-4  A1@-5,-3  A2@-5,-2  A3@-5,-1  A4@-5,0  A5@-5,1  A6@-5,2  A7@-5,3  5V@-5,4  RESET@-5,5  GND@-5,6  VIN@-5,7  D12@5,-7  D11@5,-6  D10@5,-5  D9@5,-4  D8@5,-3  D7@5,-2  D6@5,-1  D5@5,0  D4@5,1  D3@5,2  D2@5,3  GND@5,4  RESET@5,5  D0@5,6  D1@5,7
 - box: -5 -8.6 5 8
 
+### `mega` Arduino Mega
+An ATmega2560 board with 54 digital pins, 16 analog inputs, four serial ports and 256 KB for the program. Double-tap it to write it; its GND is the circuit’s ground.
+- pins: IOREF@-13,-9  RESET@-13,-8  3V3@-13,-7  5V@-13,-6  GND@-13,-5  GND@-13,-4  VIN@-13,-3  A0@-13,-2  A1@-13,-1  A2@-13,0  A3@-13,1  A4@-13,2  A5@-13,3  A6@-13,4  A7@-13,5  A8@-13,6  A9@-13,7  A10@-13,8  A11@-13,9  A12@-13,10  A13@-13,11  A14@-13,12  A15@-13,13  SCL@13,-13  SDA@13,-12  AREF@13,-11  GND@13,-10  D13@13,-9  D12@13,-8  D11@13,-7  D10@13,-6  D9@13,-5  D8@13,-4  D7@13,-3  D6@13,-2  D5@13,-1  D4@13,0  D3@13,1  D2@13,2  D1@13,3  D0@13,4  D14@13,5  D15@13,6  D16@13,7  D17@13,8  D18@13,9  D19@13,10  D20@13,11  D21@13,12  5V@-8,-15  D23@-7,-15  D25@-6,-15  D27@-5,-15  D29@-4,-15  D31@-3,-15  D33@-2,-15  D35@-1,-15  D37@0,-15  D39@1,-15  D41@2,-15  D43@3,-15  D45@4,-15  D47@5,-15  D49@6,-15  D51@7,-15  D53@8,-15  GND@9,-15  5V@-8,15  D22@-7,15  D24@-6,15  D26@-5,15  D28@-4,15  D30@-3,15  D32@-2,15  D34@-1,15  D36@0,15  D38@1,15  D40@2,15  D42@3,15  D44@4,15  D46@5,15  D48@6,15  D50@7,15  D52@8,15  GND@9,15
+- box: -13 -15 13 15
+
+### `pico` Raspberry Pi Pico
+An RP2040 board (ARM, 125 MHz, 3.3 V) that runs MicroPython, powered by its USB plug. Double-tap it to write its program; its GND is the circuit’s ground.
+- pins: GP0@-6,-10  GP1@-6,-9  GND@-6,-8  GP2@-6,-7  GP3@-6,-6  GP4@-6,-5  GP5@-6,-4  GND@-6,-3  GP6@-6,-2  GP7@-6,-1  GP8@-6,0  GP9@-6,1  GND@-6,2  GP10@-6,3  GP11@-6,4  GP12@-6,5  GP13@-6,6  GND@-6,7  GP14@-6,8  GP15@-6,9  VBUS@6,-10  VSYS@6,-9  GND@6,-8  3V3_EN@6,-7  3V3@6,-6  VREF@6,-5  GP28@6,-4  GND@6,-3  GP27@6,-2  GP26@6,-1  RUN@6,0  GP22@6,1  GND@6,2  GP21@6,3  GP20@6,4  GP19@6,5  GP18@6,6  GND@6,7  GP17@6,8  GP16@6,9
+- box: -6 -12 6 10
+
+### `esp32` ESP32
+An ESP32 DevKit board (two cores at 160 MHz, 3.3 V) that runs MicroPython, with Wi-Fi, Bluetooth LE, ESP-NOW and two analog outputs (25 and 26). Double-tap it to write its program; its GND is the circuit’s ground.
+- pins: EN@-6,-7  IO36@-6,-6  IO39@-6,-5  IO34@-6,-4  IO35@-6,-3  IO32@-6,-2  IO33@-6,-1  IO25@-6,0  IO26@-6,1  IO27@-6,2  IO14@-6,3  IO12@-6,4  IO13@-6,5  GND@-6,6  VIN@-6,7  IO23@6,-7  IO22@6,-6  IO1@6,-5  IO3@6,-4  IO21@6,-3  IO19@6,-2  IO18@6,-1  IO5@6,0  IO17@6,1  IO16@6,2  IO4@6,3  IO2@6,4  IO15@6,5  GND@6,6  3V3@6,7
+- box: -6 -11 6 9.6
+- values: `ssid` Wi-Fi name = CircuitLab; `pass` Wi-Fi password = circuitlab
+
 ### `fpga` FPGA Board
 A Lattice iCE40 HX1K with a 12 MHz clock, eight lights and two buttons, powered by its USB plug. Double-tap it to write its logic in Verilog; its GND is the circuit’s ground.
 - pins: 5V@-7,-9  GND@-7,-8  IO0@-7,-7  IO1@-7,-6  IO2@-7,-5  IO3@-7,-4  IO4@-7,-3  IO5@-7,-2  IO6@-7,-1  IO7@-7,0  IO8@-7,1  IO9@-7,2  IO10@-7,3  IO11@-7,4  IO12@-7,5  IO13@-7,6  IO14@-7,7  IO15@-7,8  3V3@7,-9  GND@7,-8  IO16@7,-7  IO17@7,-6  IO18@7,-5  IO19@7,-4  IO20@7,-3  IO21@7,-2  IO22@7,-1  IO23@7,0  IO24@7,1  IO25@7,2  IO26@7,3  IO27@7,4  IO28@7,5  IO29@7,6  IO30@7,7  IO31@7,8
@@ -327,6 +343,18 @@ LEDs of any colour on one wire, each taking its own from the pulses and passing 
 - pins: DIN@0,0  5V@0,1  GND@0,2
 - box: 0 -0.6 18.4 2.6
 - values: `count` LEDs = 8
+
+### `btmodule` Bluetooth Module (HM-10)
+Bluetooth LE as a serial port: what is sent to its RXD comes out at the module (or ESP32) it is connected to. One of the two waits, the other connects to it by its name.
+- pins: VCC@-3,4  GND@-1,4  TXD@1,4  RXD@3,4
+- box: -4 -5 4 4
+- values: `bt` Bluetooth name = HM-10; `role` Role: waits / connects = waits; `to` Connects to = HM-10; `baud` Baud rate: 9600 / 19200 / 38400 / 57600 / 115200 = 9600
+
+### `wifimodule` Wi-Fi Module (ESP-01)
+Wi-Fi for an Arduino: an ESP8266 with AT commands on its serial port, on an adapter for 5 V. The library WiFiEspAT speaks to it. Its network is in the app.
+- pins: VCC@-3,4  GND@-1,4  TXD@1,4  RXD@3,4
+- box: -4 -5 4 4
+- values: `ssid` Wi-Fi name = CircuitLab; `pass` Wi-Fi password = circuitlab; `baud` Baud rate: 9600 / 19200 / 38400 / 57600 / 115200 = 9600
 
 ## Sensors
 

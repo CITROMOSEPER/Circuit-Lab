@@ -63,8 +63,40 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
   program does: every pin edge falls on the same clock cycle as in the original.
 - `js/vendor/avr-gcc/` is the compiler (GPL-3.0, see its README.md). When any of its files change, raise the number in
   `sw.js`'s `COMPILER`, or installed copies keep the old ones.
+- The Mega is the same part with another chip (`CHIPS` in `js/mcu.js`), and has its own core and libraries for the compiler
+  (`sysroot-mega.bin.gz`, `libs/*.mega.bin.gz`): a library that is added or changed needs both.
+- A serial line between parts is carried byte by byte (`Wires` in `js/mcu.js`), also where a sketch makes it itself with SoftwareSerial (`softEdge`,
+  `softIn`). The library `WiFiEspAT` is Circuit Lab's own (`WiFiEspAT.h`), and speaks to the Wi-Fi module of `js/wifi.js`: its commands are those of
+  Espressif's AT firmware 1.7, so sketches run on real ones too. When the header changes, pack it again (as `LiquidCrystal_I2C.h`: README there).
 - An Arduino example keeps its compiled program in `js/example-programs.js`, with its sketch's key (`sketchKey`). When the
   sketch in `js/examples.js` changes, compile it again and replace its entry.
+
+## Raspberry Pi Pico
+
+- `js/vendor/rp2040/` is the emulator and MicroPython (see its README.md). When any of its files change, raise the number in `sw.js`'s
+  `PICO`. The chip's boot ROM may not be added: its licence doesn't allow it, `circuitlab.js` does its work.
+- `circuitlab.js`'s fast processor loop must do exactly what rp2040js's own does. After a change there, run both side by side and
+  compare registers and memory.
+- `js/pyblocks.js` writes MicroPython from the blocks of `js/blocks.js` (`Blocks.py`: whose blocks are shown). A new block goes into both,
+  and does the same on both boards. After a change, run a program that prints known answers on the simulated Pico.
+- A Pico's program is its files themselves (`prog`), so its examples need nothing in `js/example-programs.js`.
+
+## ESP32
+
+- `js/vendor/esp-emu/` is Espressif's emulator and MicroPython (see its README.md). When any of its files change, raise the number in
+  `sw.js`'s `ESP`.
+- `js/esp32.js` reads and drives the pins, and reads the DACs from the chip's registers. The emulator is a black box: what it doesn't do
+  (ESP-NOW, Bluetooth, TLS) is done by the modules in `ESP_PY`, which talk to the app over a side door in the RTC memory.
+- `js/net.js`: a simulated board may reach the internet only after the user allowed it for this circuit (`Lan.ask`), never the user's own
+  network (private addresses are refused), and without cookies or referrer. A board's web page is shown in a sandboxed frame. Keep it so.
+
+## Import from other programs
+
+- `js/import.js` reads SPICE, LTspice and KiCad files. The connections must always be the file's: `build` compares them and falls back to
+  net labels. After a change, compare with KiCad's own netlists (`kicad-cli sch export netlist`) and LTspice's (`LTspice -netlist`).
+- What Circuit Lab has nothing like is left out and listed, with the reason; what is only taken roughly is a note.
+- `js/kicad.js` writes each part's type and values into a hidden `CircuitLab` property, so a circuit exported from here comes back the same.
+- Examples to try it on: `.env/import examples/` (not in git).
 
 ## FPGA
 
@@ -82,4 +114,5 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
   either changes, change the other, and compare them on random inputs. A new logic part goes into `FABRIC_BUILT` too.
 - `js/vendor/blockly/` is unchanged Blockly (see its README.md). When it is replaced, raise the number in `sw.js`'s `BLOCKLY`.
   The blocks' texts are translated in `js/lang-data.js`; Blockly's own come with it (`msg/`).
-- The examples in blocks keep their blocks and code in `js/example-programs.js` (third and fourth).
+- The examples in blocks keep their blocks and code in `js/example-programs.js` (third and fourth; a Pico's drivers fifth).
+- An example with `analysis` (`js/examples.js`, “Simulation types”) opens in that analysis. A new kind of analysis gets one too.

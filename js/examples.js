@@ -27,7 +27,7 @@ function builder() {
   };
 }
 
-const EXAMPLE_GROUPS = ['Basics', 'Power', 'Transistors', 'Op-amps', 'Oscillators', 'Filters', 'Logic', 'Arduino', 'Arduino in blocks', 'FPGA', 'FPGA as a schematic'];
+const EXAMPLE_GROUPS = ['Basics', 'Power', 'Transistors', 'Op-amps', 'Oscillators', 'Filters', 'Logic', 'Simulation types', 'Arduino', 'Arduino in blocks', 'Arduino Mega', 'Mega in blocks', 'Raspberry Pi Pico', 'Pico in blocks', 'ESP32', 'ESP32 in blocks', 'FPGA', 'FPGA as a schematic'];
 /** An FPGA's logic as a schematic: its inside, made with a builder of its own. */
 const drawn = (name) => { const p = EXAMPLE_PROGRAMS[name] || ['', '']; return { prog: p[1], progOf: p[0] }; };
 const withInside = (d, inner) => { const n = {}; for (const c of inner.components) { const p = TYPES[c.type].prefix; if (p) c.name = p + (n[p] = (n[p] || 0) + 1); } Object.assign(d.components.find((c) => TYPES[c.type].fabric), { sheet: { w: 8, h: 6, pins: [], board: { kind: 'infinite' }, components: inner.components, wires: inner.wires, pictures: [] } }); return d; };
@@ -48,6 +48,14 @@ function fullAdder() {
 const inBlocks = (name) => { const p = EXAMPLE_PROGRAMS[name] || ['', '', '', '']; return { blocks: p[2] || '', files: p[3] ? [{ name: 'sketch.ino', text: p[3] }] : [], prog: p[1], progOf: p[0] }; };
 /** A board's sketch (or Verilog), with its program compiled already (js/example-programs.js: made again when a sketch changes). */
 const sketch = (name, ...files) => { const p = EXAMPLE_PROGRAMS[name] || ['', '']; return { files: files.map(([n, text]) => ({ name: n, text })), prog: p[1], progOf: p[0] }; };
+/** A Pico's program: its files are what runs, so there is nothing to compile. lib: the driver files it takes from the app's own (js/code.js). */
+const python = (files, ...lib) => pyOn('pico', files, ...lib), esp = (files, ...lib) => pyOn('esp32', files, ...lib);
+const pyOn = (type, files, ...lib) => { const l = [...files, ...lib.map((n) => { const q = PY_LIBRARIES.find((x) => x[1] === n); return [n, q[3]]; })].map(([name, text]) => ({ name, text })); return { files: l, prog: JSON.stringify(l.map((f) => [f.name, f.text])), progOf: sketchKey(type, l) }; };
+/** A Pico's program in blocks: made in the app, and kept in js/example-programs.js: its blocks, main.py, and the drivers it takes. */
+const inEspBlocks = (name) => { const p = EXAMPLE_PROGRAMS[name] || ['', '', '', '']; return { ...esp([['main.py', p[3]]], ...(p[4] || [])), blocks: p[2] }; };
+const inPicoBlocks = (name) => { const p = EXAMPLE_PROGRAMS[name] || ['', '', '', '']; return { ...python([['main.py', p[3]]], ...(p[4] || [])), blocks: p[2] }; };
+/** Where a part's pins are, by their names, once it is put somewhere. */
+const pinsOf = (type, x, y, props = {}, rot = 0) => { const c = { type, x, y, rot, flip: false, props: { ...defaultProps(type), ...props } }; return Object.fromEntries(termPos(c).map((p, k) => [termName(c, k) || k, p])); };
 const REAL_TIME = { dt: 1e-4, speed: 167, rate: 1 };
 const EXAMPLES = [
   {
@@ -180,7 +188,7 @@ const EXAMPLES = [
       b.gnd(0, 2);
       b.c('diode', 11, -4, {}, 3); b.c('diode', 17, -4, {}, 3);
       b.c('diode', 11, 4, {}, 3); b.c('diode', 17, 4, {}, 3);
-      b.cap(22, 0, 470e-6, 1);
+      b.cap(22, 0, 47e-6, 1);
       const load = b.r(27, 0, 1000, 1);
       b.gnd(27, 6);
       b.w(0, -2, 4, -2); b.w(0, 2, 4, 2);
@@ -214,9 +222,9 @@ const EXAMPLES = [
     build() {
       const b = builder();
       b.c('rail', 0, -4, { v: 5 });
-      const l = b.c('inductor', 4, -4, { l: 330e-6 });
+      const l = b.c('inductor', 4, -4, { l: 1e-3 });
       b.c('nmos', 7, 0, { k: 2 }); b.c('ac', 1, 3, { wave: 'pulse', amp: 5, f: 50e3, duty: 0.6 });
-      b.c('diode', 12, -4); b.cap(16, -2, 10e-6, 1);
+      b.c('diode', 12, -4); b.cap(16, -2, 4.7e-6, 1);
       const load = b.r(21, -2, 100, 1);
       b.gnd(1, 5, 8, 2, 16, 0, 21, 0);
       b.w(0, -4, 2, -4); b.w(6, -4, 8, -4, 8, -2); b.w(8, -4, 10, -4);
@@ -559,6 +567,85 @@ const EXAMPLES = [
     },
   },
 
+  /* ---------- one for each simulation type ---------- (analysis: what is set in the menu beside the play button; a part is told by its name) */
+  {
+    name: 'Two tones beating', group: 'Simulation types',
+    desc: 'Time domain: 1 kHz and 1.1 kHz in series grow and fade together, a hundred times a second.',
+    analysis: { mode: 'tran' },
+    build() {
+      const b = builder();
+      const one = b.c('ac', 0, 0, { amp: 1, f: 1000 }); b.c('ac', 0, -4, { amp: 1, f: 1100 }); const r = b.r(7, -2, 1000, 1);
+      b.w(0, -6, 7, -6, 7, -4); b.w(7, 0, 7, 2, 0, 2); b.gnd(0, 2);
+      return b.done({ dt: 5e-6, speed: 10 }, { timeDiv: 2e-3, split: true, traces: [{ id: one, kind: 'v' }, { id: r, kind: 'v' }] });
+    },
+  },
+  {
+    name: 'Bias point', group: 'Simulation types',
+    desc: 'DC operating point: where a transistor amplifier rests without a signal. Every voltage and current is on the circuit.',
+    analysis: { mode: 'op' },
+    build() {
+      const b = builder();
+      b.r(4, -6, 47e3, 1); b.r(4, 2, 10e3, 1); b.c('npn', 9, 0); b.r(10, -6, 2200, 1); b.r(10, 4, 470, 1); b.c('rail', 7, -8, { v: 12 }); b.gnd(4, 4, 10, 6);
+      b.w(4, -4, 4, 0); b.w(4, 0, 7, 0); b.w(4, -8, 7, -8, 10, -8); b.w(10, -4, 10, -2);
+      return b.done({ dt: 1e-5, speed: 20 });
+    },
+  },
+  {
+    name: 'Phasors of a series circuit', group: 'Simulation types',
+    desc: 'AC phasors: amplitude and angle at one frequency. At 1.59 kHz the coil and the capacitor cancel out: try it in the bar.',
+    analysis: { mode: 'phasor', f: 1000 },
+    build() {
+      const b = builder();
+      b.c('ac', 0, 0, { amp: 5, f: 1000 }); b.r(9, -7, 100); b.c('inductor', 21, -7, { l: 10e-3 }); b.cap(34, 0, 1e-6, 1); b.gnd(0, 6);
+      b.w(0, -2, 0, -7, 7, -7); b.w(11, -7, 19, -7); b.w(23, -7, 34, -7, 34, -2); b.w(34, 2, 34, 6, 0, 6, 0, 2);
+      return b.done({ dt: 5e-6, speed: 10 });
+    },
+  },
+  {
+    name: 'Zener curve', group: 'Simulation types',
+    desc: 'DC sweep: the source goes from −3 to 12 V, and the Zener diode holds the output at 5.1 V.',
+    analysis: { mode: 'dc', dcSrc: 'V1', dcStart: -3, dcStop: 12, dcN: 201 },
+    build() {
+      const b = builder();
+      b.c('dc', 0, 0, { v: 9 }); const r = b.r(4, -4, 220); b.c('zener', 9, 0, { vz: 5.1 }, 3); b.gnd(0, 4);
+      b.w(0, -2, 0, -4, 2, -4); const out = b.w(6, -4, 9, -4, 9, -2); b.w(9, 2, 9, 4, 0, 4, 0, 2);
+      return b.done({ dt: 1e-5, speed: 20 }, { timeDiv: 1e-3, traces: [{ id: out, kind: 'v' }, { id: r, kind: 'i' }] });
+    },
+  },
+  {
+    name: 'Band-pass curve', group: 'Simulation types',
+    desc: 'AC sweep: a Bode plot of a series coil and capacitor, which let only what is near 1 kHz through.',
+    analysis: { mode: 'ac', acF0: 20, acF1: 50e3, acPpd: 50 },
+    build() {
+      const b = builder();
+      b.c('ac', 0, 0, { amp: 1, f: 1000 }); b.c('inductor', 4, -4, { l: 0.1 }); b.cap(10, -4, 253e-9); const r = b.r(15, 0, 220, 1); b.gnd(0, 4);
+      b.w(0, -2, 0, -4, 2, -4); b.w(6, -4, 8, -4); b.w(12, -4, 15, -4, 15, -2); b.w(15, 2, 15, 4, 0, 4, 0, 2);
+      return b.done({ dt: 5e-6, speed: 10 }, { timeDiv: 5e-4, traces: [{ id: r, kind: 'v' }] });
+    },
+  },
+  {
+    name: 'Damping, step by step', group: 'Simulation types',
+    desc: 'Parameter sweep: the same step with R1 from 20 to 400 Ω, from ringing to creeping.',
+    analysis: { mode: 'step', manyOf: 'tran', tranT: 2e-3, stepId: 'R1', stepKey: 'r', stepA: 20, stepB: 400, stepN: 5, stepLog: true },
+    build() {
+      const b = builder();
+      b.c('ac', 0, 0, { wave: 'square', amp: 2.5, offset: 2.5, f: 250 }); b.r(4, -4, 100); b.c('inductor', 10, -4, { l: 10e-3 }); const c = b.cap(15, 0, 1e-6, 1); b.gnd(0, 4);
+      b.w(0, -2, 0, -4, 2, -4); b.w(6, -4, 8, -4); b.w(12, -4, 15, -4, 15, -2); b.w(15, 2, 15, 4, 0, 4, 0, 2);
+      return b.done({ dt: 2e-6, speed: 10 }, { timeDiv: 5e-4, traces: [{ id: c, kind: 'v' }] });
+    },
+  },
+  {
+    name: 'Two hundred filters', group: 'Simulation types',
+    desc: 'Monte Carlo: how far the cut-off of a low-pass is off with 5% resistors and 10% capacitors, and how many stay from 1.5 to 1.7 kHz.',
+    analysis: { mode: 'mc', manyOf: 'ac', acF0: 100, acF1: 20e3, acPpd: 50, mcN: 200, mcBell: true, mcFig: 'f3', mcLim: { 'f3:Hz': { lo: 1500, hi: 1700 } } },
+    build() {
+      const b = builder();
+      b.c('ac', 0, 0, { amp: 1, f: 1000 }); b.r(4, -4, 1000); const c = b.cap(10, 0, 100e-9, 1); b.gnd(0, 4);
+      b.w(0, -2, 0, -4, 2, -4); b.w(6, -4, 10, -4, 10, -2); b.w(10, 2, 10, 4, 0, 4, 0, 2);
+      return b.done({ dt: 5e-6, speed: 10, mc: { kinds: { r: 5, c: 10 } } }, { timeDiv: 5e-4, traces: [{ id: c, kind: 'v' }] });
+    },
+  },
+
   /* ---------- Arduino ---------- */
   {
     name: 'Blink', group: 'Arduino',
@@ -767,6 +854,58 @@ void loop() {
     },
   },
   {
+    name: 'Wi-Fi thermometer', group: 'Arduino',
+    desc: 'An Uno with a web page: select the Wi-Fi module and choose Web page to read the temperature and switch the light.',
+    build() {
+      const b = builder(), U = pinsOf('uno', 0, 0);
+      b.c('uno', 0, 0, sketch('Wi-Fi thermometer', ['thermometer.ino', `#include <SoftwareSerial.h>
+#include <WiFiEspAT.h>
+#include <DHT.h>
+
+SoftwareSerial esp(2, 3);          // the module's TXD on pin 2, its RXD on pin 3
+WiFiServer server(80);
+DHT dht(7, DHT22);
+const int LIGHT = 9;
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(LIGHT, OUTPUT);
+  dht.begin();
+  esp.begin(9600);
+  if (!WiFi.init(esp)) Serial.println("No Wi-Fi module");
+  while (WiFi.begin("CircuitLab", "circuitlab") != WL_CONNECTED) Serial.println("No connection");
+  server.begin();
+  Serial.print("http://");
+  Serial.println(WiFi.localIP());
+}
+
+void loop() {
+  WiFiClient client = server.available();
+  if (!client) return;
+
+  // the first line says what is asked for: GET /on HTTP/1.1
+  String asked = client.readStringUntil('\\r');
+  while (client.available()) client.read();
+  if (asked.startsWith("GET /on")) digitalWrite(LIGHT, HIGH);
+  if (asked.startsWith("GET /off")) digitalWrite(LIGHT, LOW);
+
+  client.print(F("HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nConnection: close\\r\\n\\r\\n"
+                 "<body style='font-family:sans-serif;text-align:center'><h1>"));
+  client.print(dht.readTemperature(), 1);
+  client.print(F(" &deg;C</h1><p>The light is "));
+  client.print(digitalRead(LIGHT) ? F("on") : F("off"));
+  client.print(F(".<p><a href='/on'>On</a> &nbsp; <a href='/off'>Off</a>"));
+  client.stop();
+  Serial.println(asked);
+}
+`]));
+      b.c('wifimodule', 25, 4); b.net('5V', 22, 8, 1); b.gnd(24, 8); b.net('ESP TX', 26, 8, 1); b.net('ESP RX', 28, 8, 1); b.net('ESP TX', ...U.D2); b.net('ESP RX', ...U.D3);
+      b.w(...U.D9, 11, U.D9[1]); b.r(13, U.D9[1], 330); b.c('led', 17, U.D9[1], { color: 'yellow' }); b.gnd(19, U.D9[1]);
+      b.c('dht', -20, -2, { temp: 21.5, hum: 48 }); b.net('5V', -22, 3, 1); b.net('DATA', -20, 3, 1); b.gnd(-18, 3); b.net('DATA', ...U.D7); b.net('5V', ...U['5V'], 2);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
     name: 'Rainbow', group: 'Arduino',
     desc: 'Eight LEDs on one wire. The sketch has three files: see the tabs.',
     build() {
@@ -913,6 +1052,591 @@ void loop() {
       b.net('5V', v[0] - 2, v[1] + 1, 2); b.w(v[0] - 2, v[1] + 1, v[0], v[1] + 1, ...v); b.w(...d, d[0], 2, 9, 2); b.gnd(g[0], g[1] + 1); b.w(...g, g[0], g[1] + 1);
       b.c('lcd', 22, 14, { wiring: 'I²C (4 wires)' }); b.c('ground', 11, 13, {}, 1); b.net('5V', 8, 14, 2); b.net('5V', -9, -1, 2); b.w(8, 14, 11, 14);
       b.w(-9, 8, -11, 8, -11, 15, 11, 15); b.w(-9, 9, -10, 9, -10, 16, 11, 16);
+      return b.done(REAL_TIME);
+    },
+  },
+
+  /* ---------- Arduino Mega: what needs many pins ---------- */
+  {
+    name: 'Scrolling text', group: 'Arduino Mega',
+    desc: 'Sixteen pins drive 64 LEDs, a column at a time, each through a transistor: two whole ports are written at once. Change the text in the code.',
+    build() {
+      const b = builder(), mx = { rows: 8, cols: 8 }, M = pinsOf('mega', 0, 0), L = pinsOf('ledmatrix', 32, 2, mx);
+      b.c('mega', 0, 0, sketch('Scrolling text', ['scrolling.ino', `// Rows: pins 22 to 29 (port A). Columns: pins 37 to 30 (port C), each through a transistor,
+// as a column's eight LEDs together take more than a pin can.
+#include "font.h"
+
+const char text[] = "MEGA  ";
+
+void setup() {
+  DDRA = 255;
+  DDRC = 255;
+}
+
+byte columnOf(int x) {    // the dots of the text's column x
+  char c = text[(x / 6) % (sizeof(text) - 1)];
+  return x % 6 == 5 ? 0 : pgm_read_byte(&font[(c == ' ' ? 26 : c - 'A') * 5 + x % 6]);
+}
+
+void loop() {
+  int shift = millis() / 110;
+  for (byte x = 0; x < 8; x++) {
+    PORTC = 0;            // (dark while the dots change)
+    PORTA = columnOf(shift + x);
+    PORTC = 1 << x;
+    delay(2);
+  }
+}
+`], ['font.h', `// The letters A to Z and a space, five columns each, the top dot first.
+const byte font[] PROGMEM = {
+  0x7E, 0x11, 0x11, 0x11, 0x7E,  0x7F, 0x49, 0x49, 0x49, 0x36,  0x3E, 0x41, 0x41, 0x41, 0x22,  0x7F, 0x41, 0x41, 0x22, 0x1C,
+  0x7F, 0x49, 0x49, 0x49, 0x41,  0x7F, 0x09, 0x09, 0x09, 0x01,  0x3E, 0x41, 0x49, 0x49, 0x7A,  0x7F, 0x08, 0x08, 0x08, 0x7F,
+  0x00, 0x41, 0x7F, 0x41, 0x00,  0x20, 0x40, 0x41, 0x3F, 0x01,  0x7F, 0x08, 0x14, 0x22, 0x41,  0x7F, 0x40, 0x40, 0x40, 0x40,
+  0x7F, 0x02, 0x0C, 0x02, 0x7F,  0x7F, 0x04, 0x08, 0x10, 0x7F,  0x3E, 0x41, 0x41, 0x41, 0x3E,  0x7F, 0x09, 0x09, 0x09, 0x06,
+  0x3E, 0x41, 0x51, 0x21, 0x5E,  0x7F, 0x09, 0x19, 0x29, 0x46,  0x46, 0x49, 0x49, 0x49, 0x31,  0x01, 0x01, 0x7F, 0x01, 0x01,
+  0x3F, 0x40, 0x40, 0x40, 0x3F,  0x1F, 0x20, 0x40, 0x20, 0x1F,  0x3F, 0x40, 0x38, 0x40, 0x3F,  0x63, 0x14, 0x08, 0x14, 0x63,
+  0x07, 0x08, 0x70, 0x08, 0x07,  0x61, 0x51, 0x49, 0x45, 0x43,  0x00, 0x00, 0x00, 0x00, 0x00,
+};
+`]));
+      b.c('ledmatrix', 32, 2, mx);
+      for (let i = 0; i < 8; i++) {
+        const [rx, ry] = L[`R${i + 1}`], [cx, cy] = L[`C${i + 1}`], p = M[`D${22 + i}`], q = M[`D${37 - i}`];
+        b.net(`R${i + 1}`, ...p, p[1] > 0 ? 1 : 3); b.net(`T${i + 1}`, ...q, q[1] > 0 ? 1 : 3); b.net(`C${i + 1}`, cx, cy, 3);
+        const tx = -22 + 9 * i; b.net(`T${i + 1}`, tx - 2, 28, 2); b.c('nmos', tx, 28); b.net(`C${i + 1}`, tx + 1, 26, 3); b.gnd(tx + 1, 30);
+        const x = rx - 3 - 6 * (i % 2); b.r(x, ry, 100); if (x + 2 < rx) b.w(x + 2, ry, rx, ry); b.net(`R${i + 1}`, x - 2, ry, 2);
+      }
+      return b.done({ dt: 1e-3, speed: 17, rate: 1, fixed: true });
+    },
+  },
+  {
+    name: 'Eight knobs, eight lights', group: 'Arduino Mega',
+    desc: 'Eight analog inputs (A8 to A15) dim eight LEDs on eight PWM pins (2 to 9): more than an Uno has.',
+    build() {
+      const b = builder(), M = pinsOf('mega', 0, 0);
+      b.c('mega', 0, 0, sketch('Eight knobs, eight lights', ['mixer.ino', `void setup() {
+  for (int i = 0; i < 8; i++) pinMode(2 + i, OUTPUT);
+}
+
+void loop() {
+  for (int i = 0; i < 8; i++) analogWrite(2 + i, analogRead(A8 + i) / 4);
+  delay(20);
+}
+`]));
+      const colors = ['red', 'orange', 'yellow', 'green', 'blue', 'white', 'red', 'green'];
+      for (let i = 0; i < 8; i++) {
+        const y = -14 + 5 * i, x = -34 + 12 * (i % 2);
+        b.c('pot', x, y, { r: 10000, pos: (i + 1) / 9 }, 1, true); b.net('5V', x, y - 2, 3); b.gnd(x, y + 2); b.net(`A${8 + i}`, x + 2, y); b.net(`A${8 + i}`, ...M[`A${8 + i}`], 2);
+        const ly = -14 + 3.5 * i | 0; b.net(`D${2 + i}`, ...M[`D${2 + i}`]); b.net(`D${2 + i}`, 24, ly, 2); b.r(26, ly, 330); b.c('led', 30, ly, { color: colors[i] }); b.w(32, ly, 34, ly);
+      }
+      b.w(34, -14, 34, 12); b.gnd(34, 12); b.net('5V', ...M['5V'], 3);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Step sequencer', group: 'Arduino Mega',
+    desc: 'Sixteen buttons and sixteen lights, each on a pin of its own. A button puts a note on its step or takes it away; the knobs set the tempo and the note. Turn your sound on.',
+    build() {
+      const b = builder(), M = pinsOf('mega', 0, 0);
+      b.c('mega', 0, 0, sketch('Step sequencer', ['sequencer.ino', `// Sixteen steps: lights on pins 22 to 37, buttons on pins 38 to 53.
+const byte LIGHT = 22, BUTTON = 38, SPEAKER = 9;
+
+const int scale[] = {262, 294, 330, 392, 440, 523, 587, 659, 784, 880};
+int note[16] = {262, 0, 392, 0, 523, 0, 392, 440, 0, 330, 0, 392, 294, 0, 330, 0};
+
+bool wasDown[16];
+byte now = 15;                   // the step that plays
+unsigned long next = 0;          // when the next one comes
+
+void setup() {
+  for (byte i = 0; i < 16; i++) {
+    pinMode(LIGHT + i, OUTPUT);
+    pinMode(BUTTON + i, INPUT_PULLUP);
+  }
+}
+
+void loop() {
+  if (millis() >= next) {
+    now = (now + 1) % 16;
+    next = millis() + map(analogRead(A0), 0, 1023, 500, 90);
+    if (note[now]) tone(SPEAKER, note[now], 80);
+  }
+  for (byte i = 0; i < 16; i++) {
+    bool down = !digitalRead(BUTTON + i);
+    if (down && !wasDown[i]) {
+      note[i] = note[i] ? 0 : scale[analogRead(A1) / 103];
+      if (note[i]) tone(SPEAKER, note[i], 80);
+    }
+    wasDown[i] = down;
+    // a light is on where there is a note; the step that plays is the other way round
+    digitalWrite(LIGHT + i, (note[i] > 0) != (i == now));
+  }
+  delay(5);
+}
+`]));
+      for (let i = 0; i < 16; i++) {
+        const l = M[`D${22 + i}`], k = M[`D${38 + i}`], x = -38 + 5 * i;
+        b.net(`${22 + i}`, ...l, l[1] > 0 ? 1 : 3); b.net(`${38 + i}`, ...k, k[1] > 0 ? 1 : 3);
+        b.net(`${22 + i}`, x, 25, 3); b.r(x, 27, 330, 1); b.c('led', x, 31, { color: ['red', 'yellow', 'green', 'blue'][i >> 2] }, 1); b.gnd(x, 33);
+        b.net(`${38 + i}`, x, 41, 3); b.c('button', x, 43, {}, 1); b.gnd(x, 45);
+      }
+      [['A0', 'tempo', 0.6], ['A1', 'note', 0.5]].forEach(([n, t, pos], i) => { const x = -30 + 9 * i; b.c('pot', x, -6, { r: 10000, pos }, 1, true); b.net('5V', x, -8, 3); b.gnd(x, -4); b.net(n, x + 2, -6); b.net(n, ...M[n], 2); b.c('text', x, -12, { text: t }); });
+      b.net('5V', ...M['5V'], 3); b.w(...M.D9, 17, M.D9[1]); b.c('buzzer_a', 19, M.D9[1]); b.gnd(21, M.D9[1]);
+      return b.done({ dt: 1e-3, speed: 17, rate: 1 });
+    },
+  },
+  /* ---------- the Mega in blocks ---------- */
+  {
+    name: 'Chasing lights', group: 'Mega in blocks',
+    desc: 'Sixteen LEDs on pins 22 to 37: a loop with a variable is enough for all of them.',
+    build() {
+      const b = builder(), M = pinsOf('mega', 0, 0);
+      b.c('mega', 0, 0, inBlocks('Chasing lights'));
+      for (let i = 0; i < 16; i++) { const p = M[`D${22 + i}`], x = -23 + 3 * i; b.net(`${22 + i}`, ...p, p[1] > 0 ? 1 : 3); b.net(`${22 + i}`, x, 24, 3); b.r(x, 26, 330, 1); b.c('led', x, 30, { color: ['red', 'yellow', 'green', 'blue'][i >> 2] }, 1); }
+      b.w(-23, 32, 22, 32); b.gnd(22, 32);
+      return b.done({ dt: 1e-3, speed: 17, rate: 1 });
+    },
+  },
+  {
+    name: 'Crossroads', group: 'Mega in blocks',
+    desc: 'Two roads and a crossing for people: eight lights, and a button that lets them walk.',
+    build() {
+      const b = builder(), M = pinsOf('mega', 0, 0);
+      b.c('mega', 0, 0, inBlocks('Crossroads'));
+      [['red', 30], ['yellow', 32], ['green', 34], ['red', 36], ['yellow', 38], ['green', 40], ['red', 42], ['green', 44]].forEach(([color, n], i) => { const y = 20 + 3 * (i % 3), x = -22 + 18 * Math.floor(i / 3); b.net(`${n}`, ...M[`D${n}`], 1); b.net(`${n}`, x, y, 2); b.r(x + 2, y, 330); b.c('led', x + 6, y, { color }); b.w(x + 8, y, x + 10, y); });
+      for (const x of [-12, 6]) { b.w(x, 20, x, 26); b.gnd(x, 26); } b.w(24, 20, 24, 23); b.gnd(24, 23);
+      b.w(...M.D2, 18, M.D2[1]); b.c('button', 20, M.D2[1]); b.gnd(22, M.D2[1]);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Scoreboard', group: 'Mega in blocks',
+    desc: 'Four digits without any other chip: 28 segments on 28 pins. Two buttons count for the two teams, the third starts again.',
+    build() {
+      const b = builder(), M = pinsOf('mega', 0, 0);
+      b.c('mega', 0, 0, inBlocks('Scoreboard'));
+      for (let d = 0; d < 4; d++) {
+        const x = -34 + 25 * d + (d > 1 ? 4 : 0);
+        b.c('seg7', x, 30, { color: d > 1 ? 'yellow' : 'red' }); b.gnd(x, 36);
+        for (let s = 0; s < 7; s++) { const n = 22 + 7 * d + s, p = M[`D${n}`]; b.net(`${n}`, ...p, p[1] > 0 ? 1 : 3); const rx = x - 6 - 7 * (s % 2); b.net(`${n}`, rx - 2, 26 + s, 2); b.r(rx, 26 + s, 470); if (s % 2) b.w(rx + 2, 26 + s, x - 4, 26 + s); }
+      }
+      b.c('text', -26, 21, { text: 'HOME', size: 1.6 }); b.c('text', 28, 21, { text: 'GUEST', size: 1.6 });
+      [['D4', 'home'], ['D3', 'guest'], ['D2', 'again']].forEach(([n, t], i) => { const x = 24, y = -4 + 6 * i; b.net(n, ...M[n]); b.net(n, x - 2, y, 2); b.c('button', x, y); b.gnd(x + 2, y); b.c('text', x + 6, y, { text: t }); });
+      b.w(...M.D8, 15, M.D8[1]); b.c('buzzer_a', 17, M.D8[1]); b.gnd(19, M.D8[1]);
+      return b.done({ dt: 1e-3, speed: 17, rate: 1 });
+    },
+  },
+
+  /* ---------- Raspberry Pi Pico ---------- */
+  {
+    name: 'Pico dimmer', group: 'Raspberry Pi Pico',
+    desc: 'A Pico in MicroPython: the knob dims the LED, and its own LED blinks.',
+    build() {
+      const b = builder();
+      b.c('pico', 0, 0, python([['main.py', `# Double-tap the board to open this window.
+# Change the program, then press Upload.
+from machine import Pin, ADC, PWM, Timer
+import time
+
+knob = ADC(26)
+led = PWM(Pin(15), freq=1000)
+own = Pin(25, Pin.OUT)
+
+# The board's own LED, by a timer: it needs no place in the loop.
+Timer(period=500, callback=lambda t: own.toggle())
+
+last = -1
+while True:
+    v = knob.read_u16()
+    led.duty_u16(v)
+    percent = round(v / 655.35)
+    if abs(percent - last) > 1:
+        print("Brightness:", percent, "%")
+        last = percent
+    time.sleep_ms(20)
+`]]));
+      b.w(-6, 9, -9, 9); b.r(-11, 9, 220); b.c('led', -13, 11, { color: 'green' }, 1); b.gnd(-13, 13);
+      b.c('pot', 12, -1, { r: 10000, pos: 0.4 }, 3); b.w(6, -1, 10, -1); b.gnd(12, 1); b.w(6, -6, 12, -6, 12, -3);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Pico weather station', group: 'Raspberry Pi Pico',
+    desc: 'A Pico shows a DHT22’s temperature on an OLED, with its history as a curve.',
+    build() {
+      const b = builder();
+      b.c('pico', 0, 0, python([['main.py', `from machine import Pin, I2C
+from ssd1306 import SSD1306
+import dht, time
+
+oled = SSD1306(I2C(0, sda=Pin(0), scl=Pin(1), freq=400000))
+sensor = dht.DHT22(Pin(16))
+history = []
+
+while True:
+    sensor.measure()
+    t, h = sensor.temperature(), sensor.humidity()
+    history = (history + [t])[-64:]
+
+    oled.fill(0)
+    oled.text("Temp  {:.1f} C".format(t), 0, 0)
+    oled.text("Humid {:.0f} %".format(h), 0, 12)
+    low = min(history) - 0.5
+    span = max(history) + 0.5 - low
+    for i, v in enumerate(history):
+        oled.pixel(2 * i, 63 - int((v - low) / span * 36), 1)
+    oled.show()
+    time.sleep(1)
+`]], 'ssd1306.py'));
+      b.c('oled', -18, -2); b.c('ground', -21, -9, {}, 1); b.net('3V3', -19, -9, 3); b.w(-6, -9, -9, -9, -9, -11, -17, -11, -17, -9); b.w(-6, -10, -15, -10, -15, -9);
+      b.net('3V3', 6, -6); b.c('dht', 14, 2, { temp: 21.5, hum: 48 }); b.net('3V3', 12, 7, 2); b.w(6, 9, 14, 9, 14, 7); b.gnd(16, 7);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Pico rainbow', group: 'Raspberry Pi Pico',
+    desc: 'Eight color LEDs driven by the Pico’s PIO; the button changes the pattern.',
+    build() {
+      const b = builder();
+      b.c('pico', 0, 0, python([['main.py', `from machine import Pin
+from neopixel import NeoPixel
+from patterns import PATTERNS
+import time
+
+strip = NeoPixel(Pin(22), 8)
+button = Pin(14, Pin.IN, Pin.PULL_UP)
+which = 0
+
+def pressed(pin):
+    global which, last
+    if time.ticks_diff(time.ticks_ms(), last) > 200:       # (a button bounces)
+        which = (which + 1) % len(PATTERNS)
+        last = time.ticks_ms()
+        print("Pattern", which + 1)
+
+last = time.ticks_ms()
+button.irq(pressed, Pin.IRQ_FALLING)
+
+step = 0
+while True:
+    for i in range(8):
+        strip[i] = PATTERNS[which](i, step)
+    strip.write()
+    step += 1
+    time.sleep_ms(30)
+`], ['patterns.py', `# Each pattern: (which LED, which step) -> (red, green, blue)
+
+def rainbow(i, step):
+    p = (i * 32 + step * 4) % 256
+    if p < 85:
+        return (255 - p * 3, p * 3, 0)
+    if p < 170:
+        p -= 85
+        return (0, 255 - p * 3, p * 3)
+    p -= 170
+    return (p * 3, 0, 255 - p * 3)
+
+def chase(i, step):
+    return (0, 60, 255) if (step // 3) % 8 == i else (0, 4, 16)
+
+def breathe(i, step):
+    v = step * 4 % 512
+    v = v if v < 256 else 511 - v
+    return (v, v // 5, 0)
+
+PATTERNS = [rainbow, chase, breathe]
+`]]));
+      b.w(6, 1, 10, 1); b.c('neopixel', 10, 1); b.net('5V', 10, 2, 2); b.gnd(10, 3); b.net('5V', 6, -10);
+      b.w(-6, 8, -9, 8); b.c('button', -11, 8); b.gnd(-13, 8);
+      return b.done(REAL_TIME);
+    },
+  },
+  /* ---------- a Pico in blocks ---------- */
+  {
+    name: 'Pico traffic light', group: 'Pico in blocks',
+    desc: 'A function of your own sets three lights at once. Double-tap the board to see its blocks.',
+    build() {
+      const b = builder();
+      b.c('pico', 0, 0, inPicoBlocks('Pico traffic light'));
+      [['red', -1], ['yellow', 3], ['green', 6]].forEach(([color, y]) => { b.r(-11, y, 220); b.c('led', -15, y, { color }, 2); b.w(-6, y, -9, y); });
+      b.w(-17, -1, -17, 3, -17, 6, -17, 8); b.gnd(-17, 8);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Pico color knob', group: 'Pico in blocks',
+    desc: 'The knob turns eight LEDs through the colors of the rainbow.',
+    build() {
+      const b = builder();
+      b.c('pico', 0, 0, inPicoBlocks('Pico color knob'));
+      b.c('pot', 14, -5, { r: 10000, pos: 0.4 }, 3); b.w(6, -1, 9, -1, 9, -5, 12, -5); b.w(6, -6, 8, -6, 8, -9, 14, -9, 14, -7); b.gnd(14, -3);
+      b.w(6, 1, 12, 1); b.c('neopixel', 12, 1); b.net('5V', 12, 2, 2); b.gnd(12, 3); b.net('5V', 6, -10);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Pico parking sensor', group: 'Pico in blocks',
+    desc: 'The nearer, the faster it beeps. Two resistors bring the sensor’s 5 V down to the Pico’s 3.3 V. Turn your sound on.',
+    build() {
+      const b = builder();
+      b.c('pico', 0, 0, inPicoBlocks('Pico parking sensor'));
+      b.c('ultrasonic', -17, 0, { dist: 60 }); b.net('5V', -20, 4, 1); b.gnd(-14, 4); b.net('5V', 6, -10);
+      b.r(-16, 6, 1000, 1); b.w(-16, 8, -12, 8, -6, 8); b.r(-12, 10, 2000, 1); b.gnd(-12, 12); b.w(-18, 4, -18, 15, -8, 15, -8, 9, -6, 9);
+      b.w(6, 9, 8, 9); b.r(10, 9, 330); b.w(12, 9, 14, 9); b.c('speaker', 14, 11, { r: 8, vfs: 0.12 }, 1); b.gnd(14, 13);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Pico thermometer', group: 'Pico in blocks',
+    desc: 'The temperature in big digits, and a list of the last ones as a curve. Change it on the sensor.',
+    build() {
+      const b = builder();
+      b.c('pico', 0, 0, inPicoBlocks('Pico thermometer'));
+      b.c('oled', -18, -2); b.c('ground', -21, -9, {}, 1); b.net('3V3', -19, -9, 3); b.w(-6, -9, -9, -9, -9, -11, -17, -11, -17, -9); b.w(-6, -10, -15, -10, -15, -9);
+      b.net('3V3', 6, -6); b.c('dht', 14, 2, { temp: 21.5, hum: 48 }); b.net('3V3', 12, 7, 2); b.w(6, 9, 14, 9, 14, 7); b.gnd(16, 7);
+      return b.done(REAL_TIME);
+    },
+  },
+
+  /* ---------- ESP32 ---------- */
+  {
+    name: 'ESP32 waveforms', group: 'ESP32',
+    desc: 'The two analog outputs (DACs) on pins 25 and 26 draw a sine and a sawtooth, step by step.',
+    build() {
+      const b = builder();
+      b.c('esp32', 0, 0, esp([['main.py', `from machine import Pin, DAC
+import math, time
+
+one = DAC(Pin(25))
+two = DAC(Pin(26))
+sine = bytes(round(127.5 + 120 * math.sin(2 * math.pi * i / 40)) for i in range(40))
+
+while True:
+    for i in range(40):
+        one.write(sine[i])         # 0 to 255: 0 to 3.3 V
+        two.write(6 * i)
+        time.sleep_us(200)
+`]]));
+      const one = b.w(-6, 0, -14, 0); b.r(-14, 2, 10000, 1); b.gnd(-14, 4); const two = b.w(-6, 1, -10, 1); b.r(-10, 3, 10000, 1); b.gnd(-10, 5);
+      return b.done({ dt: 5e-5, speed: 167, rate: 0.1 }, { timeDiv: 5e-3, traces: [{ id: one, kind: 'v' }, { id: two, kind: 'v' }] });
+    },
+  },
+  {
+    name: 'Internet weather clock', group: 'ESP32',
+    desc: 'Over the app’s Wi-Fi: the time from an NTP server, and the weather at Greenwich from open-meteo.com. The app asks before it goes online.',
+    build() {
+      const b = builder();
+      b.c('esp32', 0, 0, esp([['main.py', `import network, ntptime, requests, time
+from machine import Pin, I2C
+from ssd1306 import SSD1306
+
+oled = SSD1306(I2C(0, sda=Pin(21), scl=Pin(22), freq=400000))
+URL = "https://api.open-meteo.com/v1/forecast?latitude=51.48&longitude=0&current=temperature_2m,wind_speed_10m"
+
+def say(text, line):
+    oled.fill_rect(0, 12 * line, 128, 8, 0)
+    oled.text(text, 0, 12 * line)
+    oled.show()
+
+say("Wi-Fi...", 0)
+wlan = network.WLAN(network.STA_IF)
+wlan.active(True)
+wlan.connect("CircuitLab", "circuitlab")
+while not wlan.isconnected():
+    time.sleep_ms(50)
+say(wlan.ifconfig()[0], 0)
+
+ntptime.settime()
+asked = None
+while True:
+    t = time.gmtime()
+    say("{:02d}:{:02d}:{:02d} UTC".format(*t[3:6]), 1)
+    if t[4] != asked:                       # once a minute
+        asked = t[4]
+        try:
+            now = requests.get(URL).json()["current"]
+            say("{} C".format(now["temperature_2m"]), 3)
+            say("wind {} km/h".format(now["wind_speed_10m"]), 4)
+        except (OSError, ValueError, KeyError):
+            say("no weather", 3)
+    time.sleep_ms(200)
+`]], 'ssd1306.py'));
+      b.c('oled', 20, -4); b.c('ground', 17, -11, {}, 1); b.net('3V3', 19, -11, 3); b.net('3V3', 6, 7); b.net('SCL', 6, -6); b.net('SDA', 6, -3); b.net('SCL', 21, -11, 3); b.net('SDA', 23, -11, 3);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'ESP32 web switch', group: 'ESP32',
+    desc: 'A web server on the board: select it and choose Web page in its parameters to switch the light and read the knob.',
+    build() {
+      const b = builder();
+      b.c('esp32', 0, 0, esp([['main.py', `import network, socket, time
+from machine import Pin, ADC
+from page import PAGE
+
+light = Pin(4, Pin.OUT)
+knob = ADC(Pin(34), atten=ADC.ATTN_11DB)
+
+wlan = network.WLAN(network.STA_IF)
+wlan.active(True)
+wlan.connect("CircuitLab", "circuitlab")
+while not wlan.isconnected():
+    time.sleep_ms(50)
+print("http://" + wlan.ifconfig()[0])
+
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("", 80))
+server.listen(3)
+while True:
+    client, _ = server.accept()
+    try:
+        path = client.recv(1024).decode().split()[1]
+        if path == "/on":
+            light.on()
+        elif path == "/off":
+            light.off()
+        client.send("HTTP/1.0 200 OK\\r\\nContent-Type: text/html; charset=utf-8\\r\\n\\r\\n")
+        client.send(PAGE.format("on" if light.value() else "off", knob.read_uv() / 1e6))
+    except (OSError, IndexError):
+        pass
+    client.close()
+`], ['page.py', `PAGE = """<!doctype html>
+<meta name=viewport content="width=device-width">
+<style>body{{font:18px sans-serif;text-align:center;margin:2em}} a{{display:inline-block;margin:.5em;padding:.6em 1.4em;border-radius:.6em;background:#0a84ff;color:#fff;text-decoration:none}}</style>
+<h1>My ESP32</h1>
+<p>The light is <b>{}</b>.<br>The knob gives <b>{:.2f} V</b>.</p>
+<a href="/on">On</a><a href="/off">Off</a>
+"""
+`]]));
+      b.w(6, 3, 9, 3); b.r(11, 3, 220); b.c('led', 15, 3, { color: 'yellow' }); b.gnd(17, 3);
+      b.c('pot', -14, -4, { r: 10000, pos: 0.4 }, 1, true); b.w(-12, -4, -6, -4); b.net('3V3', -14, -6, 3); b.gnd(-14, -2); b.net('3V3', 6, 7);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'ESP-NOW remote', group: 'ESP32',
+    desc: 'Two ESP32s without any network: the button on one switches the light on the other. Both run the same program.',
+    build() {
+      const b = builder(), prog = esp([['main.py', `import network, espnow
+from machine import Pin
+import time
+
+light = Pin(4, Pin.OUT)
+button = Pin(15, Pin.IN, Pin.PULL_UP)
+
+network.WLAN(network.STA_IF).active(True)
+radio = espnow.ESPNow()
+radio.active(True)
+ALL = b"\\xff" * 6
+radio.add_peer(ALL)
+
+was = 1
+while True:
+    now = button.value()
+    if was and not now:
+        radio.send(ALL, "toggle")
+        print("sent")
+    was = now
+    who, message = radio.recv(40)          # waits 40 ms at most
+    if message == b"toggle":
+        light.value(not light.value())
+        print("from", who.hex(":"))
+`]]);
+      for (const x of [-16, 16]) { b.c('esp32', x, 0, prog); b.w(x + 6, 3, x + 7, 3); b.r(x + 9, 3, 220); b.c('led', x + 13, 3, { color: x < 0 ? 'green' : 'red' }); b.gnd(x + 15, 3); b.w(x + 6, 5, x + 7, 5); b.c('button', x + 9, 5); b.gnd(x + 11, 5); }
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Bluetooth dimmer', group: 'ESP32',
+    desc: 'An Uno sends its knob through a Bluetooth module (HM-10); the ESP32 finds it, connects, and dims its light.',
+    build() {
+      const b = builder();
+      b.c('uno', -30, 0, sketch('Bluetooth dimmer', ['sender.ino', `// The module is on the Uno's own serial port: what is printed goes out over Bluetooth.
+void setup() {
+  Serial.begin(9600);
+}
+
+void loop() {
+  Serial.println(analogRead(A0) / 4);
+  delay(100);
+}
+`]));
+      const U = pinsOf('uno', -30, 0); b.c('pot', -46, U.A0[1], { r: 10000, pos: 0.7 }, 1, true); b.w(-44, U.A0[1], ...U.A0); b.net('5V', -46, U.A0[1] - 2, 3); b.gnd(-46, U.A0[1] + 2); b.net('5V', ...U['5V'], 2);
+      b.c('btmodule', -13, 0, { bt: 'Knob' }); b.net('5V', -16, 4, 1); b.gnd(-14, 4); b.net('TXD', -12, 4, 1); b.net('RXD', -10, 4, 1); b.net('RXD', ...U.D1); b.net('TXD', ...U.D0);
+      b.c('esp32', 14, 0, esp([['main.py', `import bluetooth, time
+from machine import Pin, PWM
+
+light = PWM(Pin(4), freq=1000, duty_u16=0)
+ble = bluetooth.BLE()
+ble.active(True)
+UART = bluetooth.UUID(0xFFE1)              # the module's serial characteristic
+text = b""
+
+def event(what, data):
+    global text
+    if what == 5:                          # someone advertises
+        if b"Knob" in bytes(data[4]):
+            ble.gap_scan(None)
+            ble.gap_connect(data[0], bytes(data[1]))
+    elif what == 7:                        # connected
+        print("connected")
+        ble.gattc_discover_characteristics(data[0], 1, 65535, UART)
+    elif what == 8:                        # gone: search again
+        ble.gap_scan(0)
+    elif what == 18:                       # the module sends something
+        text += bytes(data[2])
+        *lines, text = text.split(b"\\n")
+        for line in lines:
+            if line.strip().isdigit():
+                light.duty_u16(int(line) * 257)
+
+ble.irq(event)
+ble.gap_scan(0)
+while True:
+    time.sleep(1)
+`]]));
+      b.w(20, 3, 21, 3); b.r(23, 3, 220); b.c('led', 27, 3, { color: 'blue' }); b.gnd(29, 3);
+      return b.done(REAL_TIME);
+    },
+  },
+  /* ---------- the ESP32 in blocks ---------- */
+  {
+    name: 'Knob to voltage', group: 'ESP32 in blocks',
+    desc: 'What the knob gives on an analog input comes out of an analog output, a real voltage and not pulses.',
+    build() {
+      const b = builder();
+      b.c('esp32', 0, 0, inEspBlocks('Knob to voltage'));
+      b.c('pot', -16, -4, { r: 10000, pos: 0.6 }, 1, true); b.w(-14, -4, -6, -4); b.net('3V3', -16, -6, 3); b.gnd(-16, -2); b.net('3V3', 6, 7);
+      const out = b.w(-6, 0, -12, 0); b.r(-12, 2, 10000, 1); b.gnd(-12, 4); b.c('voltmeter', -18, 2, {}, 1); b.w(-18, 0, -12, 0); b.gnd(-18, 4);
+      return b.done(REAL_TIME, { timeDiv: 0.2, traces: [{ id: out, kind: 'v' }] });
+    },
+  },
+  {
+    name: 'Web page in blocks', group: 'ESP32 in blocks',
+    desc: 'A web server without a line of code: select the board and choose Web page to switch the light.',
+    build() {
+      const b = builder();
+      b.c('esp32', 0, 0, inEspBlocks('Web page in blocks')); b.w(6, 3, 9, 3); b.r(11, 3, 220); b.c('led', 15, 3, { color: 'yellow' }); b.gnd(17, 3);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'ESP-NOW doorbell', group: 'ESP32 in blocks',
+    desc: 'The button on one ESP32 rings the bell of the other. Turn your sound on.',
+    build() {
+      const b = builder();
+      b.c('esp32', -14, 0, inEspBlocks('ESP-NOW doorbell')); b.w(-8, 3, -7, 3); b.c('button', -5, 3); b.gnd(-3, 3);
+      b.c('esp32', 14, 0, inEspBlocks('ESP-NOW doorbell')); b.w(20, -2, 21, -2); b.r(23, -2, 220); b.c('speaker', 27, 0, { r: 8, vfs: 0.15 }, 1); b.w(25, -2, 27, -2); b.gnd(27, 2);
+      return b.done(REAL_TIME);
+    },
+  },
+  {
+    name: 'Outdoor thermometer', group: 'ESP32 in blocks',
+    desc: 'Blocks fetch the temperature at Greenwich from the internet and write it on the screen. The app asks before it goes online.',
+    build() {
+      const b = builder();
+      b.c('esp32', 0, 0, inEspBlocks('Outdoor thermometer'));
+      b.c('oled', 20, -4); b.c('ground', 17, -11, {}, 1); b.net('3V3', 19, -11, 3); b.net('3V3', 6, 7); b.net('SCL', 6, -6); b.net('SDA', 6, -3); b.net('SCL', 21, -11, 3); b.net('SDA', 23, -11, 3);
       return b.done(REAL_TIME);
     },
   },

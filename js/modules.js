@@ -496,3 +496,57 @@ def('imu', {
   scopes: [], measure: () => ({ v: 0, i: 0 }),
   readout(el) { const [x, y, z] = this.axes(el.c), a = (v) => `${v.toFixed(2)} g`; return [['X', a(x)], ['Y', a(y)], ['Z', a(z)]]; },
 });
+
+/* A Bluetooth module on a serial port (js/mcu.js, Wires): what comes in on RX goes out by radio to whoever is connected, and back. Its radio side is
+   js/net.js's Air: the service FFE0 with the characteristic FFE1, as the real one has, so an ESP32 can talk to it too. */
+const BT_BAUDS = ['9600', '19200', '38400', '57600', '115200'], btUuid = (n) => Uint8Array.from([n & 255, n >> 8]);
+def('btmodule', {
+  name: 'Bluetooth Module (HM-10)', cat: 'Modules', prefix: 'BT', terms: [[-3, 4], [-1, 4], [1, 4], [3, 4]], termNames: ['VCC', 'GND', 'TXD', 'RXD'], box: [-4, -5, 4, 4], labelOff: [0, -5.4],
+  desc: 'Bluetooth LE as a serial port: what is sent to its RXD comes out at the module (or ESP32) it is connected to. One of the two waits, the other connects to it by its name.',
+  props: [{ key: 'bt', label: 'Bluetooth name', type: 'text', def: 'HM-10' }, { key: 'role', label: 'Role', type: 'select', def: 'waits', options: ['waits', 'connects'] }, { key: 'to', label: 'Connects to', type: 'text', def: 'HM-10', when: (p) => p.role === 'connects' }, { key: 'baud', label: 'Baud rate', type: 'select', def: '9600', options: BT_BAUDS }],
+  label: (c) => c.props.bt,
+  draw(g, c, el) {
+    const f = g.fg, on = el?.st?.on, link = el?.st?.link;
+    moduleBody(g, [-4, -5, 4, 3], this.termNames.map((n, k) => [n, ...this.terms[k]]), '');
+    g.poly([[-2.6, -3], [-2.6, -4.4], [-1.6, -4.4], [-1.6, -3.3], [-0.6, -3.3], [-0.6, -4.4], [0.4, -4.4], [0.4, -3.3], [1.4, -3.3], [1.4, -4.4], [2.6, -4.4]], f, false);
+    g.poly([[-1, -1.2], [1, 0.8], [0, 1.8], [0, -2.2], [1, -1.2], [-1, 0.8]], link ? 'rgb(10,132,255)' : f, false);
+    const lit = on && (link || (performance.now() / 500) & 1); if (lit) g.glow(3, 1.4, 0.8, '255,80,70', 0.9); g.roundRect(2.7, 1.2, 0.64, 0.4, 0.08, f, lit ? 'rgb(255,80,70)' : g.bg);
+  },
+  serial: () => [{ tx: 2, rx: 3 }], baud: (el) => (el.st?.on ? +el.c.props.baud : 0),
+  heard(el) { const st = el.st, q = st.sin?.[0]; if (!q?.length) return; st.in.push(...q); q.length = 0; st.last = st.now; },
+  init(el) { Object.assign(el.st, { on: false, in: [], last: 0, now: 0, link: null, node: null }); },
+  connect(el, net) { Wires.connect(el, net); },
+  /** Switched on: it is on the air. */
+  wake(el) {
+    const st = el.st, c = el.c, say = (b) => { for (const x of b) Wires.send(el, 0, x); }, h = parseInt(hashText(el.id), 36) >>> 0;
+    const node = st.node = { id: el.id, mac: Uint8Array.from([0xd4, 0x36, 0x39, (h >>> 16) & 255, (h >>> 8) & 255, h & 252]), name: c.name, now: null, ble: (code, ...a) => {
+      if (code === EV.seen && !st.link && c.props.role === 'connects') { const d = a[4]; for (let i = 0; d && i < d.length && d[i]; i += d[i] + 1) if (d[i + 1] === 9 && new TextDecoder().decode(d.subarray(i + 2, i + 1 + d[i])) === String(c.props.to)) { const to = a[1]; st.call = to; } }
+      else if (code === EV.peerIn || code === EV.centralIn) { st.link = { no: a[0].u16, mine: code === EV.peerIn }; Air.scan(node, false); }
+      else if (code === EV.peerOut || code === EV.centralOut) { st.link = null; this.show(el); }
+      else if (code === EV.written) { const v = Air.att(node, a[1].u16)?.value; if (v) say(v); }
+      else if (code === EV.notify || code === EV.indicate) say(a[2]);
+    } };
+    Air.join(node); node.b.on = true; node.b.atts = [{ h: 16, kind: 's', uuid: btUuid(0xffe0), end: 19, value: new Uint8Array(0) }, { h: 18, kind: 'c', uuid: btUuid(0xffe1), flags: 0x1e, value: new Uint8Array(0) }, { h: 19, kind: 'd', uuid: btUuid(0x2902), flags: 10, value: Uint8Array.from([0, 0]) }];
+    this.show(el);
+  },
+  /** It can be found, or looks for the one it connects to. */
+  show(el) {
+    const { node } = el.st, n = new TextEncoder().encode(String(el.c.props.bt).slice(0, 20)); if (!node) return;
+    if (el.c.props.role === 'connects') { Air.advertise(node, null); Air.scan(node, true); } else Air.advertise(node, Uint8Array.from([2, 1, 6, 3, 3, 0xe0, 0xff, n.length + 1, 9, ...n]), new Uint8Array(0), true);
+  },
+  stamp(el, S) { S.G(el.n[0], el.n[1], SUPPLY); S.G(el.n[2], el.n[0], 1e-3); S.G(el.n[3], el.n[0], 1e-6); },
+  accept(el, S) {
+    const st = el.st, i = (S.V(el.n[0]) - S.V(el.n[1])) * SUPPLY, on = powered(el, S, 0, 1); el.ti = [i, -i, 0, 0]; if (S.mode !== 'tran') return; st.now = S.t;
+    const key = JSON.stringify([el.c.props.bt, el.c.props.role, el.c.props.to]); if (on !== st.on || (on && key !== st.key)) { st.on = on; st.key = key; Air.leave(el.id); st.link = null; st.node = null; if (on) this.wake(el); }
+    if (!on) { st.in.length = 0; return; }
+    if (st.call) { const to = st.call; st.call = null; if (!st.link) Air.connect(st.node, to); }
+    // (what came in goes out once it pauses for as long as a few characters take, or is a packet's worth)
+    if (st.in.length && (st.in.length >= 20 || S.t - st.last > 40 / +el.c.props.baud)) {
+      const b = Uint8Array.from(st.in.splice(0, st.link ? 20 : st.in.length)); st.last = S.t;
+      if (st.link) { if (st.link.mine) { const p = Air.link(st.node, st.link.no), a = p?.b.atts.find((q) => q.kind === 'c' && q.uuid.length === 2 && q.uuid[0] === 0xe1 && q.uuid[1] === 0xff); if (a) Air.write(st.node, st.link.no, a.h, b); } else Air.notify(st.node, st.link.no, 18, b, false); }
+      else { const t = new TextDecoder().decode(b).trim(), r = t === 'AT' ? 'OK' : t === 'AT+NAME?' ? `OK+NAME:${el.c.props.bt}` : /^AT\+/.test(t) ? 'OK+Get:0' : ''; if (r) for (const x of new TextEncoder().encode(r)) Wires.send(el, 0, x); }
+    }
+  },
+  scopes: [], measure: () => ({ v: 0, i: 0 }),
+  readout: (el) => [['Bluetooth', !el.st?.on ? 'off' : el.st.link ? 'connected' : el.c.props.role === 'connects' ? 'searching' : 'waiting']],
+});

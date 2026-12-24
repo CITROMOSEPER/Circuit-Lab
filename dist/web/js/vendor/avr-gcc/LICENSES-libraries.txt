@@ -1,6 +1,6 @@
 The Arduino libraries in libs/ and their licences
 
-Each but LiquidCrystal I2C (Circuit Lab's own) comes unchanged, compiled for the Uno and the Nano, with its headers. The source of each is its repository, at the version given;
+Each but LiquidCrystal I2C and WiFiEspAT (Circuit Lab's own) comes unchanged, compiled for the Uno and the Nano, with its headers. The source of each is its repository, at the version given;
 the exact archives are the ones Arduino's Library Manager gives for that version.
 
 The licences named only: GPL-3.0 is in LICENSE, LGPL-3.0 in LICENSE-LGPL-3.0, LGPL-2.1 in LICENSE-LGPL-2.1.
@@ -57,6 +57,8 @@ The licences named only: GPL-3.0 is in LICENSE, LGPL-3.0 in LICENSE-LGPL-3.0, LG
     https://github.com/arduino-libraries/LiquidCrystal
 - LiquidCrystal I2C: MIT (Circuit Lab's own, with the names of the usual library's functions; none of its code)
     LiquidCrystal_I2C.h, in this folder
+- WiFiEspAT: MIT (Circuit Lab's own, with the names of the usual library's functions; none of its code)
+    WiFiEspAT.h, in this folder
 - LiquidCrystal_PCF8574 2.3.0: BSD-3-Clause
     https://github.com/mathertel/LiquidCrystal_PCF8574
 - MFRC522 1.4.12: Unlicense (public domain)

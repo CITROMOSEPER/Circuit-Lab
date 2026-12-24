@@ -30,7 +30,7 @@ const DEFAULT_SETTINGS = {
    a list that long when its file types are opened. Phones need the kinds, to offer photos and music. */
 const acceptFor = (list) => (IOS || /Android/.test(navigator.userAgent) ? list : list.split(',').filter((t) => !t.includes('/')).join(','));
 const CIRCUIT_TYPES = [{ description: 'Circuit Lab circuit', accept: { 'application/json': ['.crctlb'] } }];
-const OPEN_TYPES = [{ description: 'Circuit Lab', accept: { 'application/json': ['.crctlb', '.json'], 'image/png': ['.png'], 'image/svg+xml': ['.svg'], 'application/pdf': ['.pdf'] } }];
+const OPEN_TYPES = [{ description: 'Circuit Lab', accept: { 'application/json': ['.crctlb', '.json'], 'image/png': ['.png'], 'image/svg+xml': ['.svg'], 'application/pdf': ['.pdf'], 'text/plain': ['.asc', '.cir', '.net', '.kicad_sch'] } }];
 
 /* The simulation's speed: circuit time per second of real time (settings.rate). Circuits from before
    it had steps per frame (settings.speed), read as that at 60 frames a second; it is still written,
@@ -180,6 +180,8 @@ class App {
    * doc: the document state after it (title, gallery entry, file), restored by undo/redo.
    */
   setCircuit(data, { fit = true, history = 'reset', scope, doc } = {}) {
+    if (this.codeOpen) this.codeSave(true);          // (what was just typed belongs to the circuit that is left)
+    Lan.allowed = null; for (const id of [...Lan.nodes.keys()]) Lan.leave(id); for (const id of [...Air.nodes.keys()]) Air.leave(id); Lan.leases.clear(); Lan.log.length = 0;          // (another circuit: its boards ask again)
     const before = this.docState();
     this.adoptParts(data);                           // (the custom parts it carries, before its parts are read)
     if (data.images && typeof data.images === 'object') for (const [k, src] of Object.entries(data.images)) if (typeof src === 'string' && /^data:(image|audio)\//.test(src)) this.addImage(src, k);
@@ -209,6 +211,7 @@ class App {
     else if (history === 'step') this.commit(true, { before, after: this.docState() });
     else this.snap = this.snapMap();
     this.showTitle();
+    this.followCode();
     this.loadNova(data);                             // (after the title: its chats belong to this circuit)
     this.updateSpeedTitle();
     this.refreshInspector(true);
@@ -326,8 +329,10 @@ class App {
   undo() {
     if (this.hIndex < 0) return;
     const e = this.history[this.hIndex];
+    const other = this.leavesCode(e);
     this.applyChanges(e.changes, 'before');
     if (e.doc) this.setDocState(e.doc.before);
+    if (other) this.followCode(true);
     this.hIndex--;
     this.updateUndo();
   }
@@ -335,8 +340,10 @@ class App {
     if (this.hIndex >= this.history.length - 1) return;
     this.hIndex++;
     const e = this.history[this.hIndex];
+    const other = this.leavesCode(e);
     this.applyChanges(e.changes, 'after');
     if (e.doc) this.setDocState(e.doc.after);
+    if (other) this.followCode(true);
     this.updateUndo();
   }
   applyChanges(changes, side) {
@@ -538,6 +545,9 @@ class App {
   }
   async importFiles(files, at) {
     let added = 0;
+    // Circuits from SPICE, LTspice and KiCad (js/import.js); a KiCad schematic's sheets come with it.
+    const { sets, rest } = await Import.gather(files); files = rest;
+    for (const s of sets) { try { if (await this.importOther(s, at)) added++; } catch (e) { console.warn(e); this.toast(`Couldn’t import “${s.name}”`); } }
     for (const file of files) {
       try {
         const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
@@ -1029,7 +1039,7 @@ class App {
     return a;
   }
   setAnalysis(mode) {
-    const a = this.analysisCfg();
+    const a = this.analysisCfg(); this.exampleMode = false;
     a.mode = mode; this.saveSettings();
     document.body.classList.toggle('an-mode', mode !== 'tran');
     if (!ON_BOARD(mode)) this.hideResults();
@@ -2840,9 +2850,17 @@ class App {
     Live.stop();
     this.setCircuit(this.exampleData(ex), { fit: false, history: 'step', doc: { title: WB.l10n ? WB.l10n.t(ex.name) : ex.name, ref: null, fileHandle: null, saveTarget: 'gallery' } });
     this.markSaved();
+    // (one that shows an analysis sets it, and what it is worked out from; the next one runs in time again)
+    if (ex.analysis) {
+      const { mode, f, ...set } = ex.analysis, id = (n) => this.root.components.find((c) => c.name === n)?.id;
+      for (const k of ['stepId', 'dcSrc']) if (set[k]) set[k] = id(set[k]);
+      Object.assign(this.analysisCfg(), { mark: null }, JSON.parse(JSON.stringify(set))); if (f) this.phasorF = f;
+      this.setAnalysis(mode); this.exampleMode = mode !== 'tran';
+      const pn = Instruments.panels.get('__analysis'); if (pn && !ON_BOARD(mode) && mode !== 'tran') { pn.build(); pn.run(); }
+    } else if (this.exampleMode) this.setAnalysis('tran');
     this.setRunning(true);
     requestAnimationFrame(() => this.editor.fit(true));
-    this.toast(ex.name, 'Undo', () => this.undo(), 6000);
+    if ($('#analysis').classList.contains('open')) this.hideToast(); else this.toast(ex.name, 'Undo', () => this.undo(), 6000);          // (not over the curves)
   }
 
   /* A preview of a circuit, drawn on the canvas colour (gallery tiles and examples). */
@@ -2868,7 +2886,7 @@ class App {
     const x = this.settings.export;
     const set = (k) => (v) => { x[k] = v; this.saveSettings(); this.renderExport(); };
     for (const k of ['format', 'area', 'style', 'scale', 'bg']) this.segs[k] = set(k);
-    this.buildSpice();
+    this.buildSpice(); this.buildNet();
     for (const b of document.querySelectorAll('[data-xswitch]')) b.onclick = () => { const k = b.dataset.xswitch; x[k] = !x[k]; this.saveSettings(); this.renderExport(); };
     $('#btn-export').onclick = () => this.doExport();
   }
@@ -3538,6 +3556,8 @@ class App {
 
   async openFile(file, handle = null) {
     try {
+      const other = (await Import.gather([file])).sets[0];
+      if (other) { await this.importOther(other, null, true); return; }
       let data = null;
       if (/\.(crctlb|json)$/i.test(file.name) || file.type === 'application/json') {
         const text = await file.text();
@@ -3892,6 +3912,8 @@ function isDarkColor(c) {
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(SheetMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(NovaMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(SpiceMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(ImportMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(NetMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(CodeMixin));
 if (typeof PartsMixin !== 'undefined') Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PartsMixin));
 window.app = new App();

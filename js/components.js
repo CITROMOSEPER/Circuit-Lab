@@ -758,6 +758,9 @@ const ledIs = (vf) => 0.01 / Math.exp((Math.max(vf - 0.01 * LED_RS, 0.2)) / (2 *
    one for each of its LEDs) over what the eye blurs together (st.lum, js/sim.js), so an LED driven with
    PWM shines steadily instead of flashing with the screen. */
 const seen = (el, j) => { const l = el?.st?.lum; return (j === undefined ? l : l?.[j]) || 0; };
+/* An LED's, as the eye takes it: at 10 mA it is nearly as bright as it gets, and half the light looks like more than half. */
+const ledLook = (l) => { const x = 2 * (l || 0); return x <= 1 ? 0.92 * x ** 0.6 : 0.92 + 0.08 * Math.min(1, x - 1); };
+const ledSeen = (el, j) => ledLook(seen(el, j));
 const LED_COLORS = { red: '255,59,48', orange: '255,149,0', yellow: '255,214,10', green: '52,199,89', blue: '10,132,255', white: '255,255,255', purple: '191,90,242' };
 def('led', {
   name: 'LED', cat: 'Semiconductors', key: 'e', prefix: 'D', terms: TWO, box: [-2, -1.5, 2, 0.8], labelOff: [0, 1], nonlinear: true,
@@ -770,16 +773,17 @@ def('led', {
   light: (el) => Math.min(1, Math.max(0, el.ti?.[0] || 0) / 0.02),
   draw(g, c, el) {
     const rgb = LED_COLORS[c.props.color] || LED_COLORS.red;
-    const b = seen(el);
-    if (b > 0.02) g.glow(0, 0, 1.2 + 1.8 * b, rgb, b);
-    diodeSymbol(g, b > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * b})` : g.bg);
+    const b = ledSeen(el);
+    if (b > 0.02) g.glow(0, 0, 0.9 + 2.1 * b, rgb, b);
+    diodeSymbol(g, b > 0.02 ? `rgba(${rgb},${b})` : g.bg);
     g.line(0.6, -0.7, 0.6, 0.7, g.fg);
-    const ac = b > 0.02 ? `rgb(${rgb})` : g.fg;
+    const ac = b > 0.25 ? `rgb(${rgb})` : g.fg;
     for (const dx of [-0.15, 0.45]) {
       g.line(dx, -0.8, dx + 0.45, -1.3, ac);
       arrowHead(g, dx + 0.55, -1.42, -Math.PI / 4, ac, 0.25);
     }
   },
+  paths: () => [{ pts: [[-2, 0], [-0.6, 0]], k: 0 }, { pts: [[2, 0], [0.6, 0]], k: 1 }],          // (dots on its leads only: they would hide how bright it is)
   isOf: (c) => ledIs(+c.props.vf),
   init(el) { el.st.vd = 0; },
   stamp(el, S) { diodeStamp(el, S, this.isOf(el.c), 2 * VT, 0, LED_RS); },

@@ -17,14 +17,17 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   equations (Early effect, high-level injection, junction capacitances, transit time); MOSFETs, JFETs and diodes
   with their capacitances. So a Bode plot falls off where the real circuit's does.
 - **SPICE and KiCad**: read any diode, transistor, MOSFET or JFET `.model` line (pasted, or from a `.lib` file), or
-  pick a common part by name; export the circuit as a SPICE netlist (LTspice, ngspice) or a KiCad schematic.
+  pick a common part by name; export the circuit as a SPICE netlist (LTspice, ngspice) or a KiCad schematic. **Import** whole
+  circuits: SPICE netlists (`.cir`, `.net`…), LTspice schematics (`.asc`) and KiCad schematics (`.kicad_sch`, with their sheets) and
+  netlists. A schematic keeps its drawing, and its connections are checked against the file's. What Circuit Lab has nothing like is left
+  out, and a window lists it.
 - **Over 110 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
   - *Basics*: resistor, potentiometer, capacitor, inductor, transformers, lamp, ground.
   - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
     controlled sources, and a sound file that plays into the circuit. *Switches*: switch, push buttons, changeover, relay.
   - *Semiconductors*: diode, Zener, LED, NPN/PNP, N/P-MOSFET, N/P-JFET, op-amp, optocoupler, vactrol.
   - *Outputs*: RGB LED, 7-segment display, LED matrix, buzzers, a speaker you can hear, DC motor.
-  - *Boards*: Arduino Uno and Nano, FPGA. *Modules and sensors*: see below.
+  - *Boards*: Arduino Uno, Nano and Mega, Raspberry Pi Pico, ESP32, FPGA. *Modules and sensors*: see below.
   - *Mixed-signal*: 555 timer, delay timer (on, off or on-off delay), ADC, DAC.
   - *Digital*: gates and three-state buffers, latches and flip-flops, multiplexers, decoders, arithmetic (whole numbers and
     floating point), registers, counters, RAM and ROM with a memory editor; buses of up to 32 wires, with splitters.
@@ -61,7 +64,9 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   press opens the menu (or stops putting parts down), and a tap with another finger resting toggles selection.
 - **Analyses** (the play button's menu): time domain, DC operating point and AC phasors (voltages, currents and
   their arrows on the circuit itself, and for phasors each part's complex impedance), DC sweep and AC sweep (Bode plot, small-signal around the operating
-  point), plotting the oscilloscope's probes, which can be wires too.
+  point), plotting the oscilloscope's probes, which can be wires too. **Parameter sweep**: any of them again for each value of a
+  part, as a family of curves. **Monte Carlo**: again for many circuits whose parts are as far off as their tolerances let them be, with
+  a histogram, the average and spread, and how many are within your limits.
 - **Wires that follow**: dragged parts keep their wires at right angles, routed clear of other nets. A box drawn
   left to right selects what is wholly inside it, right to left whatever it touches (as in KiCad).
 - **Logic levels** per circuit (high level and threshold), and a list of what is wrong: outputs that fight over a wire,
@@ -84,19 +89,27 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **Stickers**: save any group of parts as a sticker and put it on any board; built-in stickers included.
 - **Pictures and PDFs**: import PNG, JPEG, WebP, BMP, GIF and SVG pictures and PDF pages (drop, paste or
   menu); resize, fade or lock them to trace a schematic.
-- **Arduino Uno and Nano**: a real ATmega328P (avr8js) in the circuit, running real sketches. Double-tap the board for its
+- **Arduino Uno, Nano and Mega**: a real ATmega328P or ATmega2560 (avr8js) in the circuit, running real sketches. Double-tap the board for its
   code: tabs for several `.ino`, `.h` and `.cpp` files, Arduino's own compiler running in the browser (no server, works
   offline and on tablets), errors marked at their lines, 40 libraries, a serial monitor. Pins change to the clock cycle.
+- **Raspberry Pi Pico**: an RP2040 (rp2040js) in the circuit, running MicroPython: files in tabs, a live prompt, errors at their
+  lines, drivers for the displays and sensors. PWM, ADC, PIO, timers, interrupts and I²C work with the circuit around it, at 3.3 V.
+  (One core; the hardware SPI and UART don't drive pins, SoftSPI and PIO do.)
+- **ESP32**: Espressif's own emulator (esp-emu) in the circuit, running MicroPython in the same way: pins, PWM, ADC, I²C, a serial port, and
+  the two DACs as real voltages. Its Wi-Fi joins a network inside the app, on which boards reach each other and the app shows their web
+  pages; if you allow it, they reach the internet too (HTTP and HTTPS where a site lets web pages read it, NTP, MQTT at three public
+  brokers). ESP-NOW and Bluetooth LE work between the boards of a circuit, and with the HM-10 module. (Slower than real time when it
+  computes a lot; no classic Bluetooth, touch pins or C++.)
 - **FPGA**: a board with a Lattice iCE40 HX1K, its logic written in Verilog or SystemVerilog and compiled by Yosys in the
   browser. It runs with the circuit around it at its 12 MHz, clock cycle by clock cycle; pins and their I/O standards are chosen from
   a list or in a `.pcf` file, and it says how much of the chip the design takes. (Logic delays aren't simulated.)
-- **Without writing code**: an Arduino can be programmed with blocks, as in Scratch (Blockly; over a
+- **Without writing code**: an Arduino, a Pico or an ESP32 can be programmed with blocks, as in Scratch (Blockly; over a
   hundred, with events, lists, sensors and displays, and blocks that take code), and an FPGA by drawing its
   inside as a schematic of gates, flip-flops, counters, memories and sheets, whose wires show their values while it runs.
   Both show the code made from them, and can be converted to it for good.
 - **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
-  light, temperature, soil moisture, accelerometer. What a sensor senses is set in the side panel.
-- **Examples**: 58 circuits, from an LED and a switch to a boost converter and a Wien bridge.
+  light, temperature, soil moisture, accelerometer, Bluetooth module, and a Wi-Fi module (ESP-01 with AT commands) that puts an Arduino on the app's network. What a sensor senses is set in the side panel.
+- **Examples**: 88 circuits (one for each simulation type among them), from an LED and a switch to a boost converter and a Wien bridge.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).
@@ -169,6 +182,7 @@ To use them:
 | `js/scope.js` | Oscilloscope (the panel at the bottom) |
 | `js/instruments.js` | Bench instruments: multimeter, oscilloscope, waveform generator, and their front panels |
 | `js/analysis.js` | The analyses besides time domain: DC operating point, AC phasors, DC sweep, AC sweep, and what they show |
+| `js/sweep.js` | Parameter sweep and Monte Carlo: the analyses run again and again, tolerances, statistics |
 | `js/lang.js`, `js/lang-data.js` | The interface's languages: translates what the page shows, by its English text |
 | `js/app.js` | Bars, dock, parameters, menus and windows, per-object undo, files, import / export, sharing |
 | `js/io.js` | Export writers (raster, BMP, vector SVG and PDF via a recording canvas), picture import, embedded circuits |
@@ -181,16 +195,22 @@ To use them:
 | `js/partbench.js` | A custom part on a bench of its own: what is on its pins, and its tests |
 | `js/partedit.js` | The part editor: form, text, drawing, trying out, making parts with AI |
 | `js/mcu.js` | Arduino boards: the processor in the circuit, its pins, time, I²C and serial port |
-| `js/modules.js` | Servo, displays, addressable LEDs and sensors |
+| `js/pico.js` | The Raspberry Pi Pico: its pins, time and what is on its I²C buses (the emulator: `js/vendor/rp2040/`) |
+| `js/esp32.js` | The ESP32: its pins, DACs, serial port and what is on its I²C bus (the emulator: `js/vendor/esp-emu/`) |
+| `js/net.js` | What is in the air: the app's Wi-Fi with its router, the way to the internet, web pages, ESP-NOW, Bluetooth LE |
+| `js/wifi.js` | The Wi-Fi module for the Arduinos: its AT commands and its small TCP/IP |
+| `js/modules.js` | Servo, displays, addressable LEDs, sensors and the Bluetooth module |
 | `js/fpga.js` | The FPGA board: a design from Yosys made into a function that runs it, its pins and time |
 | `js/fabric.js` | The FPGA's logic as a schematic: its pin parts, the Verilog made from it, what is on its wires |
-| `js/blocks.js` | The Arduino's blocks (Blockly): what they are and the sketch they make |
+| `js/blocks.js` | The boards' blocks (Blockly): what they are and the sketch they make |
+| `js/pyblocks.js` | The Pico's and the ESP32's blocks: the MicroPython program they make |
 | `js/code.js` | The code window: files, the compilers, the serial monitor, the FPGA's pins |
 | `docs/` | Datasheets of the simulated components, and where every Arduino library comes from ([list](docs/README.md)) |
-| `js/vendor/` | Third-party code: pdf.js, avr8js, Arduino's compiler, Yosys and Blockly, each with its licence |
+| `js/vendor/` | Third-party code: pdf.js, avr8js, Arduino's compiler, Yosys, Blockly, rp2040js, esp-emu and MicroPython, each with its licence |
 | `js/example-programs.js` | The Arduino and FPGA examples' programs, compiled beforehand |
 | `js/spice.js` | SPICE: reading `.model` lines into parts, the parts known by name, and the netlist export |
 | `js/kicad.js` | The KiCad schematic export (one file, or a .zip with hierarchical sheets) |
+| `js/import.js` | Whole circuits from SPICE, LTspice and KiCad: read, drawn, and checked against the file's connections |
 | `js/ai.js`, `js/picker.js` | From Whiteboard: AI with your own key (Settings → AI); the colour picker |
 | `js/richtext.js` | Nova's text: Markdown, and maths in LaTeX (typeset as in Whiteboard) |
 | `js/nova.js` | Nova: the AI side panel, its chats, what it sees of the circuit and the changes it makes |
@@ -206,7 +226,7 @@ It shows up in the palette automatically. (Or, without code: write a `.crctlbpar
 
 ## About
 
-Made by Nemes Dániel. The app is open source under the [MIT License](LICENSE). The third-party code it contains (pdf.js, avr8js, Yosys, Blockly, and Arduino's compiler, a separate program under the GPL) is credited in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Made by Nemes Dániel. The app is open source under the [MIT License](LICENSE). The third-party code it contains (pdf.js, avr8js, Yosys, Blockly, rp2040js, MicroPython, and Arduino's compiler, a separate program under the GPL) is credited in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Issues and suggestions are welcome on GitHub.
 

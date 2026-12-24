@@ -249,6 +249,48 @@ Written from the app (`python scripts/make.py --refs`). How to write them is in 
 - `ard_spi` (gives Number) — SPI: send … , what comes back
   { V: Number }
 
+## Only on the Arduino Mega (and the ESP32)
+
+- `ard_onlineon` (starts a stack) — when a line arrives over serial port 1
+  { P: 1|2|3 }
+- `ard_sendon` (does) — send … over serial port 1
+  { V: any, P: 1|2|3 }
+
+## Only on the Raspberry Pi Pico (and the ESP32)
+
+- `ard_temp` (gives Number) — temperature of the board’s chip, in °C
+- `ard_add` (does) — add … to the end of list
+  { V: any, L: a variable's name }
+- `ard_drop` (does) — remove place … of list
+  { I: Number, L: a variable's name }
+- `ard_i2cpins` (does) — I²C on pins SDA 0 , SCL 1
+  { SDA: a pin, "13" or "A0", SCL: a pin, "13" or "A0" }
+
+## Only on the ESP32
+
+- `ard_onweb` (starts a stack) — when someone opens the page /
+  { P: field ("/") }
+- `ard_onnow` (starts a stack) — when an ESP-NOW message arrives
+- `ard_dac` (does) — analog output on pin 25 : … of 255
+  { PIN: 25|26, V: Number }
+- `ard_wifi` (does) — connect to the Wi-Fi CircuitLab , password circuitlab
+  { N: field ("CircuitLab"), P: field ("circuitlab") }
+- `ard_wifiok` (gives Boolean) — Wi-Fi is connected
+- `ard_ip` (gives String) — address on the network
+- `ard_web` (gives String) — answer of the web address …
+  { U: any }
+- `ard_json` (gives any) — current.temperature_2m from the JSON …
+  { K: field ("current.temperature_2m"), V: any }
+- `ard_settime` (does) — set the clock from the internet, UTC 1 hours
+  { H: field (1) }
+- `ard_clock` (gives Number) — clock: hour
+  { W: 3|4|5|2|1|0 }
+- `ard_reply` (does) — answer with the page …
+  { V: any }
+- `ard_nowsend` (does) — ESP-NOW: send … to everyone
+  { V: any }
+- `ard_nowmsg` (gives String) — the message that arrived
+
 ## Variables and functions
 
 - `variables_get` (gives any) — item

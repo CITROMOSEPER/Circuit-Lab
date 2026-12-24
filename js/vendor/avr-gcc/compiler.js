@@ -1,5 +1,5 @@
 // From https://github.com/edrys-labs/avr-gcc-wasm (GPL-3.0, see LICENSE and README.md beside this file), with the
-// changes marked "Circuit Lab": the Uno and the Nano only, their library bundles shared, the tools gzipped and
+// changes marked "Circuit Lab": the Uno, the Nano and the Mega only, their library bundles shared (what only the Mega needs is apart), the tools gzipped and
 // their loaders named .js (not every server knows .mjs).
 //
 // AVR compiler in the browser: Arduino's avr-gcc 7.3.0 (cc1plus, as, ld, objcopy) as wasm.
@@ -12,6 +12,7 @@ import { preprocessSketch, CTAGS_ARGS } from './preprocess.js'
 export const BOARDS = {
   uno: { mcu: 'atmega328p', arch: 'avr5', nflash: 1, data: '0x800100', variant: 'standard', define: 'ARDUINO_AVR_UNO' },
   nano: { mcu: 'atmega328p', arch: 'avr5', nflash: 1, data: '0x800100', variant: 'eightanaloginputs', define: 'ARDUINO_AVR_NANO' },
+  mega: { mcu: 'atmega2560', arch: 'avr6', nflash: 4, data: '0x800200', variant: 'mega', define: 'ARDUINO_AVR_MEGA2560', more: true },
 }
 const DEVICE_MACRO = { atmega328p: '__AVR_ATmega328P__', atmega2560: '__AVR_ATmega2560__', atmega32u4: '__AVR_ATmega32U4__',
   atmega4809: '__AVR_ATmega4809__' }
@@ -127,7 +128,7 @@ export async function compile(board, { files, main }) {
   // the compile server builds in a folder named after the main file and shows paths as sketch/x.ino
   const dir = main.slice(0, -'.ino'.length)
   const mainPath = `${dir}/${main}`
-  const [sys, manifest] = await Promise.all([loadSysroot(), loadLibManifest()])
+  const [sys0, manifest, more] = await Promise.all([loadSysroot(), loadLibManifest(), b.more ? loadBundle(`sysroot-${board}.bin.gz`) : {}]), sys = { ...sys0, ...more }          // (Circuit Lab)
   const times = {}
   // libraries in arduino-cli's discovery order; their headers go into every compiler run
   const found = [], libFiles = {}
@@ -136,6 +137,7 @@ export async function compile(board, { files, main }) {
     if (manifest.libs[f].errors?.[board]) throw new CompileError(manifest.libs[f].errors[board].join('\n') + '\n')
     found.push(f)
     for (const [p, data] of Object.entries(await loadBundle(`libs/${f}${manifest.libs[f].own?.includes(board) ? '.' + board : ''}.bin.gz`))) libFiles[p] = data
+    if (manifest.libs[f][board]) for (const [p, data] of Object.entries(await loadBundle(`libs/${f}.${board}.bin.gz`))) libFiles[p] = data          // (Circuit Lab: this board's own objects)
   }
   // a library's include folders, or the ones of this board's own copy (a platform's Wire, SPI, …)
   const args = () => toolArgs(b, found.flatMap(f => manifest.libs[f].incs?.[board] ?? manifest.libs[f].inc))

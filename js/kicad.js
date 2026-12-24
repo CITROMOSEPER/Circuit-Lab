@@ -60,6 +60,9 @@ const KiCad = (() => {
 
   /* ---------- the schematic ---------- */
 
+  /** A part as it is here, for reading the file back (js/import.js): its type and its values, but for long ones (programs, sounds). */
+  const kept = (c) => JSON.stringify({ type: c.type, props: Object.fromEntries(Object.entries(c.props || {}).filter(([, v]) => JSON.stringify(v ?? null).length < 400)) });
+
   /** { files: [{ name, text }] }, the first the circuit itself. title: its name; showNames, values as the board has them. */
   function write(root, title) {
     const base = title.replace(/[^\w\- ]+/g, '_').trim() || 'circuit', files = [], rootId = uuid(), refs = new Set(), syms = new Map(), symNames = new Set();
@@ -165,7 +168,8 @@ const KiCad = (() => {
     (property "Reference" ${q(ref)} (at ${at(...p1)} ${fa}) ${font(1.27, pwr ? ' hide' : '')})
     (property "Value" ${q(val)} (at ${at(...pos)} ${fa}) ${font(1.27, shown || pwr ? '' : ' hide')})
     (property "Footprint" "" (at ${at(c.x, c.y)} 0) ${font(1.27, ' hide')})
-    (property "Datasheet" "" (at ${at(c.x, c.y)} 0) ${font(1.27, ' hide')})
+    (property "Datasheet" "" (at ${at(c.x, c.y)} 0) ${font(1.27, ' hide')})${pwr ? '' : `
+    (property "CircuitLab" ${q(kept(c))} (at ${at(c.x, c.y)} 0) ${font(1.27, ' hide')})`}
     ${termsOf(c).map((_, k) => `(pin "${k + 1}" (uuid ${uuid()}))`).join(' ')}
     (instances (project ${q(base)} (path "${path}" (reference ${q(ref)}) (unit 1)))))`);
       }

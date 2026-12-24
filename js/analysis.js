@@ -9,6 +9,7 @@
 //   AC sweep          the probes' gain and phase over frequency (a Bode plot), small-signal, around
 //                     the operating point: every function generator and waveform-generator output is
 //                     a 1 V source (an AC current source, 1 A), so the gain is the transfer from it.
+//   Parameter sweep, Monte Carlo: these again and again, with other values (js/sweep.js).
 //   AC phasors        amplitude and phase of every voltage and current at one frequency, each generator
 //                     at its own amplitude and phase; and each two-ended part's complex impedance.
 // The operating point and the phasors are shown on the circuit itself (drawResults), with their figures
@@ -444,6 +445,7 @@ function sheetPathName(app, scope) {
 class AnalysisPanel extends InstrPanel {
   /* In a window like the gallery's (it doesn't move): the circuit waits behind it. */
   constructor(app) { super(app, '__analysis', 'analysis', 0, document.getElementById('analysis')); }
+  closing() { this.job = null; }                              // (circuits still being worked out are given up)
   get cfg() { return this.app.analysisCfg(); }
   get mode() { return this.cfg.mode; }
   setCfg(k, v, rerun = true) { this.cfg[k] = v; this.app.saveSettings(); this.build(); if (rerun) this.run(); }
@@ -464,13 +466,14 @@ class AnalysisPanel extends InstrPanel {
   }
   renderControls() {
     const cfg = this.cfg, app = this.app;
-    const again = this.pill('Run again', () => this.run());
+    const again = this.pill('Run again', () => this.run(true));
     again.title = 'Work it out again';
     const csv = this.pill('Copy CSV', () => this.copyCsv());
     csv.title = 'Copy the results as comma-separated values';
     this.tools.append(again, csv);
     const g = this.group(this.body);
-    if (this.mode === 'op') {
+    if (MANY(this.mode)) SweepPanel.controls(this, g);
+    else if (this.mode === 'op') {
       this.note(g, 'Capacitors open, inductors shorted, every source at its DC value (a function generator at its offset).');
     } else if (this.mode === 'phasor') {
       this.row(g, 'Frequency', this.number(app.results?.f || app.phasorF || 0, 'Hz', (v) => { app.phasorF = v; app.showResults(); this.build(); this.run(); }, { min: 1e-3 }));
@@ -493,9 +496,12 @@ class AnalysisPanel extends InstrPanel {
     this.out = document.createElement('div');
     this.out.className = 'an-out';
     this.body.appendChild(this.out);
+    if (this.mode === 'mc') SweepPanel.tolerances(this);
     this.showResult();
   }
-  run() {
+  run(again) {
+    if (MANY(this.mode)) { this.net = this.app.net; SweepPanel.run(this, again); return; }
+    this.job = null;
     const t0 = performance.now();
     let res;
     try { res = this.mode === 'op' ? Analysis.op(this.app) : this.mode === 'phasor' ? this.phasors() : this.mode === 'dc' ? Analysis.dc(this.app, { src: this.cfg.dcSrc, start: this.cfg.dcStart, stop: this.cfg.dcStop, n: this.cfg.dcN }) : this.mode === 'ac' ? Analysis.ac(this.app, { f0: this.cfg.acF0, f1: this.cfg.acF1, ppd: this.cfg.acPpd }) : null; }
@@ -526,6 +532,7 @@ class AnalysisPanel extends InstrPanel {
     this.cv = null;
     if (!r || r.mode !== this.mode) return;
     if (r.error) { const p = document.createElement('p'); p.className = 'an-msg'; p.textContent = r.error; out.appendChild(p); return; }
+    if (MANY(this.mode)) { SweepPanel.show(this, out); return; }
     if (ON_BOARD(this.mode)) {
       if (r.probes.length) {
         const g = this.group(out, 'Probes');
@@ -563,6 +570,7 @@ class AnalysisPanel extends InstrPanel {
   draw() {
     const r = this.result;
     if (!this.cv || !r || r.error || r.mode !== this.mode) return;
+    if (MANY(this.mode)) { SweepPanel.draw(this); return; }
     const f = this.fit(this.cv);
     if (!f) return;
     const { ctx, W, H } = f, ink2 = this.css('--ink-2'), grid = this.css('--scope-grid');
@@ -580,7 +588,8 @@ class AnalysisPanel extends InstrPanel {
     const r = this.result;
     if (!r || r.error) return;
     let rows;
-    if (ON_BOARD(this.mode)) rows = [['Part', 'Quantity', 'Value', ...(this.mode === 'phasor' ? ['Complex form'] : [])], ...r.probes.map((p) => ['Probe', p.label, p.value]), ...r.parts.flatMap((p) => p.rows.map((q) => [p.name, ...q]))];
+    if (MANY(this.mode)) { rows = SweepPanel.csv(r); if (!rows) return; }
+    else if (ON_BOARD(this.mode)) rows = [['Part', 'Quantity', 'Value', ...(this.mode === 'phasor' ? ['Complex form'] : [])], ...r.probes.map((p) => ['Probe', p.label, p.value]), ...r.parts.flatMap((p) => p.rows.map((q) => [p.name, ...q]))];
     else if (this.mode === 'dc') rows = [[r.src.label, ...r.series.map((s) => s.label)], ...r.xs.map((x, i) => [x, ...r.series.map((s) => s.y[i])])];
     else rows = [['Frequency (Hz)', ...r.series.flatMap((s) => [`${s.label} (dB)`, `${s.label} (°)`])], ...r.freqs.map((x, i) => [x, ...r.series.flatMap((s) => [s.mag[i], s.ph[i]])])];
     const text = rows.map((row) => row.map((v) => (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(',')).join('\n');

@@ -213,6 +213,7 @@ function buildNetlist(root, scope0 = '') {
   let N = 1;
   for (const p of list) {
     const r = find(p.i);
+    p.root = groundRoots.has(r) ? -1 : r;                                             // (which net it is on, buses too)
     if (lone.has(r) && !groundRoots.has(r)) { p.node = 0; p.lone = lone.get(r); continue; }
     if (groundRoots.has(r) || busRoots.has(r)) { p.node = 0; continue; }
     if (!nodeOf.has(r)) nodeOf.set(r, N++);

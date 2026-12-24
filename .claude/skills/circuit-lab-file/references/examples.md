@@ -89,7 +89,7 @@ D1 diode A=N2 K=N4
 D2 diode A=N3 K=N4
 D3 diode A=GND K=N2
 D4 diode A=GND K=N3
-C1 capacitor 1=N4 2=GND c=470µ
+C1 capacitor 1=N4 2=GND c=47µ
 R1 resistor 1=N4 2=GND r=1k
 ```
 settings: dt 0.00002, rate 0.03
@@ -108,11 +108,11 @@ settings: dt 0.00001, rate 0.009
 A coil and a fast switch make 12 V out of 5 V.
 ```
 V1 rail +=VCC v=5
-L1 inductor 1=VCC 2=N1 l=330µ
+L1 inductor 1=VCC 2=N1 l=1m
 M1 nmos G=N2 D=N1 S=GND k=2
 V2 ac +=N2 -=GND wave=pulse f=50k duty=600m
 D1 diode A=N1 K=N3
-C1 capacitor 1=N3 2=GND c=10µ
+C1 capacitor 1=N3 2=GND c=4.7µ
 R1 resistor 1=N3 2=GND r=100
 ```
 settings: dt 5e-7, rate 0.0006
@@ -408,6 +408,75 @@ V2 rail +=VCC2 v=12
 ```
 settings: dt 0.001, rate 0.96
 
+### Two tones beating (Simulation types)
+Time domain: 1 kHz and 1.1 kHz in series grow and fade together, a hundred times a second.
+```
+V1 ac +=N1 -=GND amp=1 f=1k
+V2 ac +=N2 -=N1 amp=1 f=1.1k
+R1 resistor 1=N2 2=GND r=1k
+```
+settings: dt 0.000005, rate 0.003
+
+### Bias point (Simulation types)
+DC operating point: where a transistor amplifier rests without a signal. Every voltage and current is on the circuit.
+```
+R1 resistor 1=VCC 2=N1 r=47k
+R2 resistor 1=N1 2=GND r=10k
+Q1 npn B=N1 C=N2 E=N3
+R3 resistor 1=VCC 2=N2 r=2.2k
+R4 resistor 1=N3 2=GND r=470
+V1 rail +=VCC v=12
+```
+settings: dt 0.00001, rate 0.012
+
+### Phasors of a series circuit (Simulation types)
+AC phasors: amplitude and angle at one frequency. At 1.59 kHz the coil and the capacitor cancel out: try it in the bar.
+```
+V1 ac +=N1 -=GND f=1k
+R1 resistor 1=N1 2=N2 r=100
+L1 inductor 1=N2 2=N3 l=10m
+C1 capacitor 1=N3 2=GND c=1µ
+```
+settings: dt 0.000005, rate 0.003
+
+### Zener curve (Simulation types)
+DC sweep: the source goes from −3 to 12 V, and the Zener diode holds the output at 5.1 V.
+```
+V1 dc +=N1 -=GND v=9
+R1 resistor 1=N1 2=N2 r=220
+D1 zener A=GND K=N2 vz=5.1
+```
+settings: dt 0.00001, rate 0.012
+
+### Band-pass curve (Simulation types)
+AC sweep: a Bode plot of a series coil and capacitor, which let only what is near 1 kHz through.
+```
+V1 ac +=N1 -=GND amp=1 f=1k
+L1 inductor 1=N1 2=N2 l=100m
+C1 capacitor 1=N2 2=N3 c=253n
+R1 resistor 1=N3 2=GND r=220
+```
+settings: dt 0.000005, rate 0.003
+
+### Damping, step by step (Simulation types)
+Parameter sweep: the same step with R1 from 20 to 400 Ω, from ringing to creeping.
+```
+V1 ac +=N1 -=GND wave=square amp=2.5 f=250 offset=2.5
+R1 resistor 1=N1 2=N2 r=100
+L1 inductor 1=N2 2=N3 l=10m
+C1 capacitor 1=N3 2=GND c=1µ
+```
+settings: dt 0.000002, rate 0.0012
+
+### Two hundred filters (Simulation types)
+Monte Carlo: how far the cut-off of a low-pass is off with 5% resistors and 10% capacitors, and how many stay from 1.5 to 1.7 kHz.
+```
+V1 ac +=N1 -=GND amp=1 f=1k
+R1 resistor 1=N1 2=N2 r=1k
+C1 capacitor 1=N2 2=GND c=100n
+```
+settings: dt 0.000005, rate 0.003
+
 ### Blink (Arduino, code)
 The first program of every Arduino. Double-tap the board to change it.
 ```
@@ -461,6 +530,17 @@ A Nano shows a DHT22’s temperature and humidity on an OLED.
 A1 nano A4=N1 A5=N2 5V=5V RESET=N3 GND=GND D2=N4 GND=GND RESET=N3
 DHT1 dht VCC=5V DATA=N4 GND=GND temp=21.5 hum=48
 OLED1 oled GND=GND VCC=5V SCL=N2 SDA=N1
+```
+settings: dt 0.0001, rate 1
+
+### Wi-Fi thermometer (Arduino, code)
+An Uno with a web page: select the Wi-Fi module and choose Web page to read the temperature and switch the light.
+```
+A1 uno 5V=5V GND=GND GND=GND GND=GND D9=N1 D7=DATA D3=ESP RX D2=ESP TX
+WF1 wifimodule VCC=5V GND=GND TXD=ESP TX RXD=ESP RX
+R1 resistor 1=N1 2=N2 r=330
+D1 led A=N2 K=GND color=yellow
+DHT1 dht VCC=5V DATA=DATA GND=GND temp=21.5 hum=48
 ```
 settings: dt 0.0001, rate 1
 
@@ -539,6 +619,387 @@ Temperature and humidity on an LCD, read every two seconds. Change them on the s
 A1 uno 5V=5V GND=GND GND=GND A4=N1 A5=N2 SCL=N2 SDA=N1 GND=GND D7=N3
 DHT1 dht VCC=5V DATA=N3 GND=GND temp=22.5 hum=48
 LCD1 lcd GND=GND VCC=5V SDA=N1 SCL=N2 wiring=I²C (4 wires)
+```
+settings: dt 0.0001, rate 1
+
+### Scrolling text (Arduino Mega, code)
+Sixteen pins drive 64 LEDs, a column at a time, each through a transistor: two whole ports are written at once. Change the text in the code.
+```
+A1 mega 5V=N1 GND=GND GND=GND GND=GND 5V=N1 D23=R2 D25=R4 D27=R6 D29=R8 D31=T7 D33=T5 D35=T3 D37=T1 GND=GND 5V=N1 D22=R1 D24=R3 D26=R5 D28=R7 D30=T8 D32=T6 D34=T4 D36=T2 GND=GND
+DS1 ledmatrix R1=N2 R2=N3 R3=N4 R4=N5 R5=N6 R6=N7 R7=N8 R8=N9 C1=C1 C2=C2 C3=C3 C4=C4 C5=C5 C6=C6 C7=C7 C8=C8 rows=8 cols=8
+M1 nmos G=T1 D=C1 S=GND
+R1 resistor 1=R1 2=N2 r=100
+M2 nmos G=T2 D=C2 S=GND
+R2 resistor 1=R2 2=N3 r=100
+M3 nmos G=T3 D=C3 S=GND
+R3 resistor 1=R3 2=N4 r=100
+M4 nmos G=T4 D=C4 S=GND
+R4 resistor 1=R4 2=N5 r=100
+M5 nmos G=T5 D=C5 S=GND
+R5 resistor 1=R5 2=N6 r=100
+M6 nmos G=T6 D=C6 S=GND
+R6 resistor 1=R6 2=N7 r=100
+M7 nmos G=T7 D=C7 S=GND
+R7 resistor 1=R7 2=N8 r=100
+M8 nmos G=T8 D=C8 S=GND
+R8 resistor 1=R8 2=N9 r=100
+```
+settings: dt 0.001, rate 1
+
+### Eight knobs, eight lights (Arduino Mega, code)
+Eight analog inputs (A8 to A15) dim eight LEDs on eight PWM pins (2 to 9): more than an Uno has.
+```
+A1 mega 5V=5V GND=GND GND=GND A8=A8 A9=A9 A10=A10 A11=A11 A12=A12 A13=A13 A14=A14 A15=A15 GND=GND D9=D9 D8=D8 D7=D7 D6=D6 D5=D5 D4=D4 D3=D3 D2=D2 5V=5V GND=GND 5V=5V GND=GND
+RV1 pot 1=GND 2=5V W=A8 pos=111m
+R1 resistor 1=D2 2=N1 r=330
+D1 led A=N1 K=GND
+RV2 pot 1=GND 2=5V W=A9 pos=222m
+R2 resistor 1=D3 2=N2 r=330
+D2 led A=N2 K=GND color=orange
+RV3 pot 1=GND 2=5V W=A10 pos=333m
+R3 resistor 1=D4 2=N3 r=330
+D3 led A=N3 K=GND color=yellow
+RV4 pot 1=GND 2=5V W=A11 pos=444m
+R4 resistor 1=D5 2=N4 r=330
+D4 led A=N4 K=GND color=green
+RV5 pot 1=GND 2=5V W=A12 pos=556m
+R5 resistor 1=D6 2=N5 r=330
+D5 led A=N5 K=GND color=blue
+RV6 pot 1=GND 2=5V W=A13 pos=667m
+R6 resistor 1=D7 2=N6 r=330
+D6 led A=N6 K=GND color=white
+RV7 pot 1=GND 2=5V W=A14 pos=778m
+R7 resistor 1=D8 2=N7 r=330
+D7 led A=N7 K=GND
+RV8 pot 1=GND 2=5V W=A15 pos=889m
+R8 resistor 1=D9 2=N8 r=330
+D8 led A=N8 K=GND color=green
+```
+settings: dt 0.0001, rate 1
+
+### Step sequencer (Arduino Mega, code)
+Sixteen buttons and sixteen lights, each on a pin of its own. A button puts a note on its step or takes it away; the knobs set the tempo and the note. Turn your sound on.
+```
+A1 mega 5V=5V GND=GND GND=GND A0=A0 A1=A1 GND=GND D9=N1 5V=5V D23=23 D25=25 D27=27 D29=29 D31=31 D33=33 D35=35 D37=37 D39=39 D41=41 D43=43 D45=45 D47=47 D49=49 D51=51 D53=53 GND=GND 5V=5V D22=22 D24=24 D26=26 D28=28 D30=30 D32=32 D34=34 D36=36 D38=38 D40=40 D42=42 D44=44 D46=46 D48=48 D50=50 D52=52 GND=GND
+R1 resistor 1=22 2=N2 r=330
+D1 led A=N2 K=GND
+S1 button 1=38 2=GND
+R2 resistor 1=23 2=N3 r=330
+D2 led A=N3 K=GND
+S2 button 1=39 2=GND
+R3 resistor 1=24 2=N4 r=330
+D3 led A=N4 K=GND
+S3 button 1=40 2=GND
+R4 resistor 1=25 2=N5 r=330
+D4 led A=N5 K=GND
+S4 button 1=41 2=GND
+R5 resistor 1=26 2=N6 r=330
+D5 led A=N6 K=GND color=yellow
+S5 button 1=42 2=GND
+R6 resistor 1=27 2=N7 r=330
+D6 led A=N7 K=GND color=yellow
+S6 button 1=43 2=GND
+R7 resistor 1=28 2=N8 r=330
+D7 led A=N8 K=GND color=yellow
+S7 button 1=44 2=GND
+R8 resistor 1=29 2=N9 r=330
+D8 led A=N9 K=GND color=yellow
+S8 button 1=45 2=GND
+R9 resistor 1=30 2=N10 r=330
+D9 led A=N10 K=GND color=green
+S9 button 1=46 2=GND
+R10 resistor 1=31 2=N11 r=330
+D10 led A=N11 K=GND color=green
+S10 button 1=47 2=GND
+R11 resistor 1=32 2=N12 r=330
+D11 led A=N12 K=GND color=green
+S11 button 1=48 2=GND
+R12 resistor 1=33 2=N13 r=330
+D12 led A=N13 K=GND color=green
+S12 button 1=49 2=GND
+R13 resistor 1=34 2=N14 r=330
+D13 led A=N14 K=GND color=blue
+S13 button 1=50 2=GND
+R14 resistor 1=35 2=N15 r=330
+D14 led A=N15 K=GND color=blue
+S14 button 1=51 2=GND
+R15 resistor 1=36 2=N16 r=330
+D15 led A=N16 K=GND color=blue
+S15 button 1=52 2=GND
+R16 resistor 1=37 2=N17 r=330
+D16 led A=N17 K=GND color=blue
+S16 button 1=53 2=GND
+RV1 pot 1=GND 2=5V W=A0 pos=600m
+RV2 pot 1=GND 2=5V W=A1
+BZ1 buzzer_a 1=N1 2=GND
+```
+settings: dt 0.001, rate 1
+
+### Chasing lights (Mega in blocks, blocks)
+Sixteen LEDs on pins 22 to 37: a loop with a variable is enough for all of them.
+```
+A1 mega 5V=N1 GND=GND GND=GND GND=GND 5V=N1 D23=23 D25=25 D27=27 D29=29 D31=31 D33=33 D35=35 D37=37 GND=GND 5V=N1 D22=22 D24=24 D26=26 D28=28 D30=30 D32=32 D34=34 D36=36 GND=GND
+R1 resistor 1=22 2=N2 r=330
+D1 led A=N2 K=GND
+R2 resistor 1=23 2=N3 r=330
+D2 led A=N3 K=GND
+R3 resistor 1=24 2=N4 r=330
+D3 led A=N4 K=GND
+R4 resistor 1=25 2=N5 r=330
+D4 led A=N5 K=GND
+R5 resistor 1=26 2=N6 r=330
+D5 led A=N6 K=GND color=yellow
+R6 resistor 1=27 2=N7 r=330
+D6 led A=N7 K=GND color=yellow
+R7 resistor 1=28 2=N8 r=330
+D7 led A=N8 K=GND color=yellow
+R8 resistor 1=29 2=N9 r=330
+D8 led A=N9 K=GND color=yellow
+R9 resistor 1=30 2=N10 r=330
+D9 led A=N10 K=GND color=green
+R10 resistor 1=31 2=N11 r=330
+D10 led A=N11 K=GND color=green
+R11 resistor 1=32 2=N12 r=330
+D11 led A=N12 K=GND color=green
+R12 resistor 1=33 2=N13 r=330
+D12 led A=N13 K=GND color=green
+R13 resistor 1=34 2=N14 r=330
+D13 led A=N14 K=GND color=blue
+R14 resistor 1=35 2=N15 r=330
+D14 led A=N15 K=GND color=blue
+R15 resistor 1=36 2=N16 r=330
+D15 led A=N16 K=GND color=blue
+R16 resistor 1=37 2=N17 r=330
+D16 led A=N17 K=GND color=blue
+```
+settings: dt 0.001, rate 1
+
+### Crossroads (Mega in blocks, blocks)
+Two roads and a crossing for people: eight lights, and a button that lets them walk.
+```
+A1 mega 5V=N1 GND=GND GND=GND GND=GND D2=N2 5V=N1 GND=GND 5V=N1 D30=30 D32=32 D34=34 D36=36 D38=38 D40=40 D42=42 D44=44 GND=GND
+R1 resistor 1=30 2=N3 r=330
+D1 led A=N3 K=GND
+R2 resistor 1=32 2=N4 r=330
+D2 led A=N4 K=GND color=yellow
+R3 resistor 1=34 2=N5 r=330
+D3 led A=N5 K=GND color=green
+R4 resistor 1=36 2=N6 r=330
+D4 led A=N6 K=GND
+R5 resistor 1=38 2=N7 r=330
+D5 led A=N7 K=GND color=yellow
+R6 resistor 1=40 2=N8 r=330
+D6 led A=N8 K=GND color=green
+R7 resistor 1=42 2=N9 r=330
+D7 led A=N9 K=GND
+R8 resistor 1=44 2=N10 r=330
+D8 led A=N10 K=GND color=green
+S1 button 1=N2 2=GND
+```
+settings: dt 0.0001, rate 1
+
+### Scoreboard (Mega in blocks, blocks)
+Four digits without any other chip: 28 segments on 28 pins. Two buttons count for the two teams, the third starts again.
+```
+A1 mega 5V=N1 GND=GND GND=GND GND=GND D8=N2 D4=D4 D3=D3 D2=D2 5V=N1 D23=23 D25=25 D27=27 D29=29 D31=31 D33=33 D35=35 D37=37 D39=39 D41=41 D43=43 D45=45 D47=47 D49=49 GND=GND 5V=N1 D22=22 D24=24 D26=26 D28=28 D30=30 D32=32 D34=34 D36=36 D38=38 D40=40 D42=42 D44=44 D46=46 D48=48 GND=GND
+DS1 seg7 a=N3 b=N4 c=N5 d=N6 e=N7 f=N8 g=N9 CC=GND
+R1 resistor 1=22 2=N3 r=470
+R2 resistor 1=23 2=N4 r=470
+R3 resistor 1=24 2=N5 r=470
+R4 resistor 1=25 2=N6 r=470
+R5 resistor 1=26 2=N7 r=470
+R6 resistor 1=27 2=N8 r=470
+R7 resistor 1=28 2=N9 r=470
+DS2 seg7 a=N10 b=N11 c=N12 d=N13 e=N14 f=N15 g=N16 CC=GND
+R8 resistor 1=29 2=N10 r=470
+R9 resistor 1=30 2=N11 r=470
+R10 resistor 1=31 2=N12 r=470
+R11 resistor 1=32 2=N13 r=470
+R12 resistor 1=33 2=N14 r=470
+R13 resistor 1=34 2=N15 r=470
+R14 resistor 1=35 2=N16 r=470
+DS3 seg7 a=N17 b=N18 c=N19 d=N20 e=N21 f=N22 g=N23 CC=GND color=yellow
+R15 resistor 1=36 2=N17 r=470
+R16 resistor 1=37 2=N18 r=470
+R17 resistor 1=38 2=N19 r=470
+R18 resistor 1=39 2=N20 r=470
+R19 resistor 1=40 2=N21 r=470
+R20 resistor 1=41 2=N22 r=470
+R21 resistor 1=42 2=N23 r=470
+DS4 seg7 a=N24 b=N25 c=N26 d=N27 e=N28 f=N29 g=N30 CC=GND color=yellow
+R22 resistor 1=43 2=N24 r=470
+R23 resistor 1=44 2=N25 r=470
+R24 resistor 1=45 2=N26 r=470
+R25 resistor 1=46 2=N27 r=470
+R26 resistor 1=47 2=N28 r=470
+R27 resistor 1=48 2=N29 r=470
+R28 resistor 1=49 2=N30 r=470
+S1 button 1=D4 2=GND
+S2 button 1=D3 2=GND
+S3 button 1=D2 2=GND
+BZ1 buzzer_a 1=N2 2=GND
+```
+settings: dt 0.001, rate 1
+
+### Pico dimmer (Raspberry Pi Pico, code)
+A Pico in MicroPython: the knob dims the LED, and its own LED blinks.
+```
+A1 pico GND=GND GND=GND GND=GND GND=GND GP15=N1 GND=GND 3V3=N2 GND=GND GP26=N3 GND=GND GND=GND
+R1 resistor 1=N4 2=N1 r=220
+D1 led A=N4 K=GND color=green
+RV1 pot 1=GND 2=N2 W=N3 pos=400m
+```
+settings: dt 0.0001, rate 1
+
+### Pico weather station (Raspberry Pi Pico, code)
+A Pico shows a DHT22’s temperature on an OLED, with its history as a curve.
+```
+A1 pico GP0=N1 GP1=N2 GND=GND GND=GND GND=GND GND=GND GND=GND 3V3=3V3 GND=GND GND=GND GND=GND GP16=N3
+OLED1 oled GND=GND VCC=3V3 SCL=N2 SDA=N1
+DHT1 dht VCC=3V3 DATA=N3 GND=GND temp=21.5 hum=48
+```
+settings: dt 0.0001, rate 1
+
+### Pico rainbow (Raspberry Pi Pico, code)
+Eight color LEDs driven by the Pico’s PIO; the button changes the pattern.
+```
+A1 pico GND=GND GND=GND GND=GND GND=GND GP14=N1 VBUS=5V GND=GND GND=GND GP22=N2 GND=GND GND=GND
+PX1 neopixel DIN=N2 5V=5V GND=GND
+S1 button 1=GND 2=N1
+```
+settings: dt 0.0001, rate 1
+
+### Pico traffic light (Pico in blocks, blocks)
+A function of your own sets three lights at once. Double-tap the board to see its blocks.
+```
+A1 pico GND=GND GND=GND GP7=N1 GND=GND GP10=N2 GP13=N3 GND=GND GND=GND GND=GND GND=GND GND=GND
+R1 resistor 1=N4 2=N1 r=220
+D1 led A=N4 K=GND
+R2 resistor 1=N5 2=N2 r=220
+D2 led A=N5 K=GND color=yellow
+R3 resistor 1=N6 2=N3 r=220
+D3 led A=N6 K=GND color=green
+```
+settings: dt 0.0001, rate 1
+
+### Pico color knob (Pico in blocks, blocks)
+The knob turns eight LEDs through the colors of the rainbow.
+```
+A1 pico GND=GND GND=GND GND=GND GND=GND VBUS=5V GND=GND 3V3=N1 GND=GND GP26=N2 GP22=N3 GND=GND GND=GND
+RV1 pot 1=GND 2=N1 W=N2 pos=400m
+PX1 neopixel DIN=N3 5V=5V GND=GND
+```
+settings: dt 0.0001, rate 1
+
+### Pico parking sensor (Pico in blocks, blocks)
+The nearer, the faster it beeps. Two resistors bring the sensor’s 5 V down to the Pico’s 3.3 V. Turn your sound on.
+```
+A1 pico GND=GND GND=GND GND=GND GND=GND GP14=N1 GP15=N2 VBUS=5V GND=GND GND=GND GND=GND GND=GND GP16=N3
+US1 ultrasonic VCC=5V TRIG=N2 ECHO=N4 GND=GND dist=60
+R1 resistor 1=N4 2=N1 r=1k
+R2 resistor 1=N1 2=GND r=2k
+R3 resistor 1=N3 2=N5 r=330
+LS1 speaker 1=N5 2=GND vfs=120m
+```
+settings: dt 0.0001, rate 1
+
+### Pico thermometer (Pico in blocks, blocks)
+The temperature in big digits, and a list of the last ones as a curve. Change it on the sensor.
+```
+A1 pico GP0=N1 GP1=N2 GND=GND GND=GND GND=GND GND=GND GND=GND 3V3=3V3 GND=GND GND=GND GND=GND GP16=N3
+OLED1 oled GND=GND VCC=3V3 SCL=N2 SDA=N1
+DHT1 dht VCC=3V3 DATA=N3 GND=GND temp=21.5 hum=48
+```
+settings: dt 0.0001, rate 1
+
+### ESP32 waveforms (ESP32, code)
+The two analog outputs (DACs) on pins 25 and 26 draw a sine and a sawtooth, step by step.
+```
+A1 esp32 IO25=N1 IO26=N2 GND=GND GND=GND
+R1 resistor 1=N1 2=GND r=10k
+R2 resistor 1=N2 2=GND r=10k
+```
+settings: dt 0.00005, rate 0.1
+
+### Internet weather clock (ESP32, code)
+Over the app’s Wi-Fi: the time from an NTP server, and the weather at Greenwich from open-meteo.com. The app asks before it goes online.
+```
+A1 esp32 GND=GND IO22=SCL IO21=SDA GND=GND 3V3=3V3
+OLED1 oled GND=GND VCC=3V3 SCL=SCL SDA=SDA
+```
+settings: dt 0.0001, rate 1
+
+### ESP32 web switch (ESP32, code)
+A web server on the board: select it and choose Web page in its parameters to switch the light and read the knob.
+```
+A1 esp32 IO34=N1 GND=GND IO4=N2 GND=GND 3V3=3V3
+R1 resistor 1=N2 2=N3 r=220
+D1 led A=N3 K=GND color=yellow
+RV1 pot 1=GND 2=3V3 W=N1 pos=400m
+```
+settings: dt 0.0001, rate 1
+
+### ESP-NOW remote (ESP32, code,code)
+Two ESP32s without any network: the button on one switches the light on the other. Both run the same program.
+```
+A1 esp32 GND=GND IO4=N1 IO15=N2 GND=GND
+R1 resistor 1=N1 2=N3 r=220
+D1 led A=N3 K=GND color=green
+S1 button 1=N2 2=GND
+A2 esp32 GND=GND IO4=N4 IO15=N5 GND=GND
+R2 resistor 1=N4 2=N6 r=220
+D2 led A=N6 K=GND
+S2 button 1=N5 2=GND
+```
+settings: dt 0.0001, rate 1
+
+### Bluetooth dimmer (ESP32, code,code)
+An Uno sends its knob through a Bluetooth module (HM-10); the ESP32 finds it, connects, and dims its light.
+```
+A1 uno 5V=5V GND=GND GND=GND A0=N1 GND=GND D1=RXD D0=TXD
+RV1 pot 1=GND 2=5V W=N1 pos=700m
+BT1 btmodule VCC=5V GND=GND TXD=TXD RXD=RXD bt=Knob
+A2 esp32 GND=GND IO4=N2 GND=GND
+R1 resistor 1=N2 2=N3 r=220
+D1 led A=N3 K=GND color=blue
+```
+settings: dt 0.0001, rate 1
+
+### Knob to voltage (ESP32 in blocks, blocks)
+What the knob gives on an analog input comes out of an analog output, a real voltage and not pulses.
+```
+A1 esp32 IO34=N1 IO25=N2 GND=GND GND=GND 3V3=3V3
+RV1 pot 1=GND 2=3V3 W=N1 pos=600m
+R1 resistor 1=N2 2=GND r=10k
+VM1 voltmeter +=N2 -=GND
+```
+settings: dt 0.0001, rate 1
+
+### Web page in blocks (ESP32 in blocks, blocks)
+A web server without a line of code: select the board and choose Web page to switch the light.
+```
+A1 esp32 GND=GND IO4=N1 GND=GND
+R1 resistor 1=N1 2=N2 r=220
+D1 led A=N2 K=GND color=yellow
+```
+settings: dt 0.0001, rate 1
+
+### ESP-NOW doorbell (ESP32 in blocks, blocks,blocks)
+The button on one ESP32 rings the bell of the other. Turn your sound on.
+```
+A1 esp32 GND=GND IO4=N1 GND=GND
+S1 button 1=N1 2=GND
+A2 esp32 GND=GND IO19=N2 GND=GND
+R1 resistor 1=N2 2=N3 r=220
+LS1 speaker 1=N3 2=GND vfs=150m
+```
+settings: dt 0.0001, rate 1
+
+### Outdoor thermometer (ESP32 in blocks, blocks)
+Blocks fetch the temperature at Greenwich from the internet and write it on the screen. The app asks before it goes online.
+```
+A1 esp32 GND=GND IO22=SCL IO21=SDA GND=GND 3V3=3V3
+OLED1 oled GND=GND VCC=3V3 SCL=SCL SDA=SDA
 ```
 settings: dt 0.0001, rate 1
 

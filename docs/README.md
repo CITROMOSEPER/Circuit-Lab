@@ -8,7 +8,7 @@ fetched on 23 December 2026.
 
 ## Arduino boards
 
-Online: [Uno](https://docs.arduino.cc/hardware/uno-rev3/), [Nano](https://docs.arduino.cc/hardware/nano/), [the language](https://docs.arduino.cc/language-reference/), [avr-libc](https://avrdudes.github.io/avr-libc/avr-libc-user-manual/).
+Online: [Uno](https://docs.arduino.cc/hardware/uno-rev3/), [Nano](https://docs.arduino.cc/hardware/nano/), [Mega](https://docs.arduino.cc/hardware/mega-2560/), [the language](https://docs.arduino.cc/language-reference/), [avr-libc](https://avrdudes.github.io/avr-libc/avr-libc-user-manual/).
 
 | In Circuit Lab | Document | From |
 | --- | --- | --- |
@@ -18,8 +18,34 @@ Online: [Uno](https://docs.arduino.cc/hardware/uno-rev3/), [Nano](https://docs.a
 | Arduino Nano | [Arduino Nano - datasheet](datasheets/Arduino%20Nano%20-%20datasheet.pdf) (13 p.) | [docs.arduino.cc](https://docs.arduino.cc/resources/datasheets/A000005-datasheet.pdf) |
 | Arduino Nano | [Arduino Nano - schematic](datasheets/Arduino%20Nano%20-%20schematic.pdf) (2 p.) | [docs.arduino.cc](https://docs.arduino.cc/resources/schematics/A000005-schematics.pdf) |
 | Arduino Nano | [Arduino Nano - pinout](datasheets/Arduino%20Nano%20-%20pinout.pdf) (3 p.) | [docs.arduino.cc](https://docs.arduino.cc/resources/pinouts/A000005-full-pinout.pdf) |
-| the processor of both | [ATmega328P - datasheet](datasheets/ATmega328P%20-%20datasheet.pdf) (294 p.) | [ww1.microchip.com](https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf) |
-| the processor of both | [AVR instruction set manual](datasheets/AVR%20instruction%20set%20manual.pdf) (166 p.) | [ww1.microchip.com](https://ww1.microchip.com/downloads/en/DeviceDoc/AVR-InstructionSet-Manual-DS40002198.pdf) |
+| Arduino Mega | [Arduino Mega 2560 Rev3 - datasheet](datasheets/Arduino%20Mega%202560%20Rev3%20-%20datasheet.pdf) (16 p.) | [docs.arduino.cc](https://docs.arduino.cc/resources/datasheets/A000067-datasheet.pdf) |
+| Arduino Mega | [Arduino Mega 2560 Rev3 - pinout](datasheets/Arduino%20Mega%202560%20Rev3%20-%20pinout.pdf) (4 p.) | [docs.arduino.cc](https://docs.arduino.cc/resources/pinouts/A000067-full-pinout.pdf) |
+| the Uno's and the Nano's processor | [ATmega328P - datasheet](datasheets/ATmega328P%20-%20datasheet.pdf) (294 p.) | [ww1.microchip.com](https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf) |
+| the Mega's processor | [ATmega2560 - datasheet](datasheets/ATmega2560%20-%20datasheet.pdf) (436 p.) | [ww1.microchip.com](https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega640-1280-1281-2560-2561-Datasheet-DS40002211A.pdf) |
+| all three processors | [AVR instruction set manual](datasheets/AVR%20instruction%20set%20manual.pdf) (166 p.) | [ww1.microchip.com](https://ww1.microchip.com/downloads/en/DeviceDoc/AVR-InstructionSet-Manual-DS40002198.pdf) |
+
+## Raspberry Pi Pico
+
+Online: [the Pico](https://www.raspberrypi.com/documentation/microcontrollers/pico-series.html), [MicroPython on the RP2](https://docs.micropython.org/en/latest/rp2/quickref.html).
+
+| In Circuit Lab | Document | From |
+| --- | --- | --- |
+| Raspberry Pi Pico | [Raspberry Pi Pico - datasheet](datasheets/Raspberry%20Pi%20Pico%20-%20datasheet.pdf) (31 p.) | [datasheets.raspberrypi.com](https://datasheets.raspberrypi.com/pico/pico-datasheet.pdf) |
+| its processor | [RP2040 - datasheet](datasheets/RP2040%20-%20datasheet.pdf) (615 p.) | [datasheets.raspberrypi.com](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf) |
+
+## ESP32
+
+Online: [the ESP32](https://www.espressif.com/en/products/socs/esp32), [MicroPython on the ESP32](https://docs.micropython.org/en/latest/esp32/quickref.html).
+
+| In Circuit Lab | Document | From |
+| --- | --- | --- |
+| ESP32 (its module) | [ESP32-WROOM-32 - datasheet](datasheets/ESP32-WROOM-32%20-%20datasheet.pdf) (46 p.) | [espressif.com](https://www.espressif.com/sites/default/files/documentation/esp32-wroom-32_datasheet_en.pdf) |
+| its processor | [ESP32 - datasheet](datasheets/ESP32%20-%20datasheet.pdf) (78 p.) | [espressif.com](https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf) |
+| its processor | [ESP32 - technical reference manual](datasheets/ESP32%20-%20technical%20reference%20manual.pdf) (791 p.) | [espressif.com](https://www.espressif.com/sites/default/files/documentation/esp32_technical_reference_manual_en.pdf) |
+
+The Wi-Fi module is an ESP-01 with an ESP8266 and AT firmware 1.7: [ESP8266 - datasheet](datasheets/ESP8266%20-%20datasheet.pdf) (31 p., [espressif.com](https://documentation.espressif.com/0a-esp8266ex_datasheet_en.pdf)), [ESP8266 - AT instruction set](datasheets/ESP8266%20-%20AT%20instruction%20set.pdf) (version 0.30, 59 p., [cdn.sparkfun.com](https://cdn.sparkfun.com/assets/learn_tutorials/4/0/3/4A-ESP8266__AT_Instruction_Set__EN_v0.30.pdf)).
+
+The Bluetooth module is an HM-10 as its maker (JNHuaMao) describes it; no PDF of it could be fetched.
 
 ## FPGA board
 
@@ -108,6 +134,7 @@ Every library the compiler comes with, at the version it has. Their licences are
 | IRremote 4.7.1 | MIT | <https://github.com/Arduino-IRremote/Arduino-IRremote> |
 | Keypad 3.1.1 | GPL-3.0 | <https://github.com/Chris--A/Keypad> |
 | LiquidCrystal 1.0.7 | LGPL-2.1 | <https://github.com/arduino-libraries/LiquidCrystal> |
+| WiFiEspAT | MIT | Circuit Lab's own: [`WiFiEspAT.h`](../js/vendor/avr-gcc/WiFiEspAT.h). It is used like <https://github.com/JAndrassy/WiFiEspAT> |
 | LiquidCrystal I2C | MIT | Circuit Lab's own: [`LiquidCrystal_I2C.h`](../js/vendor/avr-gcc/LiquidCrystal_I2C.h). It is used like <https://github.com/johnrickman/LiquidCrystal_I2C> |
 | LiquidCrystal_PCF8574 2.3.0 | BSD-3-Clause | <https://github.com/mathertel/LiquidCrystal_PCF8574> |
 | MFRC522 1.4.12 | Unlicense (public domain) | <https://github.com/miguelbalboa/rfid> |
@@ -125,8 +152,11 @@ What each is for, and its licence: [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOT
 
 | What | Source | Documentation |
 | --- | --- | --- |
-| avr8js (the ATmega328P) | <https://github.com/wokwi/avr8js> | in its repository |
+| avr8js (the ATmega328P and ATmega2560) | <https://github.com/wokwi/avr8js> | in its repository |
 | The Arduino compiler | <https://github.com/edrys-labs/avr-gcc-wasm> | [avr-libc's manual](https://avrdudes.github.io/avr-libc/avr-libc-user-manual/) |
 | Yosys (Verilog) | <https://github.com/YosysHQ/yosys>, <https://github.com/YoWASP/yosys> | [its manual](https://yosyshq.readthedocs.io/projects/yosys/en/latest/) |
 | Blockly (blocks) | <https://github.com/RaspberryPiFoundation/blockly> | <https://docs.blockly.com/> |
+| rp2040js (the RP2040) | <https://github.com/wokwi/rp2040js> | in its repository |
+| esp-emu (the ESP32) | <https://github.com/espressif/esp-emulator> | in its repository |
+| MicroPython (the Pico's and the ESP32's firmware) | <https://github.com/micropython/micropython> | <https://docs.micropython.org/> |
 | pdf.js | <https://github.com/mozilla/pdf.js> | in its repository |

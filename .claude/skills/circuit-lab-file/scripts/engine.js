@@ -159,8 +159,8 @@
 
   async function program(ref, p, r) {
     const c = refOf(app.circuit, ref);
-    if (!c || !['uno', 'nano', 'fpga'].includes(c.type)) { bad(`“programs” has ${ref}, but no Arduino or FPGA board is called that`); return null; }
-    const hdl = c.type === 'fpga', info = { board: c.type };
+    if (!c || !['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type)) { bad(`“programs” has ${ref}, but no Arduino, Pico or FPGA board is called that`); return null; }
+    const hdl = c.type === 'fpga', py = isPython(c), info = { board: c.type };
     for (const k of ['files', 'blocks', 'prog', 'progOf']) delete c.props[k];
     if (hdl) delete c.sheet;
     if (p.schematic) {
@@ -170,13 +170,13 @@
       build(c.sheet, s, 'logic');
       extras(c.sheet, s);
     } else if (p.blocks) {
-      if (hdl) { bad(`${ref}: blocks are for the Arduinos; an FPGA takes Verilog or a schematic`); return null; }
-      await Blocks.load();
+      if (hdl) { bad(`${ref}: blocks are for the Arduinos and the Pico; an FPGA takes Verilog or a schematic`); return null; }
+      await Blocks.load(Blocks.kindOf(c));
       c.props.blocks = Array.isArray(p.blocks) ? blocksFrom(p.blocks, ref) : JSON.stringify(p.blocks);
-      c.props.files = [{ name: 'sketch.ino', text: '' }];
+      c.props.files = [{ name: py ? 'main.py' : 'sketch.ino', text: '' }];
     } else if (p.files?.length) {
       const ok = codeFile(c);
-      for (const f of p.files) if (!ok.test(f.name)) bad(`${ref}: “${f.name}” can't be one of its files (${hdl ? '.v .sv .vh .svh .pcf .hex .mem' : '.ino .h .hpp .cpp .c'}, plain names)`);
+      for (const f of p.files) if (!ok.test(f.name)) bad(`${ref}: “${f.name}” can't be one of its files (${hdl ? '.v .sv .vh .svh .pcf .hex .mem' : py ? '.py .txt .json .csv, the first of them main.py' : '.ino .h .hpp .cpp .c'}, plain names)`);
       c.props.files = p.files.map((f) => ({ name: f.name, text: f.text.replace(/\r\n?/g, '\n') }));
     } else { bad(`${ref}: a program is "files", "blocks"${hdl ? ' or "schematic"' : ''}`); return null; }
     if (errors.length) return info;
@@ -279,7 +279,7 @@
     const out = { parts: listOf(circ, false) }, sheets = {};
     for (const c of circ.components) {
       if (c.type === 'subsheet') { const net = buildNetlist({ components: circ.components, wires: circ.wires }); sheets[c.name] = { title: c.props.title, pins: c.sheet.pins.map((p) => `${p.name} ${p.kind}`), ...describe(c.sheet) }; out.parts.push(`${c.name} sheet   (joined at: ${termPos(c).map((p, k) => `${c.sheet.pins[k].name}@${p}`).join(' ')})`); void net; }
-      if (['uno', 'nano', 'fpga'].includes(c.type)) { const m = modeOf(c); (out.programs ||= {})[c.name] = m === 'schematic' ? { schematic: describe(c.sheet) } : m === 'blocks' ? { blocks: JSON.parse(c.props.blocks), sketch: c.props.files?.[0]?.text } : { files: sketchOf(c) }; }
+      if (['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type)) { const m = modeOf(c); (out.programs ||= {})[c.name] = m === 'schematic' ? { schematic: describe(c.sheet) } : m === 'blocks' ? { blocks: JSON.parse(c.props.blocks), sketch: c.props.files?.[0]?.text } : { files: sketchOf(c) }; }
       if (c.type === 'text') (out.texts ||= []).push({ text: c.props.text, at: [c.x, c.y], size: c.props.size });
     }
     if (Object.keys(sheets).length) out.sheets = sheets;
@@ -289,7 +289,7 @@
 
   /* ---------- the reference lists (make.py --refs) ---------- */
   async function references() {
-    await Blocks.load();
+    await Blocks.load('uno');
     const cats = new Map(), opt = (p) => (p.options ? p.options.map((q) => (typeof q === 'object' ? q.value : q)) : null);
     for (const [k, d] of Object.entries(TYPES)) {
       if (d.hidden || d.custom || !d.cat || k === 'subsheet' || k === 'sheetpin') continue;
@@ -307,9 +307,17 @@
       q.dispose(); return `- \`${type}\` (${kind}) — ${text}${bits.length ? `\n  { ${bits.join(', ')} }` : ''}`;
     };
     for (const c of box) { if (!c.contents) continue; lines.push(`\n## ${c.name}\n`); for (const b of c.contents) { if (b.kind !== 'block' || seen.has(b.type)) continue; seen.add(b.type); lines.push(show(b.type)); } }
+    // What only the other boards have, each kind's under its own title.
+    const plain = [...lines]; lines.length = 0;
+    for (const [kind, title] of [['mega', 'the Arduino Mega'], ['pico', 'the Raspberry Pi Pico'], ['esp32', 'the ESP32']]) {
+      await Blocks.load(kind); const more = [];
+      for (const c of Blocks.toolbox().contents) for (const b of c.contents || []) if (b.kind === 'block' && !seen.has(b.type)) { seen.add(b.type); more.push(show(b.type)); }
+      if (more.length) lines.push(`\n## Only on ${title}${kind === 'esp32' ? '' : ' (and the ESP32)'}\n`, ...more);
+    }
+    await Blocks.load('uno'); lines.unshift(...plain);
     lines.push('\n## Variables and functions\n');
     for (const t of ['variables_get', 'variables_set', 'math_change', 'procedures_defnoreturn', 'procedures_defreturn', 'procedures_callnoreturn', 'procedures_callreturn', 'procedures_ifreturn']) lines.push(show(t));
-    const ex = EXAMPLES.map((e) => { const d = e.build(), code = d.components.filter((c) => ['uno', 'nano', 'fpga'].includes(c.type)).map((c) => (c.sheet ? 'schematic' : c.props.blocks ? 'blocks' : 'code')); return `### ${e.name} (${e.group}${code.length ? ', ' + code.join() : ''})\n${e.desc}\n\`\`\`\n${listOf(d, false).join('\n')}\n\`\`\`\nsettings: dt ${d.settings?.dt}, rate ${+simRate(d.settings || {}).toPrecision(3)}`; });
+    const ex = EXAMPLES.map((e) => { const d = e.build(), code = d.components.filter((c) => ['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type)).map((c) => (c.sheet ? 'schematic' : c.props.blocks ? 'blocks' : 'code')); return `### ${e.name} (${e.group}${code.length ? ', ' + code.join() : ''})\n${e.desc}\n\`\`\`\n${listOf(d, false).join('\n')}\n\`\`\`\nsettings: dt ${d.settings?.dt}, rate ${+simRate(d.settings || {}).toPrecision(3)}`; });
     return { 'parts.md': [...cats].map(([c, l]) => `## ${c}\n\n${l.join('\n\n')}`).join('\n\n'), 'blocks.md': lines.join('\n'), 'examples.md': ex.join('\n\n') };
   }
 
@@ -347,7 +355,7 @@
       app.cleanupWires?.();
     }
     for (const [ref, v] of Object.entries(r.set || {})) { const c = refOf(circ, ref); if (!c) { bad(`set: there is no part ${ref}`); continue; } for (const [k, x] of Object.entries(v)) { const d = propByName(c.type, k), y = d && propValue(d, x); if (y === undefined) bad(`set: ${ref} has no value ${k} (it has: ${TYPES[c.type].props.filter((q) => !q.hidden).map((q) => q.key).join(' ')})`); else c.props[d.key] = y; } }
-    const s = r.settings || {}, boards = /\b(uno|nano|arduino|fpga)\b/i.test(JSON.stringify([r.parts, r.place])) || circ.components.some((c) => ['uno', 'nano', 'fpga'].includes(c.type));
+    const s = r.settings || {}, boards = /\b(uno|nano|mega|arduino|pico|esp32|fpga)\b/i.test(JSON.stringify([r.parts, r.place])) || circ.components.some((c) => ['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type));
     if (!job.base || r.settings) { circ.settings.dt = +s.dt || (boards ? 1e-4 : circ.settings.dt || 1e-5); setSimRate(circ.settings, +s.rate || (boards ? 1 : circ.settings.dt * 1200)); for (const [k, v] of Object.entries(s)) if (!['dt', 'rate'].includes(k)) circ.settings[k] = v; }
     const { nets } = build(circ, r, '');
     for (const [ref, f] of Object.entries(r.sounds || {})) { const c = refOf(circ, ref); if (c?.type !== 'soundfile') bad(`sounds: ${ref} is no Sound File part`); else await app.setSoundFile(c, await fileOf(f)); }

@@ -34,12 +34,17 @@
 <script defer src="js/digital.js"></script>
 <script defer src="js/vendor/avr8js/avr8js.js"></script>
 <script defer src="js/mcu.js"></script>
+<script defer src="js/pico.js"></script>
+<script defer src="js/net.js"></script>
+<script defer src="js/esp32.js"></script>
 <script defer src="js/modules.js"></script>
+<script defer src="js/wifi.js"></script>
 <script defer src="js/fpga.js"></script>
 <script defer src="js/fabric.js"></script>
 <script defer src="js/devices.js"></script>
 <script defer src="js/memedit.js"></script>
 <script defer src="js/analysis.js"></script>
+<script defer src="js/sweep.js"></script>
 <script defer src="js/files.js"></script>
 <script defer src="js/sim.js"></script>
 <script defer src="js/route.js"></script>
@@ -67,8 +72,10 @@
 <script defer src="js/partedit.js"></script>
 <script defer src="js/spice.js"></script>
 <script defer src="js/kicad.js"></script>
+<script defer src="js/import.js"></script>
 <script defer src="js/code.js"></script>
 <script defer src="js/blocks.js"></script>
+<script defer src="js/pyblocks.js"></script>
 <script defer src="js/richtext.js"></script>
 <script defer src="js/nova.js"></script>
 <script defer src="js/app.js"></script>
@@ -143,7 +150,7 @@
       <button class="ibtn" id="cd-clear" title="Clear" aria-label="Clear"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="m8.5 16 9-9-3.5-3.5-9 9 3.5 3.5z"/></svg></button>
     </div>
     <div id="cd-out" role="log"></div>
-    <form id="cd-send" autocomplete="off" hidden><input class="field" id="cd-line" type="text" spellcheck="false" autocapitalize="off" placeholder="Send to the board" aria-label="Send to the board"><span id="cd-baud" data-l10n="off"></span><button class="pill-btn quiet" type="submit">Send</button></form>
+    <form id="cd-send" autocomplete="off" hidden><input class="field" id="cd-line" type="text" spellcheck="false" autocapitalize="off" placeholder="Send to the board" aria-label="Send to the board"><span id="cd-baud" data-l10n="off"></span><button class="pill-btn quiet" type="button" id="cd-stop" title="Stop the program (Ctrl C)" hidden>Stop</button><button class="pill-btn quiet" type="submit">Send</button></form>
   </div>
 </section>
 
@@ -480,7 +487,7 @@
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.23.07.</p>
+      <p id="app-version">version: 2026.12.24.01.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>
@@ -669,6 +676,35 @@
   </div>
 </div>
 
+<!-- A simulated board's own web page (js/net.js) -->
+<div class="scrim" id="netpage" role="dialog" aria-modal="true" aria-labelledby="netpage-title">
+  <div class="sheet wide">
+    <div class="sheet-head">
+      <h2 id="netpage-title">Web page</h2>
+      <button class="pill-btn" data-close>Done</button>
+    </div>
+    <div class="np-bar"><span id="np-ip" data-l10n="off"></span><input class="field" id="np-path" type="text" value="/" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Page"><button class="pill-btn quiet" id="np-go">Load</button></div>
+    <p class="note" id="np-note"></p>
+    <iframe id="np-frame" sandbox="allow-scripts allow-forms" title="Web page"></iframe>
+    <pre id="np-log" data-l10n="off" hidden></pre>
+  </div>
+</div>
+
+<!-- What an imported circuit came with, and without (js/import.js) -->
+<div class="scrim" id="imported" role="dialog" aria-modal="true" aria-labelledby="imported-title">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2 id="imported-title">Imported</h2>
+      <button class="pill-btn" data-close>Done</button>
+    </div>
+    <p class="note" id="im-sum"></p>
+    <h3 id="im-out-h">Left out</h3>
+    <div class="group" id="im-out"></div>
+    <h3 id="im-notes-h">Worth checking</h3>
+    <div class="group" id="im-notes"></div>
+  </div>
+</div>
+
 <!-- Export -->
 <div class="scrim" id="export" role="dialog" aria-modal="true" aria-labelledby="export-title">
   <div class="sheet">
@@ -837,8 +873,8 @@
 
 <div class="glass" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button id="toast-action" hidden></button></div>
 <div id="drop-zone" aria-hidden="true"><div>Drop circuits, pictures or PDFs</div></div>
-<input type="file" id="file-input" accept=".crctlb,.json,application/json,.png,.svg,.pdf,image/png,image/svg+xml,application/pdf" hidden>
-<input type="file" id="import-input" accept=".crctlb,.json,application/json,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.lib,.mod,.cir,.txt,image/*,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.pdf,application/pdf" multiple hidden>
+<input type="file" id="file-input" accept=".crctlb,.json,application/json,.asc,.cir,.net,.sp,.ckt,.kicad_sch,.png,.svg,.pdf,image/png,image/svg+xml,application/pdf" hidden>
+<input type="file" id="import-input" accept=".crctlb,.json,application/json,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.lib,.mod,.cir,.net,.sp,.spi,.spice,.ckt,.asc,.kicad_sch,.sch,.txt,image/*,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.pdf,application/pdf" multiple hidden>
 <input type="file" id="addboards-input" accept=".crctlb,.json,application/json" multiple hidden>
 <input type="file" id="restore-input" accept=".crctlbgallery,.crctlbstickers,.crctlbparts,.json,application/json" hidden>
 <input type="file" id="code-input" accept=".ino,.h,.hpp,.cpp,.c,.hex,text/plain" multiple hidden>

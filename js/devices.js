@@ -304,7 +304,7 @@ def('rgbled', {
   vfs: (c) => [+c.props.vfr, +c.props.vfg, +c.props.vfb],
   ends(el, j) { const com = el.n[0], x = el.n[1 + j]; return el.c.props.common === 'anode' ? [com, x] : [x, com]; },
   draw(g, c, el) {
-    const f = g.fg, b = [0, 1, 2].map((j) => seen(el, j)), m = Math.max(...b);
+    const f = g.fg, b = [0, 1, 2].map((j) => ledSeen(el, j)), m = Math.max(...b);
     g.line(-3, 0, -1.3, 0, g.tc(0));
     g.poly([[3, -2], [1.6, -2], [0.9, -1.0]], g.tc(1)); g.line(3, 0, 1.35, 0, g.tc(2)); g.poly([[3, 2], [1.6, 2], [0.9, 1.0]], g.tc(3));
     if (m > 0.02) g.glow(0, 0, 1.4 + 1.8 * m, `${Math.round(255 * b[0])},${Math.round(255 * b[1])},${Math.round(255 * b[2])}`, m);
@@ -336,12 +336,12 @@ def('rgbled', {
    light-dependent resistor. The two sides share no wire. */
 const OPTO_TERMS = [[-3, -1], [-3, 1], [3, -1], [3, 1]];
 function optoCase(g, el, glowOn) {
-  const f = g.fg, b = seen(el);
+  const f = g.fg, b = ledSeen(el);
   g.roundRect(-2.2, -2.2, 4.4, 4.4, 0.35, f, g.bg);
   if (b > 0.02 && glowOn) g.glow(-1.1, 0, 1.6, '255,59,48', b * 0.8);
   g.poly([[-3, -1], [-1.1, -1], [-1.1, -0.35]], g.tc(0));
   g.poly([[-3, 1], [-1.1, 1], [-1.1, 0.35]], g.tc(1));
-  g.poly([[-1.65, -0.35], [-0.55, -0.35], [-1.1, 0.35]], f, true, b > 0.02 ? `rgba(255,59,48,${0.35 + 0.65 * b})` : g.bg);
+  g.poly([[-1.65, -0.35], [-0.55, -0.35], [-1.1, 0.35]], f, true, b > 0.02 ? `rgba(255,59,48,${b})` : g.bg);
   g.line(-1.65, 0.35, -0.55, 0.35, f);
   const ac = b > 0.02 ? 'rgb(255,59,48)' : f;
   for (const dy of [-0.35, 0.3]) { g.line(-0.35, dy, 0.25, dy, ac); arrowHead(g, 0.4, dy, 0, ac, 0.25); }
@@ -475,15 +475,15 @@ function seg7() {
       names.forEach((n, i) => { g.line(-4, i - 4, -3, i - 4, g.tc(i)); g.text(n, -2.75, i - 4, { size: 0.42, align: 'left', color: g.muted, rotate: true }); });
       const sk = (x, y) => [x + 0.35 - y * 0.12, y];
       SEG_LINES.forEach((s, i) => {
-        const b = seen(el, i), [x1, y1] = sk(s[0], s[1]), [x2, y2] = sk(s[2], s[3]);
+        const b = ledSeen(el, i), [x1, y1] = sk(s[0], s[1]), [x2, y2] = sk(s[2], s[3]);
         if (b > 0.02) g.glow((x1 + x2) / 2, (y1 + y2) / 2, 1.3, rgb, b * 0.7);
-        g.line(x1, y1, x2, y2, b > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * b})` : 'rgba(128,128,128,0.22)', 3.2);
+        g.line(x1, y1, x2, y2, b > 0.02 ? `rgba(${rgb},${0.15 + 0.85 * b})` : 'rgba(128,128,128,0.22)', 3.2);
         const [lx, ly] = sk(...SEG_TAGS[i]);
         g.text(names[i], lx, ly, { size: 0.4, color: g.muted, rotate: true });
       });
-      const bp = seen(el, 7), [px, py] = sk(1.55, 2.1);
+      const bp = ledSeen(el, 7), [px, py] = sk(1.55, 2.1);
       g.text('dp', ...sk(1.55, 2.62), { size: 0.36, color: g.muted, rotate: true });
-      g.circle(px, py, 0.18, bp > 0.02 ? `rgb(${rgb})` : g.muted, bp > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * bp})` : 'rgba(128,128,128,0.22)');
+      g.circle(px, py, 0.18, bp > 0.02 ? `rgb(${rgb})` : g.muted, bp > 0.02 ? `rgba(${rgb},${0.15 + 0.85 * bp})` : 'rgba(128,128,128,0.22)');
     },
     paths: () => [...names.map((_, i) => ({ pts: [[-4, i - 4], [-3, i - 4]], k: i })), { pts: [[0, 6], [0, 5]], k: 8 }],     // (dots on its leads only: inside, they would run across the digit)
     light: (el) => (el.st.I || []).map(lit),
@@ -541,9 +541,9 @@ def('ledmatrix', {
     for (let k = 0; k < C; k++) g.line(x0 + k, y0 - 2, x0 + k, y0 - 0.7, g.tc(R + k));
     g.roundRect(x0 - 0.7, y0 - 0.7, C - 1 + 1.4, R - 1 + 1.4, 0.3, f, g.bg);
     for (let r = 0; r < R; r++) for (let k = 0; k < C; k++) {
-      const b = seen(el, r * C + k), x = x0 + k, y = y0 + r;
+      const b = ledSeen(el, r * C + k), x = x0 + k, y = y0 + r;
       if (b > 0.02) g.glow(x, y, 0.9, rgb, b * 0.8);
-      g.circle(x, y, 0.34, b > 0.02 ? `rgb(${rgb})` : g.muted, b > 0.02 ? `rgba(${rgb},${0.35 + 0.65 * b})` : 'rgba(128,128,128,0.16)');
+      g.circle(x, y, 0.34, b > 0.25 ? `rgb(${rgb})` : g.muted, b > 0.02 ? `rgba(${rgb},${0.1 + 0.9 * b})` : 'rgba(128,128,128,0.16)');
     }
   },
   paths: () => [],
@@ -1205,9 +1205,9 @@ const PART_ORDER = {
   Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
   Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'optocoupler', 'vactrol'],
   Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],
-  Microcontrollers: ['uno', 'nano', 'fpga'],
+  Microcontrollers: ['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'],
   'Board pins': ['fpgain', 'fpgaout', 'clkdiv'],
-  Modules: ['servo', 'lcd', 'oled', 'neopixel'],
+  Modules: ['servo', 'lcd', 'oled', 'neopixel', 'btmodule', 'wifimodule'],
   Sensors: ['ultrasonic', 'dht', 'pir', 'ldr', 'ntc', 'tmp36', 'soil', 'imu'],
   'Mixed-signal': ['timer555', 'delaytimer', 'adc', 'dac'],
   'Digital I/O': ['logicin', 'clock', 'const', 'slider', 'joystick', 'logicout', 'splitter'],

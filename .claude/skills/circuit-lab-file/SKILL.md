@@ -1,6 +1,6 @@
 ---
 name: circuit-lab-file
-description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, sheets), Arduino Uno or Nano programs in C++ or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
+description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, sheets), Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
 ---
 
 # Making a Circuit Lab file
@@ -14,8 +14,8 @@ schematic, compiles the programs, simulates the circuit, and gives the file, pic
 
 1. Work out what the user wants, and design the circuit: real values, current-limiting resistors, pull-ups, decoupling where it
    matters. Ask only if the answer changes the circuit; otherwise choose and say what you chose.
-2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 58 working circuits to
-   start from; `references/blocks.md` the Arduino's blocks. Search these files rather than reading them whole.
+2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 88 working circuits to
+   start from; `references/blocks.md` the boards' blocks. Search these files rather than reading them whole.
 3. Write the recipe (`recipe.json`) in a working folder, with the programs as files beside it.
 4. `python <this skill>/scripts/make.py recipe.json -o "<where the user wants it>/Name.crctlb"`
 5. Every `ERROR` must be fixed (the file isn't written until there is none). Read the warnings.
@@ -100,12 +100,30 @@ Pins are `name kind side`: input, output, bidirectional or passive; left, right,
 `programs` has an entry for each board. How a board is programmed is chosen once: a user who wants to go on in blocks must get blocks.
 
 **Arduino in C++**: a list of files, `["main.ino", "helper.h", "helper.cpp"]` (or `{ "name", "text" }`). The first `.ino` is the sketch.
-Arduino's own compiler, for the ATmega328P (32 KB, 2 KB of memory). Its libraries: Servo, LiquidCrystal, LiquidCrystal_I2C, Wire, SPI,
+Arduino's own compiler, for the ATmega328P (32 KB, 2 KB of memory) or the Mega's ATmega2560 (248 KB, 8 KB). Its libraries: Servo, LiquidCrystal, LiquidCrystal_I2C, Wire, SPI,
 EEPROM, SoftwareSerial, SD, Stepper, AccelStepper, Adafruit_GFX, _SSD1306, _NeoPixel, _MPU6050, _BME280, _BMP280, _ILI9341, FastLED, U8g2,
-DHT, OneWire, DallasTemperature, IRremote, TM1637, HX711, RTClib, ArduinoJson, MFRC522, Keypad, Bounce2, Firmata. (Being there, a library
+DHT, OneWire, DallasTemperature, IRremote, TM1637, HX711, RTClib, ArduinoJson, MFRC522, Keypad, Bounce2, Firmata, WiFiEspAT. (Being there, a library
 compiles; a circuit also needs a part it talks to: see Modules and Sensors in parts.md.) Pins are `D0`…`D13`, `A0`…`A7` in `parts`. The board
 runs from its USB plug, so it needs no supply; its `5V` pin supplies the rest. I²C is A4 (SDA) and A5 (SCL); the LCD is at 0x27, the
-OLED at 0x3C.
+OLED at 0x3C. The Mega (`mega`) has `D0`…`D53` and `A0`…`A15`; its I²C is D20 (SDA) and D21 (SCL), its Serial1 D18 (TX) and D19 (RX), Serial2 D16
+and D17, Serial3 D14 and D15. Wi-Fi: the module `wifimodule` (`VCC GND TXD RXD`, 9600 baud) with `WiFiEspAT.h`: `WiFi.init(port)`,
+`WiFi.begin("CircuitLab", "circuitlab")`, then `WiFiServer` and `WiFiClient`; on an Uno on `SoftwareSerial`, on a Mega on `Serial1`. The example "Wi-Fi thermometer" shows it.
+
+**Raspberry Pi Pico** (`pico`) in MicroPython 1.28: a list of files, the first of them `main.py`: `["main.py", "helper.py"]`. Its pins are `GP0`…`GP22`,
+`GP26`…`GP28` (ADC 0 to 2), `3V3`, `VBUS` (5 V), `GND`, `RUN`; its own LED is pin 25. Its levels are 3.3 V, and more than that on a pin is a mistake.
+`machine` (Pin, PWM, ADC, I2C, SoftI2C, SoftSPI, Timer), `rp2` (PIO), `neopixel`, `dht`, `framebuf` are there; the hardware SPI and UART don't
+drive pins. A screen needs its driver as a file (write a short one: the OLED is an SSD1306 at 0x3C, the LCD a PCF8574 at 0x27). A loop that
+never sleeps simulates slowly: put a `time.sleep_ms` in it. In blocks: as the Arduino's below, but the pins are `"0"`…`"22"`, `"25"` (its LED), `"26"`…`"28"`,
+`ard_analog` gives 0 to 65535, and there are also `ard_add`, `ard_drop` (lists), `ard_temp` and `ard_i2cpins` (I²C is on 0 and 1 without it).
+
+**ESP32** (`esp32`) in MicroPython 1.28, written as for the Pico: `main.py` first, drivers as files, sleep in every loop. Levels are 3.3 V. Its pins are in
+parts.md; 34, 35, 36 (VP) and 39 (VN) are inputs only, `DAC` is on 25 and 26, `ADC` best on 32 to 39 (`atten=ADC.ATTN_11DB`), I²C usually `I2C(0, sda=Pin(21), scl=Pin(22))`.
+One UART drives pins. Wi-Fi: the network is in the app, `CircuitLab` with the password `circuitlab` (the board's `ssid` and `pass`); a web server on port 80 is
+seen with **Web page** in the board's parameters. The internet (`requests`, `ntptime`) needs the user's yes in the app, and only answers from sites that let web pages read them (CORS),
+as api.open-meteo.com does: a trial run here may not get it, so say so. `espnow` and `bluetooth` (LE) work between the boards of a circuit; the HM-10 module
+(`btmodule`, 9600 baud, service 0xFFE0, characteristic 0xFFE1) joins an Arduino to an ESP32 or to another one. No touch pins, classic Bluetooth or C++.
+It is slower than reality: keep `run` short. In blocks: as the Pico's, with `ard_dac`, and for the network `ard_wifi`, `ard_web`, `ard_json`, `ard_settime`, `ard_clock`, `ard_onweb`,
+`ard_reply`, `ard_nowsend`, `ard_onnow`, `ard_nowmsg`.
 
 **Arduino in blocks** (like Scratch): `{ "blocks": [stack, stack, …] }`. A stack is a list of blocks, from the top; its first block says
 when it runs (`ard_setup`, `ard_loop`, `ard_every`, `ard_onbutton`…). A block is `["type", { NAME: value }]`, or just `["type"]`:
