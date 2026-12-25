@@ -50,7 +50,7 @@ older file does must not change; a part made of other custom parts carries them 
 
 The skill `.claude/skills/circuit-lab-file` makes whole files with the app itself (`scripts/engine.js` runs inside it and calls its functions). After
 changing parts, their values, the blocks or the examples, run `python .claude/skills/circuit-lab-file/scripts/make.py --refs`, which writes its
-reference lists again; after changing the format, programs or sheets, look at its `SKILL.md` and `references/format.md` too. `build.py` zips it with the app in it.
+reference lists again (parts, blocks, examples, PLC programs); after changing an analysis, try the recipe's `analyses` (`analyse` in `engine.js` uses the app's windows); after changing the format, programs or sheets, look at its `SKILL.md` and `references/format.md` too. `build.py` zips it with the app in it.
 
 ## Datasheets
 

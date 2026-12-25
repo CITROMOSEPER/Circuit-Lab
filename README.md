@@ -156,7 +156,8 @@ first programmed, and then kept) and `circuit-lab-part.zip` and `circuit-lab-fil
 
 - [`circuit-lab-file`](.claude/skills/circuit-lab-file/) makes whole circuit files from a request in words: the schematic,
   Arduino programs in C++ or blocks, FPGA designs in Verilog or as a schematic, pictures you give it, sheets, notes and sounds. It
-  also reads and changes existing files. It makes them with the app itself, opened unseen in Chrome, Edge or Chromium, so every file has been
+  also reads and changes existing files, brings SPICE, LTspice and KiCad files over, writes PLC programs, and works out Bode plots, loop margins, phasors, sweeps and
+  Monte Carlo runs, with pictures of the curves. It makes them with the app itself, opened unseen in Chrome, Edge or Chromium, so every file has been
   wired, compiled and simulated before you get it.
 - [`circuit-lab-part`](.claude/skills/circuit-lab-part/) turns a component's datasheet into a Circuit Lab part file.
 

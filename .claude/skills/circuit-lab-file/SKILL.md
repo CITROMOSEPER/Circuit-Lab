@@ -1,6 +1,6 @@
 ---
 name: circuit-lab-file
-description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, control loops, three-phase power, sheets), PLC programs in ladder or states, Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
+description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, control loops and signal blocks, three-phase power, sheets), its analyses (Bode, loop margins, phasors, sweeps, Monte Carlo, spectrum), PLC programs in ladder or states with machines to run, Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Also brings SPICE, LTspice and KiCad files over. Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
 ---
 
 # Making a Circuit Lab file
@@ -14,13 +14,14 @@ schematic, compiles the programs, simulates the circuit, and gives the file, pic
 
 1. Work out what the user wants, and design the circuit: real values, current-limiting resistors, pull-ups, decoupling where it
    matters. Ask only if the answer changes the circuit; otherwise choose and say what you chose.
-2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 88 working circuits to
-   start from; `references/blocks.md` the boards' blocks. Search these files rather than reading them whole.
+2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 123 working circuits to
+   start from; `references/plc.md` PLC programs; `references/blocks.md` the boards' blocks. Search these files rather than reading them whole.
 3. Write the recipe (`recipe.json`) in a working folder, with the programs as files beside it.
 4. `python <this skill>/scripts/make.py recipe.json -o "<where the user wants it>/Name.crctlb"`
 5. Every `ERROR` must be fixed (the file isn't written until there is none). Read the warnings.
 6. **Look at the picture** it made: is it readable, is everything there, are the displays showing what they should? And check the
-   report against what the circuit should do: voltages, frequencies, serial output. A file that is made is wired as you asked; only
+   report against what the circuit should do: voltages, frequencies, serial output, and for a filter, an amplifier, a control loop or a power circuit
+   the analysis that shows it (see Analyses). A file that is made is wired as you asked; only
    you can tell whether you asked for the right thing.
 7. Give the user the file, and tell them in a few words how the circuit works, what to try in it, and anything you couldn't check.
    They open it in the app with **Menu → Open from…**, or by dropping it on the board.
@@ -56,7 +57,8 @@ If it says that a program hasn't been compiled (the compiler couldn't be reached
 - **`place`** and **`wires`**, when something has to be in a certain place: `{ "ref": "R1", "type": "resistor", "at": [4, 0],
   "rot": 90, "flip": false, "props": { "r": "1k" } }` and `"0,0 4,0 4,2"` (the points a wire goes through; wires join where one ends
   on another or on a pin; crossing ones don't). The unit is a grid step, 0.1 inch; all pins are on whole steps. Both ways can be mixed:
-  in `parts`, a net called `R1.2` joins that pin of a part placed so.
+  in `parts`, a net called `R1.2` joins that pin of a part placed so. `"nets": { "I0.0": "LOW", "M": "GND" }` in a placed part puts a net label (or a ground) at
+  those pins, and whatever else is on that net joins there: the tidy way for large parts such as a PLC and its machine, or a board with many wires.
 - **`title`**, **`board`**: `"infinite"` (default), `"A4 landscape"`, `"Letter portrait"`, `{ "mm": [200, 100] }`.
 - **`texts`**: `at` is `"above"`, `"below"`, `"left"`, `"right"` or `[x, y]`; `size` 0.5 to 4; `\n` starts a line.
 - **`images`**: a picture the user gave or you made (PNG, JPEG, WebP, GIF, SVG, BMP). `at` as for texts, or `"behind"` (under the
@@ -70,7 +72,8 @@ If it says that a program hasn't been compiled (the compiler couldn't be reached
   smaller where it is needed), `rate` how many seconds of the circuit pass in one real second (1 with a board; slow down fast circuits
   so that they can be watched: 0.001 for 1 kHz waves); `vhigh` the logic level (5 V).
 - **Changing a file**: `"base": "old.crctlb"`, then `"set": { "R1": { "r": "22k" } }`, `"delete": ["R3"]`, and new `parts` that join
-  pins there (`1=U1.out`). `make.py --read old.crctlb` writes the file as a recipe, with its programs, and pictures of every sheet:
+  pins there (`1=U1.out`). `base` can also be another program's file: a SPICE netlist (`.cir`, `.net`…), LTspice's `.asc`, or KiCad's `.kicad_sch`
+  (with its sheets beside it) or netlist. What couldn't be brought over is a warning: tell the user. `make.py --read old.crctlb` writes the file as a recipe, with its programs, and pictures of every sheet:
   use it to explain a file, find what is wrong with it, or see what its parts are called.
 
 ### Trying it out (nothing of this gets into the file)
@@ -78,6 +81,38 @@ If it says that a program hasn't been compiled (the compiler couldn't be reached
 `run`: seconds to simulate (default 0.1; take a few periods, or as long as the program needs to show something). `steps`: things done
 on the way: `{ "at": 0.5, "set": {…}, "press": ["S1", "F1.BTN0"], "release": ["S1"] }`. `watch`: nets to report on (default: the
 first 14). `shots`: `[0.2, 0.9]` takes pictures at those times. `report`: only these parts.
+
+### Analyses: more than running it in time
+
+`"analyses": [ … ]` works these out after the run, as the app's own windows do: figures in the report, and a picture of each curve. Numbers may
+be written `"10k"`. `of`: the nets or parts to look at (`"OUT"`, `"R1 i"`).
+
+```json
+"analyses": [
+  { "kind": "op" },
+  { "kind": "ac", "from": 10, "to": "1M", "of": ["OUT"], "at": ["1k"] },
+  { "kind": "dc", "source": "V1", "from": 0, "to": 5, "of": ["OUT"] },
+  { "kind": "phasor", "f": 50, "of": ["Z1"], "diagram": ["Z1 · U1", "Z1 · I1"] },
+  { "kind": "loop", "after": "C1", "step": "ST1", "output": "P1", "show": ["step", "bode", "nyquist", "locus", "poles"] },
+  { "kind": "sweep", "part": "R1", "value": "r", "from": "1k", "to": "10k", "steps": 5, "log": true, "run": "ac", "of": ["OUT"] },
+  { "kind": "montecarlo", "run": "ac", "of": ["OUT"], "circuits": 200, "tolerances": { "r": 1, "c": 5, "R3": 0.1 }, "figure": "f3", "limits": ["1.5k", "1.7k"] },
+  { "kind": "spectrum", "of": ["OUT"] }
+]
+```
+
+- `op`: voltages and currents at rest. `ac`: gain and phase (a Bode plot), the −3 dB frequencies, and the values `at` some; every `ac` source counts as 1 V. `dc`: what
+  comes of a source going from one value to another.
+- `phasor`: amplitude (peak) and angle of everything at one frequency, impedances, real and reactive power. `diagram` chooses the arrows (the report lists what
+  there is), `"chain": true` puts the voltages tip to tail.
+- `loop`: for feedback, of signal blocks or op-amps. `after` is the block whose output the loop is cut at (best the controller), `step` the source that jumps,
+  `output` the block looked at. It gives rise time, overshoot, settling, gain and phase margin, poles. It is linear: limits and relays only show in a run.
+- `sweep` and `montecarlo` do another one again and again: `run` is `tran` (for `time` seconds), `op`, `ac` (`fromF`, `toF`) or `dc` (`source`, `fromV`, `toV`). `figure`:
+  `max`, `min`, `mean`, `f3` (−3 dB) or `at` (with `"at": 1000`). `tolerances` in %, by kind (`r c l s v`: resistors, capacitors, inductors, semiconductors,
+  sources) or part; these are kept in the file.
+- `spectrum`: the lines in the last three quarters of the `run`, and the harmonics: let it take at least ten periods.
+
+A file doesn't remember an analysis: tell the user to choose it in the menu beside the play button (**Loop analysis**, **AC sweep**…) to see it there; the scope's
+traces are what the sweeps draw, so put those nets in `scope`. The scope's own spectrum is a button on it.
 
 ### Sheets: a circuit in a block
 
@@ -163,8 +198,10 @@ plexers, arithmetic, registers, counters, memories, `const`, `splitter`, sheets,
 ] } } }
 ```
 
-**PLC** (`plc`): `{ "ladder": { "tags": …, "rungs": […], "steps": […], "trans": […] } }`. It has inputs I0.0–I0.7 (24 V; its own supply is the pin
-`+24V`, its ground `M`), outputs Q0.0–Q0.7, analog inputs AI0, AI1 and output AQ0 (0 to 10 V). Machines for it: `m_tank`, `m_belt`, `m_lift`, `m_cross`.
+**PLC** (`plc`; whole programs in `references/plc.md`): `{ "ladder": { "tags": …, "rungs": […], "steps": […], "trans": […] } }`. It has inputs I0.0–I0.7 (24 V; its own supply is the pin
+`+24V`, its ground `M`), outputs Q0.0–Q0.7, analog inputs AI0, AI1 and output AQ0 (0 to 10 V). Machines for it, drawn moving: `m_tank`
+(pump, valve, floats, level), `m_belt` (sorting boxes), `m_lift` (three floors), `m_cross` (traffic lights). Their signals are 24 V; `level=5` for an Arduino. Their pins need no
+ground. Buttons go from `+24V` to an input, and `M` to GND. Give the PLC and the machine a `place` with `nets`, the machine some 30 steps to the right. Its lamp or motor must be one for 24 V (`lamp v=24`).
 
 ```json
 "programs": { "PLC1": { "ladder": {
@@ -182,11 +219,32 @@ plexers, arithmetic, registers, counters, memories, `const`, `splitter`, sheets,
 - A state's `acts`: an output that is on while the state is, `"S Q0.1"`, `"R Q0.1"`, or a calculation done on entering. Never write an output in both the
   ladder and a state. The first transition whose condition is true is taken.
 
-## What goes wrong
+## Signals and control
 
-- Signal blocks (`sigstep`, `sigpid`, `sigtf`…) carry numbers, not volts: only `v2s`, `i2s`, `s2v`, `s2i` (and `encmotor`) join them to a circuit. Two
-  outputs may not be joined. Coefficients are written without spaces: `num=1;3 den=1;2;1`. Circuits of blocks alone want `dt` 1e-3 and `rate` 1.
-- Three-phase parts give and take voltages between lines, RMS; with them take `dt` 1e-4 and `rate` 0.02 to 0.2. A source's `N` goes to GND.
+Blocks that carry numbers, not volts, solved together with the electronics. Most have the pins `In` and `Out`; their values are in parts.md.
+
+```json
+{ "title": "PID loop", "settings": { "dt": 0.001, "rate": 1 }, "run": 10, "scope": ["REF", "Y"],
+  "parts": ["ST1 sigstep Out=REF b=1", "SU1 sigsum In1=REF In2=Y Out=E", "C1 sigpid In=E Out=U kp=4 ki=3",
+            "P1 sigtf In=U Out=Y num=1 den=1;3;2"],
+  "analyses": [{ "kind": "loop", "after": "C1", "step": "ST1", "output": "P1" }] }
+```
+
+- `sigsum`: `In1` is at its left, `In2` below (taken away unless `s2=+`), `In3` above (once `s3` is + or −). Two outputs may not be joined.
+- Only `v2s`, `i2s`, `s2v`, `s2i` and `encmotor` (a motor whose speed and angle are signals) join signals to a circuit. The electronics' side needs its ground.
+- Coefficients, from the highest power, without spaces: `num=1;3 den=1;2;1`. Digital ones: `sigzoh`, `sigdtf` with a sample time `Ts`.
+- A real actuator has limits: `lim=true lo=0 hi=10` in the PID (it then doesn't wind up), or `sigsat`.
+- Take `dt` a hundredth of the fastest time constant or sample time, `rate` 1 if it settles in seconds.
+
+## Three-phase power
+
+- A `src3` (or a generator `sm3`) with `N` on GND, then line, breaker, meter, transformer, load or motor, each with three pins in and three out (`L1in`, `L1out`…). In a
+  row, their lines meet. Voltages are between lines, RMS; phasors are peak values, to the neutral (`U1`) or between lines (`U12`).
+- `dt` 1e-4, `rate` 0.02 to 0.2 so that the waves can be seen; `run` some periods, 0.5 to 1 s for a motor's start, several seconds for a generator's swing.
+- `fault3` makes a short circuit at a moment, `break3` trips by itself (`in` its rated current: choose it for the load, some 1.5 times), `meter3` gives power and power factor.
+- Single-phase circuits at one frequency: `ac` source, `amp` is the peak (325 for 230 V), and `phasor`.
+
+## What goes wrong
 
 - Buses: parts with `bits` have pins that are several wires wide. Both ends must have the same width; a `splitter` (`bus`, `0`, `1`, …; set
   `bits` and `fan`) takes a bus apart. Pins that depend on a value (`inputs=3`, `bits=8`, `sel=2`) exist once the value is in the same line.
@@ -194,6 +252,7 @@ plexers, arithmetic, registers, counters, memories, `const`, `splitter`, sheets,
 - LEDs need a resistor. The simulator reports parts that would burn out.
 - Logic parts work at 5 V (high from 2.5 V); an FPGA's 3.3 V outputs drive them.
 - Oscillators start by themselves only when something isn't symmetrical (give two capacitors different values).
+- "a wire runs through U1": it looks joined and isn't. Place that part, with `nets` at its pins.
 - "drawn in pieces" or "got joined in the drawing" means the app couldn't draw that net well: put one of its parts somewhere with `place`,
   or move a piece of the circuit into a sheet.
 - A long `run` with a board takes about as long as in reality. `only … were simulated` is no error if what mattered happened by then.

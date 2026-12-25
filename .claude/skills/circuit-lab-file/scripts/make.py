@@ -3,6 +3,7 @@
 
   python make.py recipe.json [-o "My circuit.crctlb"]     make the file, try it out, take pictures of it
   python make.py --read circuit.crctlb [-o folder]        an existing file as a recipe, with pictures
+                                                          (also a SPICE, LTspice or KiCad file)
   python make.py --part my.crctlbpart [other.crctlbpart…] a custom part tried out: what can't be read, its tests, a picture
                                                           (others: the custom parts it is made of; they are put into its file)
   python make.py --refs                                   write ../references again (when the app changes)
@@ -156,6 +157,14 @@ def data_url(path):
     return {'name': path.name, 'data': f'data:{kind};base64,' + base64.b64encode(path.read_bytes()).decode()}
 
 
+def base_of(f):
+    """A circuit to start from: Circuit Lab's own, or another program's (with the sheets KiCad keeps in files beside it)."""
+    if f.suffix.lower() == '.crctlb':
+        return f.read_text(encoding='utf-8-sig')
+    beside = [q for q in sorted(f.parent.rglob('*.kicad_sch'))[:60] if q.resolve() != f.resolve()] if f.suffix.lower() == '.kicad_sch' else []
+    return {'name': f.name, 'files': [data_url(q) for q in [f, *beside]]}
+
+
 def load(recipe, folder):
     """The recipe with the files it names put into it."""
     def find(name):
@@ -186,7 +195,7 @@ def load(recipe, folder):
                 p[k] = json.loads(find(p[k]).read_text(encoding='utf-8-sig'))
         programs[ref] = p
     r['programs'] = programs
-    return r, (find(r['base']).read_text(encoding='utf-8-sig') if r.get('base') else None)
+    return r, (base_of(find(r['base'])) if r.get('base') else None)
 
 
 def safe(name):
@@ -246,7 +255,7 @@ def main():
         sys.exit(1 if r.get('errors') or t['failed'] else 0)
     if o.read:
         f = Path(o.read)
-        r = in_app({'mode': 'read', 'base': f.read_text(encoding='utf-8-sig')}, o.wait)
+        r = in_app({'mode': 'read', 'base': base_of(f)}, o.wait)
         folder = Path(o.out) if o.out else f.parent
         folder.mkdir(parents=True, exist_ok=True)
         if 'recipe' in r:
@@ -255,7 +264,10 @@ def main():
             print('recipe:', j)
         for p in pictures(r.get('images'), folder / f.stem):
             print('picture:', p)
-        print('\n'.join('ERROR: ' + e for e in r.get('errors', [])))
+        for w in r.get('warnings', []):
+            print('warning:', w)
+        for e in r.get('errors', []):
+            print('ERROR:', e)
         sys.exit(1 if r.get('errors') else 0)
     if not o.recipe:
         a.error('a recipe, --read, --part or --refs')
@@ -295,6 +307,9 @@ def main():
         for title, d in (('nets', t.get('nets')), ('parts', t.get('parts')), ('serial', t.get('serial')), ('lcd', t.get('lcd'))):
             for k, v in (d or {}).items():
                 print(f'{title[:-1] if title.endswith("s") else title} {k}: {v}')
+    for a in r.get('analysed') or []:
+        print(f'--- {a["title"]}')
+        print('\n'.join(a['lines']))
     sys.exit(1 if errors else 0)
 
 

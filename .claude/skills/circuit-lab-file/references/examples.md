@@ -1331,7 +1331,7 @@ Each press lights the stairs for five more seconds: an off-delay timer
 ```
 PLC1 plc +24V=N1 M=N2 I0.0=N3 Q0.0=N4 AQ0=N5 M=N2
 S1 button 1=N1 2=N3
-LA1 lamp 1=N4 2=N2 v=24 p=15
+LA1 lamp 1=N4 2=N2 v=24 p=7
 VM1 voltmeter +=N5 -=N2
 ```
 settings: dt 0.001, rate 1

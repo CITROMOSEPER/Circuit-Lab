@@ -109,6 +109,11 @@ function sigLeads(g, ins, outs, x0 = -2, x1 = 2) {
 const fitText = (g, t, x, y, w, size, o = {}) => { const k = textW(t, 1, o.weight || 600); g.text(t, x, y, { size: Math.min(size, w / Math.max(k, 0.1)), weight: 600, color: g.fg, rotate: true, ...o }); };
 function fracText(g, a, b, W = 3.6) { const s = 0.72; fitText(g, a, 0, -0.55, W, s); fitText(g, b, 0, 0.58, W, s); g.line(-W / 2, 0, W / 2, 0, g.fg, 0.7); }
 
+/** Draws a face the right way up however its block is turned or mirrored: a fraction upside down would be another one. On its side it has less width: smaller. */
+function upright(g, fn) {
+  const c = g.ctx, m = c.getTransform(), u = Math.hypot(m.a, m.b), side = Math.abs(m.b) > Math.abs(m.a), k = side ? 0.64 : 1; if (!side && m.a > 0 && m.d > 0) { fn(); return; }
+  c.save(); c.setTransform(u * k, 0, 0, u * k, m.e, m.f); fn(); c.restore();
+}
 /** Make a block. d: name, ins (number of inputs, or their places), props, face(g, c, el), and one of model, fn, or its own stamp. */
 function sdef(type, d) {
   const n = d.ins ?? 1, at = d.at || (n === 0 ? [] : n === 1 ? [[-3, 0]] : n === 2 ? [[-3, -1], [-3, 1]] : [[-3, -1], [-3, 0], [-3, 1]]), out = d.out || [3, 0];
@@ -120,7 +125,7 @@ function sdef(type, d) {
     draw(g, c, el, S) {
       sigLeads(g, at, [out], box[0], box[2]);
       if (!d.bare) g.roundRect(box[0], box[1], box[2] - box[0], box[3] - box[1], 0.18, g.fg, g.bg);
-      d.face?.call(this, g, c, el, S);
+      if (d.bare || d.flows) d.face?.call(this, g, c, el, S); else upright(g, () => d.face?.call(this, g, c, el, S));
     },
     paths: () => [],
     init(el) { Object.assign(el.st, d.start ? d.start(el.c) : {}); },
@@ -180,7 +185,7 @@ function sdef(type, d) {
     wrong: (c) => (d.model(c) ? '' : d.bad || ''),
   });
   const { name, desc, props, prefix } = d;
-  const own = { ...d }; for (const k of ['ins', 'at', 'out', 'face', 'fn', 'model', 'start', 'more', 'bare', 'box', 'inNames', 'linear', 'rest', 'bad']) delete own[k];
+  const own = { ...d }; for (const k of ['ins', 'at', 'out', 'face', 'fn', 'model', 'start', 'more', 'bare', 'box', 'inNames', 'linear', 'rest', 'bad', 'flows']) delete own[k];
   def(type, { ...base, ...own, name, desc, props: props || [], prefix });
 }
 
@@ -258,6 +263,7 @@ def('sigsum', {
   ins: [0, 1, 3], accept(el) { el.ti ||= [0, 0, 0, 0]; }, measure: (el, S) => ({ v: S.V(el.n[2]), i: 0 }), readout: (el, S) => [['In 1', fmtNum(S.V(el.n[0]))], ['In 2', fmtNum(S.V(el.n[1]))], ...(el.n.length > 3 ? [['In 3', fmtNum(S.V(el.n[3]))]] : []), ['Output', fmtNum(S.V(el.n[2]))]],
 });
 sdef('siggain', {
+  flows: true,                                                  // (its face shows which way it goes: it turns along)
   name: 'Gain', prefix: 'G', desc: 'Multiplies by a number.', bare: true, box: [-2, -1.4, 2, 1.4], linear: true, props: [{ key: 'k', label: 'Gain', def: 2 }],
   face(g, c) { g.poly([[-2, -1.4], [2, 0], [-2, 1.4]], g.fg, true, g.bg); fitText(g, fmtNum(+c.props.k), -0.75, 0, 2, 0.85); },
   fn: (c, u) => [+c.props.k * u[0], [+c.props.k]],
@@ -414,6 +420,7 @@ sdef('sigrate', {
   accept(el, S) { el.ti ||= [0, 0]; if (S.mode === 'tran') el.st.y = S.V(el.n[1]); }, now: (el) => el.st.y,
 });
 sdef('sigswitch', {
+  flows: true,
   name: 'Signal Switch', prefix: 'N', ins: 3, inNames: ['A', 'Select', 'B'], desc: 'Passes A on while Select is at or above the threshold, otherwise B.', props: [{ key: 'th', label: 'Threshold', def: 0.5 }],
   face(g, c, el) { const a = el?.st?.a ?? true; g.circle(-1.1, -0.75, 0.12, g.fg, g.fg); g.circle(-1.1, 0.75, 0.12, g.fg, g.fg); g.circle(1, 0, 0.12, g.fg, g.fg); g.line(1, 0, -1, a ? -0.7 : 0.7, g.fg); }, stepwise: true, start: () => ({ a: false }),
   stamp(el, S) { const r = el.vrow, k = el.n[el.st.a ? 0 : 2]; setOut(el, S, r, el.n[3]); if (k > 0) S.M(r, k - 1, -1); }, accept(el, S) { el.ti ||= [0, 0, 0, 0]; el.st.a = S.V(el.n[1]) >= +el.c.props.th; }, now: (el, u) => (u[1] >= +el.c.props.th ? u[0] : u[2]), more: (el) => [['Passes', el.st.a ? 'A' : 'B']],
