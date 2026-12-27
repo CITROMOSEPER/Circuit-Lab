@@ -340,7 +340,7 @@ const Import = (() => {
     const lib = q.lib, name = lib.split(':').pop(), dir = lib.includes(':') ? lib.split(':')[0] : '', V = q.value, about = `${q.desc} ${q.keys}`, P = q.pins, sim = q.sim;
     const nOf = (...names) => { for (const n of names) { const p = P.find((x) => plain(x.name).toLowerCase() === n.toLowerCase()); if (p) return p.num; } return null; }, nums = P.map((p) => p.num);
     const make = (type, p, pins, sub = '') => [{ type, props: props(type, p), pins, sub }], two = [nOf('+', 'A', 'anode') ?? nums[0], nOf('-', 'K', 'cathode') ?? nums[1]], anode = nOf('A', 'anode'), kath = nOf('K', 'C', 'cathode');
-    if (dir === 'CircuitLab' && q.own) { try { const o = JSON.parse(q.own); if (TYPES[o.type] && !TYPES[o.type].hidden) { const c = { type: o.type, x: 0, y: 0, rot: 0, flip: false, props: props(o.type, o.props || {}) }; return [{ type: o.type, props: c.props, pins: termsOf(c).map((_, i) => String(i + 1)), sub: '' }]; } } catch { /* as any other */ } }
+    if (dir === 'CircuitLab' && q.own) { try { const o = JSON.parse(q.own); if (TYPES[o.type] && !TYPES[o.type].hidden) { const c = { type: o.type, x: 0, y: 0, rot: 0, flip: false, props: savedProps(o.type, o.props) }; return [{ type: o.type, props: c.props, pins: termsOf(c).map((_, i) => String(i + 1)), sub: '' }]; } } catch { /* as any other */ } }
     const r = (d) => { const x = value(V); return Number.isFinite(x) ? Math.max(x, 1e-6) : (note(`${q.ref}: “${V}” is no resistance: it is ${fmtSI(d, 'Ω')}.`), d); };
     const small = (d, unit) => { const x = value(V, true); return x > 0 ? x : (note(`${q.ref}: “${V}” is no value: it is ${fmtSI(d, unit)}.`), d); };
     // What KiCad's own simulator is told.

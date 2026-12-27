@@ -1513,6 +1513,12 @@ function defaultProps(type) {
   for (const pr of TYPES[type].props) p[pr.key] = pr.def;
   return p;
 }
+/** The values of a part that was saved: what it doesn't say is as usual, or as it was before that value existed (`old`). */
+function savedProps(type, props) {
+  const p = defaultProps(type);
+  for (const pr of TYPES[type].props) if ('old' in pr) p[pr.key] = pr.old;
+  return { ...p, ...(props || {}) };
+}
 
 /** default 2-terminal or hub current paths for dot animation */
 function pathsOf(c) {

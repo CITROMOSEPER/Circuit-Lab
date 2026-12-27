@@ -1,7 +1,31 @@
 'use strict';
 // The examples of what came later: signals and control, PLCs, power (js/examples.js has the others, and how one is made).
+const EXAMPLE_ORDER = {
+  Basics: ['LED and switch', 'Voltage divider', 'Wheatstone bridge', 'RC charge & discharge', 'RLC ringing'],
+  Power: ['Half-wave rectifier', 'Bridge rectifier', 'Zener regulator', 'Boost converter'],
+  Transistors: ['Relay driver', 'MOSFET switch', 'Common-emitter amplifier', 'JFET amplifier', 'Differential pair', 'Push-pull output stage', 'CMOS inverter'],
+  'Op-amps': ['Inverting amplifier', 'Integrator', 'Schmitt trigger', 'Gain and bandwidth', 'Slew rate'],
+  Oscillators: ['555 oscillator', 'Astable multivibrator', 'Relaxation oscillator', 'Wien bridge oscillator'],
+  Filters: ['Sallen–Key low-pass', 'Twin-T notch'],
+  'Simulation types': ['Two tones beating', 'Bias point', 'Phasors of a series circuit', 'Zener curve', 'Band-pass curve', 'Damping, step by step', 'Two hundred filters'],
+  'Lab exercises: insulators': ['Insulation resistance', 'Surface resistance', 'Permittivity and loss factor', 'Ceramic capacitors by frequency'],
+  Logic: ['Half adder', 'Full adder', 'SR latch from NAND gates', 'Counter with display', 'Delay timers', 'Staircase light'],
+  'FPGA as a schematic': ['Adder from gates', 'Adder from sheets', 'Running light', 'Counting digit', 'Two lights fading', 'Electronic dice'],
+  FPGA: ['Binary counter', 'Breathing light', 'Traffic light', 'Stopwatch', 'Parking sensor'],
+  Arduino: ['Blink', 'Button and LED', 'Dimmer', 'Servo and knob', 'Rainbow', 'Distance meter', 'Motion alarm', 'Weather station', 'Wi-Fi thermometer'],
+  'Arduino in blocks': ['Night light', 'Servo sweep', 'Three things at once', 'Melody from a list', 'Room thermometer', 'Reaction game'],
+  'Arduino Mega': ['Eight knobs, eight lights', 'Scrolling text', 'Step sequencer'],
+  'Mega in blocks': ['Chasing lights', 'Crossroads', 'Scoreboard'],
+  'Raspberry Pi Pico': ['Pico dimmer', 'Pico rainbow', 'Pico weather station'],
+  'Pico in blocks': ['Pico traffic light', 'Pico color knob', 'Pico parking sensor', 'Pico thermometer'],
+  ESP32: ['ESP32 waveforms', 'ESP32 web switch', 'Internet weather clock', 'ESP-NOW remote', 'Bluetooth dimmer'],
+  'ESP32 in blocks': ['Knob to voltage', 'Web page in blocks', 'ESP-NOW doorbell', 'Outdoor thermometer'],
+  'Signals and control': ['Spectrum of a noisy signal', 'Electronics and its block diagram', 'Thermostat', 'PID control loop', 'P, PI and PID side by side', 'Wind-up', 'Motor speed control', 'How far from swinging', 'Nyquist and a delay', 'Root locus', 'Digital controller'],
+  'PLC and automation': ['Start and stop', 'Stairway light', 'Keep a tank filled', 'Tank level in volts', 'From tank to tank', 'Five boxes at a time', 'Red, black and silver boxes', 'Two conveyors in a row', 'Lift for three floors', 'Traffic lights'],
+  'Three-phase power': ['Three phases', 'Phasors of a three-phase load', 'Star and delta', 'Power factor correction', 'From 10 kV to a house', 'Starting a motor', 'A short circuit', 'One phase to ground', 'A generator alone', 'A generator on the grid', 'Six-pulse rectifier', 'The peak of a solar panel'],
+};
 {
-  const at = EXAMPLE_GROUPS.indexOf('Simulation types'), NEW = ['Signals and control', 'PLC and automation', 'Three-phase power']; EXAMPLE_GROUPS.splice(at, 0, ...NEW);
+  const NEW = ['Signals and control', 'PLC and automation', 'Three-phase power'];
   const SLOW = { dt: 1e-3, speed: 17, rate: 1 }, add = (group, name, desc, build, more = {}) => EXAMPLES.push({ name, group, desc, build, ...more });
   const note = (b, x, y, text) => b.c('text', x, y, { text, size: 0.9 });
   /** Setpoint → sum → controller → plant, and back: { ids }. plants: [[type, props]…], one after another. */
@@ -61,10 +85,11 @@
   /* ---- PLCs ---- */
   const A = NEW[1], AUTO = { dt: 1e-3, speed: 17, rate: 1 }, k = (a) => ({ c: 'no', a }), nc = (a) => ({ c: 'nc', a }), up = (a) => ({ c: 'p', a }), or = (...r) => ({ or: r }), cmp = (e) => ({ c: 'cmp', e }), coil = (a, q = '=') => ({ q, a }), calc = (e) => ({ q: 'calc', e }), ton = (a, pt) => ({ c: 'ton', a, pt }), rung = (note, s, ...o) => ({ note, s, o });
   /** A PLC with its program at (x, y). */
-  const plc = (b, x, y, prog) => b.c('plc', x, y, { prog: JSON.stringify(prog) });
-  /** Net labels on pins: { pin: name } on the PLC at (x, y), or on a machine ([name…] on its left, then its right). */
-  const tie = (b, x, y, map) => { for (const [pin, n] of Object.entries(map)) { const [a, c] = PLC_AT[PK[pin]], s = Math.sign(c); b.w(x + a, y + c, x + a, y + c + s); b.net(n, x + a, y + c + s, s < 0 ? 3 : 1); } };
-  const tieTo = (b, type, x, y, names) => TYPES[type].terms.forEach(([a, c], i) => { if (names[i]) { const s = Math.sign(a); b.w(x + a, y + c, x + a + s, y + c); b.net(names[i], x + a + s, y + c, s < 0 ? 2 : 0); } });
+  const plc = (b, x, y, prog, props = {}) => b.c('plc', x, y, { ...props, prog: JSON.stringify(prog) });
+  /** Net labels on pins: { pin: name } on the PLC at (x, y), or on a machine. */
+  const tie = (b, x, y, map, props = {}) => { const { at, k: K } = plcPins({ props }); for (const [pin, n] of Object.entries(map)) { const [a, c] = at[K[pin]], s = Math.sign(c); b.w(x + a, y + c, x + a, y + c + s); b.net(n, x + a, y + c + s, s < 0 ? 3 : 1); } };
+  const tieTo = (b, type, x, y, map, props = {}) => { const s = TYPES[type].shapeOf({ type, props: { ...defaultProps(type), ...props } }); s.terms.forEach(([a, c], i) => { const net = map[s.names[i]]; if (net) label(b, net, x, y, a, c, s.dir[i]); }); };
+  const label = (b, name, x, y, a, c, [dx, dy]) => { b.w(x + a, y + c, x + a - dx, y + c - dy); b.net(name, x + a - dx, y + c - dy, dx > 0 ? 2 : dx < 0 ? 0 : dy > 0 ? 3 : 1); };
   const btn = (b, x, y, key = '', type = 'button') => { b.c(type, x, y - 3, key ? { key } : {}, 1); b.w(x, y - 1, x, y); return y - 5; };
   add(A, 'Start and stop', 'A PLC with two buttons and a lamp. Press Start and let go: the lamp stays on by its own contact. Double-tap the PLC to see its ladder', () => {
     const b = builder(); plc(b, 0, 0, { tags: { Start: 'I0.0', Stop: 'I0.1', Lamp: 'Q0.0' }, rungs: [rung('Start puts it on, its own contact keeps it on, Stop breaks it', [or([k('Start')], [k('Lamp')]), nc('Stop')], coil('Lamp'))], steps: [], trans: [] });
@@ -76,30 +101,43 @@
   });
   add(A, 'Keep a tank filled', 'Water is always taken from the tank. The pump starts at the low float and stops at the high one', () => {
     const b = builder(); plc(b, 0, 0, { tags: { Low: 'I0.0', High: 'I0.1', Pump: 'Q0.0' }, rungs: [rung('Below the low float: start', [nc('Low')], coil('Pump', 'S')), rung('At the high float: stop', [k('High')], coil('Pump', 'R'))] });
-    b.c('m_tank', 30, 0, { use: 5, v0: 35 }); tie(b, 0, 0, { 'I0.0': 'Low', 'I0.1': 'High', 'Q0.0': 'Pump' }); tieTo(b, 'm_tank', 30, 0, ['Pump', '', 'Low', 'High', '']); return b.done({ ...AUTO });
+    b.c('m_tank', 30, 0, { use: 5, v0: 35 }); tie(b, 0, 0, { 'I0.0': 'Low', 'I0.1': 'High', 'Q0.0': 'Pump' }); tieTo(b, 'm_tank', 30, 0, { PUMP: 'Pump', LOW: 'Low', HIGH: 'High' }); return b.done({ ...AUTO });
   });
   add(A, 'Tank level in volts', 'The level sensor gives 0 to 10 V. The program compares it with a setpoint in a memory word and opens the pump or the valve', () => {
     const b = builder(); plc(b, 0, 0, { tags: { Level: 'AI0', Setpoint: 'MW0', Pump: 'Q0.0', Valve: 'Q0.1', Lower: 'I0.0', Higher: 'I0.1' }, rungs: [rung('At the start: 50 %', [cmp('Setpoint = 0')], calc('Setpoint := 50')), rung('Each press moves it by 10 %', [up('Higher'), cmp('Setpoint < 90')], calc('Setpoint := Setpoint + 10')), rung('', [up('Lower'), cmp('Setpoint > 10')], calc('Setpoint := Setpoint - 10')), rung('10 V is 100 %', [cmp('Level * 10 < Setpoint - 1')], coil('Pump')), rung('', [cmp('Level * 10 > Setpoint + 1')], coil('Valve')), rung('The setpoint, on the analog output', [], calc('AQ0 := Setpoint / 10'))] });
-    const t = btn(b, -7, -6); btn(b, -5, -6); b.w(-11, -6, -11, t, -7, t); b.w(-7, t, -5, t); note(b, -7.4, t - 1.2, 'Lower  ·  Higher'); const M = b.c('m_tank', 32, 0, { v0: 10 }); void M; tie(b, 0, 0, { AI0: 'Level', 'Q0.0': 'Pump', 'Q0.1': 'Valve', AQ0: 'Setpoint' }); tieTo(b, 'm_tank', 32, 0, ['Pump', 'Valve', '', '', 'Level']); return b.done({ ...AUTO });
+    const t = btn(b, -7, -6); btn(b, -5, -6); b.w(-11, -6, -11, t, -7, t); b.w(-7, t, -5, t); note(b, -7.4, t - 1.2, 'Lower  ·  Higher'); const M = b.c('m_tank', 32, 0, { v0: 10 }); void M; tie(b, 0, 0, { AI0: 'Level', 'Q0.0': 'Pump', 'Q0.1': 'Valve', AQ0: 'Setpoint' }); tieTo(b, 'm_tank', 32, 0, { PUMP: 'Pump', VALVE: 'Valve', LEVEL: 'Level' }); return b.done({ ...AUTO });
   });
-  add(A, 'Sort the metal boxes', 'A conveyor with a light barrier, a metal sensor and a pusher: metal goes into the bin, the rest to the end', () => {
-    const b = builder(); plc(b, 0, 0, { tags: { Eye: 'I0.0', Metal: 'I0.1', End: 'I0.2', Belt: 'Q0.0', Push: 'Q0.1' }, rungs: [rung('A metal box in front of the pusher: push for 0.4 s', [k('Eye'), k('Metal'), { c: 'tp', a: 'T0', pt: '400ms' }], coil('Push')), rung('The belt waits until the pusher is back', [k('T0'), { c: 'tof', a: 'T1', pt: '200ms' }], coil('M0.0')), rung('', [nc('M0.0')], coil('Belt')), rung('Metal boxes counted', [up('Push')], calc('MW0 := MW0 + 1'))] });
-    b.c('m_belt', 34, 0); tie(b, 0, 0, { 'I0.0': 'Eye', 'I0.1': 'Metal', 'I0.2': 'End', 'Q0.0': 'Belt', 'Q0.1': 'Push' }); tieTo(b, 'm_belt', 34, 0, ['Belt', 'Push', 'Eye', 'Metal', 'End']); return b.done({ ...AUTO });
+  add(A, 'Red, black and silver boxes', 'The light barrier sees red and silver, the metal sensor black and silver: from the two together the PLC knows each box, and pushes it into its own bin', () => {
+    const b = builder(), kinds = ['Red', 'Black', 'Silver'], see = (i, e, m) => [{ c: e, a: 'Eye' + i }, { c: m, a: 'Metal' + i }, { c: 'tp', a: 'T' + (i - 1), pt: '400ms' }], tags = { Belt: 'Q0.0' }, pins = { 'Q0.0': 'Belt' }, mine = { BELT: 'Belt' };
+    kinds.forEach((_, k) => { const i = k + 1; for (const [n, a, pin] of [['Eye' + i, `I0.${2 * k}`, 'EYE' + i], ['Metal' + i, `I0.${2 * k + 1}`, 'METAL' + i], ['Push' + i, 'Q0.' + i, 'PUSH' + i]]) { tags[n] = a; pins[a] = n; mine[pin] = n; } });
+    plc(b, 0, 0, { tags, rungs: [rung('Red: only the light barrier sees it', see(1, 'no', 'nc'), coil('Push1')), rung('Black: only the metal sensor does', see(2, 'nc', 'no'), coil('Push2')), rung('Silver: both do', see(3, 'no', 'no'), coil('Push3')), rung('The belt waits until the pushers are back', [or([k('T0')], [k('T1')], [k('T2')]), { c: 'tof', a: 'T3', pt: '200ms' }], coil('M0.0')), rung('', [nc('M0.0')], coil('Belt'))] });
+    b.c('m_belt', 40, 0); tie(b, 0, 0, pins); tieTo(b, 'm_belt', 40, 0, mine); return b.done({ ...AUTO });
   });
   add(A, 'Five boxes at a time', 'States and a counter: the belt runs until five boxes have left, then waits three seconds for the next crate', () => {
     const b = builder(); plc(b, 0, 0, { tags: { End: 'I0.0', Belt: 'Q0.0', Full: 'Q0.7' }, rungs: [rung('Boxes that left, counted from zero for each crate', [k('End'), { c: 'ctu', a: 'C0', pv: 5, r: 'X2' }], coil('M0.0'))], steps: [{ n: 1, name: 'Fill', x: 0, y: 0, first: true, acts: ['Belt'] }, { n: 2, name: 'Change crate', x: 0, y: 160, acts: ['Full'] }], trans: [{ from: 1, to: 2, when: 'C0' }, { from: 2, to: 1, when: 'X2.T >= 3s' }] });
-    b.c('m_belt', 34, 0, { every: 1.5, share: 0 }); tie(b, 0, 0, { 'I0.0': 'End', 'Q0.0': 'Belt' }); tieTo(b, 'm_belt', 34, 0, ['Belt', '', '', '', 'End']); b.c('lamp', 9, 12, { v: 24, p: 5 }); b.w(5, 6, 5, 12, 7, 12); b.w(11, 12, 13, 12, 13, 8, 9, 8, 9, 6); return b.done({ ...AUTO });
+    b.c('m_belt', 34, 0, { pushers: 0, every: 1.5, black: 0, silver: 0 }); tie(b, 0, 0, { 'I0.0': 'End', 'Q0.0': 'Belt' }); tieTo(b, 'm_belt', 34, 0, { BELT: 'Belt', EYEOUT: 'End' }, { pushers: 0 }); b.c('lamp', 9, 12, { v: 24, p: 5 }); b.w(5, 6, 5, 12, 7, 12); b.w(11, 12, 13, 12, 13, 8, 9, 8, 9, 6); return b.done({ ...AUTO });
   });
-  add(A, 'Traffic lights', 'A chart of states drives a crossing. The side road gets its green only when a car waits there, or somebody presses WALK', () => {
+  add(A, 'Traffic lights', 'A chart of states drives a crossing. The side road gets its green only when a car waits there, or somebody presses WALK 1 to cross the main road', () => {
     const st = (n, name, x, y, acts) => ({ n, name, x, y, acts, ...(n === 1 ? { first: true } : {}) }), go = (from, to, when) => ({ from, to, when }), b = builder();
-    plc(b, 0, 0, { tags: { Car: 'I0.0', Walk: 'I0.1', R1: 'Q0.0', Y1: 'Q0.1', G1: 'Q0.2', R2: 'Q0.3', Y2: 'Q0.4', G2: 'Q0.5', Asked: 'M0.0' }, rungs: [rung('Somebody waits: remembered until the side road has its green', [or([k('Car')], [k('Walk')]), nc('G2')], coil('Asked', 'S')), rung('', [k('G2')], coil('Asked', 'R'))], steps: [st(1, 'Main road', 0, 0, ['G1', 'R2']), st(2, 'Main stops', 280, 0, ['Y1', 'R2']), st(3, 'All red', 280, 130, ['R1', 'R2', 'Y2']), st(4, 'Side road', 280, 270, ['R1', 'G2']), st(5, 'Side stops', 0, 270, ['R1', 'Y2']), st(6, 'All red again', 0, 130, ['R1', 'Y1', 'R2'])], trans: [go(1, 2, 'X1.T >= 5s AND Asked'), go(2, 3, 'X2.T >= 1.5s'), go(3, 4, 'X3.T >= 1s'), go(4, 5, 'X4.T >= 4s'), go(5, 6, 'X5.T >= 1.5s'), go(6, 1, 'X6.T >= 1s')] });
-    b.c('m_cross', 32, 0); tie(b, 0, 0, { 'I0.0': 'Car', 'I0.1': 'Walk', 'Q0.0': 'R1', 'Q0.1': 'Y1', 'Q0.2': 'G1', 'Q0.3': 'R2', 'Q0.4': 'Y2', 'Q0.5': 'G2' }); tieTo(b, 'm_cross', 32, 0, ['R1', 'Y1', 'G1', 'R2', 'Y2', 'G2', 'Car', 'Walk']); return b.done({ ...AUTO });
+    plc(b, 0, 0, { tags: { Car: 'I0.0', Walk: 'I0.1', R1: 'Q0.0', Y1: 'Q0.1', G1: 'Q0.2', R2: 'Q0.3', Y2: 'Q0.4', G2: 'Q0.5', PR1: 'Q0.6', PG1: 'Q0.7', PR2: 'Q1.0', PG2: 'Q1.1', Asked: 'M0.0' }, rungs: [rung('Somebody waits: remembered until the side road has its green', [or([k('Car')], [k('Walk')]), nc('G2')], coil('Asked', 'S')), rung('', [k('G2')], coil('Asked', 'R')), rung('Red for people whenever they have no green', [nc('PG1')], coil('PR1')), rung('', [nc('PG2')], coil('PR2'))], steps: [st(1, 'Main road', 0, 0, ['G1', 'R2', 'PG2']), st(2, 'Main stops', 280, 0, ['Y1', 'R2']), st(3, 'All red', 280, 130, ['R1', 'R2', 'Y2']), st(4, 'Side road', 280, 270, ['R1', 'G2', 'PG1']), st(5, 'Side stops', 0, 270, ['R1', 'Y2']), st(6, 'All red again', 0, 130, ['R1', 'Y1', 'R2'])], trans: [go(1, 2, 'X1.T >= 5s AND Asked'), go(2, 3, 'X2.T >= 1.5s'), go(3, 4, 'X3.T >= 1s'), go(4, 5, 'X4.T >= 4s'), go(5, 6, 'X5.T >= 1.5s'), go(6, 1, 'X6.T >= 1s')] }, { dq: 10 });
+    b.c('m_cross', 32, 0); tie(b, 0, 0, { 'I0.0': 'Car', 'I0.1': 'Walk', 'Q0.0': 'R1', 'Q0.1': 'Y1', 'Q0.2': 'G1', 'Q0.3': 'R2', 'Q0.4': 'Y2', 'Q0.5': 'G2', 'Q0.6': 'PR1', 'Q0.7': 'PG1', 'Q1.0': 'PR2', 'Q1.1': 'PG2' }, { dq: 10 }); tieTo(b, 'm_cross', 32, 0, { ...Object.fromEntries(['R1', 'Y1', 'G1', 'R2', 'Y2', 'G2', 'PR1', 'PG1', 'PR2', 'PG2'].map((n) => [n, n])), CAR2: 'Car', WALK1: 'Walk' }); return b.done({ ...AUTO });
+  });
+  add(A, 'From tank to tank', 'Two pumps fill the upper tank; its valve lets the water run on into the lower one, from OUT to IN. The PLC keeps the lower one between its floats', () => {
+    const b = builder(), two = { pumps: 2, v0: 60, fill: 6, drain: 14 }, props = { relay: 'Q0.0 Q0.1' }; plc(b, 0, 0, { tags: { Low: 'I0.0', High: 'I0.1', LowUp: 'I0.2', HighUp: 'I0.3', Pump1: 'Q0.0', Pump2: 'Q0.1', Valve: 'Q0.2' }, rungs: [rung('The lower tank: open the valve at its low float, close it at the high one', [nc('Low')], coil('Valve', 'S')), rung('', [k('High')], coil('Valve', 'R')), rung('The upper tank: one pump until it is full', [nc('HighUp')], coil('Pump1')), rung('Both when it is nearly empty', [nc('LowUp')], coil('Pump2', 'S')), rung('', [k('HighUp')], coil('Pump2', 'R'))] }, props);
+    b.c('m_tank', 32, -10, two); b.c('m_tank', 32, 11, { v0: 30, use: 6 }); b.w(32, -2, 32, 1);
+    tie(b, 0, 0, { 'I0.0': 'Low', 'I0.1': 'High', 'I0.2': 'LowUp', 'I0.3': 'HighUp', 'Q0.0': 'Pump1', 'L0.0': '24V', 'Q0.1': 'Pump2', 'L0.1': '24V', 'Q0.2': 'Valve', '+24V': '24V' }, props);
+    tieTo(b, 'm_tank', 32, -10, { PUMP1: 'Pump1', PUMP2: 'Pump2', VALVE: 'Valve', LOW: 'LowUp', HIGH: 'HighUp' }, two); tieTo(b, 'm_tank', 32, 11, { LOW: 'Low', HIGH: 'High' }); return b.done({ ...AUTO });
+  });
+  add(A, 'Two conveyors in a row', 'The first conveyor pushes off what its metal sensor sees; the red boxes leave it by OUT and go on at the second one, which counts them', () => {
+    const b = builder(), one = { pushers: 1, name1: 'metal' }, none = { pushers: 0 }; plc(b, 0, 0, { tags: { Metal: 'I0.0', End: 'I0.1', Belt: 'Q0.0', Push: 'Q0.1', Belt2: 'Q0.2' }, rungs: [rung('A metal box in front of the pusher: push for 0.4 s', [k('Metal'), { c: 'tp', a: 'T0', pt: '400ms' }], coil('Push')), rung('The belt waits until the pusher is back', [k('T0'), { c: 'tof', a: 'T1', pt: '200ms' }], coil('M0.0')), rung('', [nc('M0.0')], coil('Belt')), rung('The second belt always runs', [], coil('Belt2')), rung('Red boxes counted at its end', [up('End')], calc('MW0 := MW0 + 1'))] });
+    b.c('m_belt', 32, 0, one); b.c('m_belt', 60, 0, none); const A1 = pinsOf('m_belt', 32, 0, one), B1 = pinsOf('m_belt', 60, 0, none); b.w(...A1.OUT, ...B1.IN);
+    tie(b, 0, 0, { 'I0.0': 'Metal', 'I0.1': 'End', 'Q0.0': 'Belt', 'Q0.1': 'Push', 'Q0.2': 'Belt2' }); tieTo(b, 'm_belt', 32, 0, { BELT: 'Belt', PUSH1: 'Push', METAL1: 'Metal' }, one); tieTo(b, 'm_belt', 60, 0, { BELT: 'Belt2', EYEOUT: 'End' }, none); return b.done({ ...AUTO });
   });
   add(A, 'Lift for three floors', 'Calls are remembered in ladder, the ride is a chart of states. Tap the call buttons at the floors', () => {
-    const st = (n, name, x, y, acts) => ({ n, name, x, y, acts, ...(n === 1 ? { first: true } : {}) }), go = (from, to, when) => ({ from, to, when }), b = builder(), fl = [1, 2, 3], I = {}, tags = { Up: 'Q0.0', Down: 'Q0.1', Open: 'Q0.2', Closed: 'I0.6', Floor: 'MW0', Above: 'M1.0', Below: 'M1.1', Here: 'M1.2' }; fl.forEach((n) => { tags['F' + n] = `I0.${n - 1}`; tags['B' + n] = `I0.${n + 2}`; tags['Call' + n] = `M0.${n}`; I[`I0.${n - 1}`] = 'F' + n; I[`I0.${n + 2}`] = 'B' + n; });
+    const st = (n, name, x, y, acts) => ({ n, name, x, y, acts, ...(n === 1 ? { first: true } : {}) }), go = (from, to, when) => ({ from, to, when }), b = builder(), fl = [1, 2, 3], I = {}, tags = { Up: 'Q0.0', Down: 'Q0.1', Open: 'Q0.2', Close: 'Q0.3', Closed: 'I0.6', Opened: 'I0.7', Floor: 'MW0', Above: 'M1.0', Below: 'M1.1', Here: 'M1.2' }; fl.forEach((n) => { tags['F' + n] = `I0.${n - 1}`; tags['B' + n] = `I0.${n + 2}`; tags['Call' + n] = `M0.${n}`; I[`I0.${n - 1}`] = 'F' + n; I[`I0.${n + 2}`] = 'B' + n; });
     plc(b, 0, 0, { tags, rungs: [...fl.map((n) => rung(n === 1 ? 'Which floor it is at, or was last' : '', [k('F' + n)], calc(`Floor := ${n}`))), ...fl.map((n) => rung(n === 1 ? 'A call is remembered until the door opens there' : '', [k('B' + n)], coil('Call' + n, 'S'))), ...fl.map((n) => rung('', [k('X4'), k('F' + n)], coil('Call' + n, 'R'))), rung('Is there a call above, below, or here?', [or([k('Call2'), cmp('Floor < 2')], [k('Call3'), cmp('Floor < 3')]), k('Closed'), nc('Here')], coil('Above')), rung('', [or([k('Call1'), cmp('Floor > 1')], [k('Call2'), cmp('Floor > 2')]), k('Closed'), nc('Here')], coil('Below')), rung('', [or(...fl.map((n) => [k('F' + n), k('Call' + n)]))], coil('Here'))],
-      steps: [st(1, 'Wait', 0, 0, []), st(2, 'Going up', -210, 140, ['Up']), st(3, 'Going down', 210, 140, ['Down']), st(4, 'Door open', 0, 280, ['Open'])], trans: [go(1, 4, 'Here'), go(1, 2, 'Above'), go(1, 3, 'Below'), go(2, 4, 'Here'), go(3, 4, 'Here'), go(4, 1, 'X4.T >= 2.5s')] });
-    b.c('m_lift', 32, 0); tie(b, 0, 0, { ...I, 'I0.6': 'Closed', 'Q0.0': 'Up', 'Q0.1': 'Down', 'Q0.2': 'Open' }); tieTo(b, 'm_lift', 32, 0, ['Up', 'Down', 'Open', 'F1', 'F2', 'F3', 'B1', 'B2', 'B3', 'Closed']); return b.done({ ...AUTO });
+      steps: [st(1, 'Wait', 0, 0, []), st(2, 'Going up', -210, 140, ['Up']), st(3, 'Going down', 210, 140, ['Down']), st(4, 'Door opens', 0, 280, ['Open']), st(5, 'Door is open', 0, 410, []), st(6, 'Door closes', 280, 410, ['Close'])], trans: [go(1, 4, 'Here'), go(1, 2, 'Above'), go(1, 3, 'Below'), go(2, 4, 'Here'), go(3, 4, 'Here'), go(4, 5, 'Opened'), go(5, 6, 'X5.T >= 2s'), go(6, 4, 'Here'), go(6, 1, 'Closed')] });
+    b.c('m_lift', 32, 0); tie(b, 0, 0, { ...I, 'I0.6': 'Closed', 'I0.7': 'Opened', 'Q0.0': 'Up', 'Q0.1': 'Down', 'Q0.2': 'Open', 'Q0.3': 'Close' }); tieTo(b, 'm_lift', 32, 0, { UP: 'Up', DOWN: 'Down', OPEN: 'Open', CLOSE: 'Close', OPENED: 'Opened', F1: 'F1', F2: 'F2', F3: 'F3', B1: 'B1', B2: 'B2', B3: 'B3', CLOSED: 'Closed' }); return b.done({ ...AUTO });
   });
 
   /* ---- three-phase power ---- (its parts have their lines at y = −3, −1 and 1, and the neutral at 3, so parts in a row join up) */
@@ -143,4 +181,9 @@
     const b = builder(); b.c('solar', 0, 0); b.w(0, -2, 0, -6, 6, -6); const I = b.c('i2s', 9, -5); b.w(6, -4, 6, -2, 16, -2); b.c('dc', 16, 0, { v: 18 }); b.w(0, 2, 0, 5, 16, 5, 16, 2); b.gnd(0, 5); b.w(16, -2, 20, -2); b.w(16, 5, 18, 5, 18, 0, 20, 0); b.c('v2s', 23, -1); b.w(12, -5, 29, -5, 29, -4, 30, -4); b.w(26, -1, 29, -1, 29, -2, 30, -2); const W = b.c('sigmul', 33, -3);
     return b.done({ dt: 1e-3, speed: 17, rate: 0.1 }, { timeDiv: 0.1, traces: [{ id: W, kind: 'v' }, { id: I, kind: 'v' }] });
   }, { analysis: { mode: 'dc', dcSrc: 'V1', dcStart: 0, dcStop: 22, dcN: 201 } });
+
+  /* ---- their order ---- (as the parts are listed: what a circuit is made of, then semiconductors and what is built of them, measuring, logic, boards,
+     and whole systems; in each from the simplest on. One that isn't listed comes last in its group.) */
+  EXAMPLE_GROUPS.splice(0, EXAMPLE_GROUPS.length, ...Object.keys(EXAMPLE_ORDER)); const place = new Map(Object.values(EXAMPLE_ORDER).flat().map((n, i) => [n, i]));
+  EXAMPLES.sort((p, q) => EXAMPLE_GROUPS.indexOf(p.group) - EXAMPLE_GROUPS.indexOf(q.group) || (place.get(p.name) ?? 1e4) - (place.get(q.name) ?? 1e4));
 }

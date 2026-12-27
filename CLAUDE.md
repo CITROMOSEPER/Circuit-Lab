@@ -118,7 +118,17 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
 - A program is data only (`plcProgram` reads it, only known things of the right kind and size): expressions are read by `plcExpr`, never run
   as code. What an older program does must not change. Its form is described at the top of `js/plc.js`, in `js/nova.js` (Nova writes programs) and in the
   skill's `SKILL.md`: change them together.
-- Machines are made with `machine()`: their signals are 24 V, or 5 V for a microcontroller.
+- How many pins a PLC has, and which outputs are relays, is in its values: `plcPins(c)` says what is where.
+- Machines are made with `machine()`: their signals are 24 V, or 5 or 3.3 V for a microcontroller. Their pins depend on their values (`io`); what they carry goes from OUT to
+  another one's IN: water as a voltage (0.1 V for each L/s), boxes handed over directly, with a pulse to be seen. None may get lost.
+- Examples are listed in the order of `EXAMPLE_ORDER` (`js/labexamples.js`), as the parts are: a new one gets its place there.
+
+## Values and pins that came later
+
+- A value added to a part that existed says in `old` what a part saved before it has (`savedProps`, `upgradeComp`): old files keep their pins and what they do. `rev` is such a one: the Mega's double row, and the machines, whose pins lie where
+  what they do is drawn since rev 2 (an older one has the pins and the drawing it had, until it is renewed).
+- A value that changes a part's pins has `pins: true`: it is set through `reshapePart` (`js/route.js`), which keeps every wire at the pin of the same name (`pinKey`).
+- What a pin can do is shown on hover: `pinInfo` in `js/pininfo.js`, from the datasheets. A new board gets its own.
 
 ## Three-phase power
 

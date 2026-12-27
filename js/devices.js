@@ -509,6 +509,8 @@ const TYPE_ALIASES = { seg7cc: ['seg7', { common: 'cathode' }], seg7ca: ['seg7',
 function upgradeComp(c) {
   const a = TYPE_ALIASES[c?.type];
   if (a) { c.type = a[0]; c.props = { ...defaultProps(a[0]), ...(c.props || {}), ...a[1] }; }
+  // (a value that came later: a part from before has it as it was then)
+  for (const p of TYPES[c?.type]?.props || []) if ('old' in p && (c.props ||= {})[p.key] === undefined) c.props[p.key] = p.old;
   for (const k of c?.sheet?.components || []) upgradeComp(k);
   return c;
 }

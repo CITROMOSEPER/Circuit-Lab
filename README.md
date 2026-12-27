@@ -75,7 +75,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **Shake it**: shaking the phone or the board gives the circuit a second of noise (to start a ring oscillator).
 - **14 languages**, Whiteboard's: Arabic (right to left), Chinese, English, French, German, Hindi, Hungarian,
   Italian, Japanese, Portuguese, Russian, Spanish, Turkish and Ukrainian (Settings → Language).
-- **Visualisation**: voltage-colored wires, animated current flow, glowing LEDs and lamps, hover probes,
+- **Visualisation**: voltage-colored wires, animated current flow, glowing LEDs and lamps, hover probes (on a board’s pin also what it can do, as on its pinout diagram),
   live readouts (V, I, P, transistor operating region), and an oscilloscope with multiple traces.
 - **Built for touch, great with mouse and keyboard** (gestures from Whiteboard): one finger moves parts, draws
   wires from terminals or pans the board (with momentum); pinch to zoom; double-tap a part to edit it, the
@@ -112,15 +112,16 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   sums, gains, integrators, transfer functions, filters, PID with limits and anti-windup, delays, limiters, samplers and digital transfer
   functions, with converters to and from voltages and currents, and a motor with an encoder. **Loop analysis** cuts any loop, of blocks or of
   electronics, and shows its step response, Bode plot with margins, Nyquist curve, root locus and poles; the oscilloscope has a spectrum.
-- **PLC**: a controller with 24 V and analog inputs and outputs, programmed in **ladder** (contacts, coils, timers, counters, comparisons,
-  calculations) and as a **chart of states**, side by side, lit up where there is power while it runs. Machines to run with it: a tank, a conveyor
-  that sorts boxes, a lift and a crossing with traffic lights. (Microcontrollers can run them too.)
+- **PLC**: a controller with as many digital (24 V) and analog inputs and outputs as wanted, each digital output a transistor or a relay contact, programmed in **ladder** (contacts, coils, timers, counters, comparisons,
+  calculations) and as a **chart of states**, side by side, lit up where there is power while it runs. Machines to run with it: tanks
+  that pour into each other, conveyors that sort red, black and silver boxes and pass them on, a lift with two to ten floors, and a crossing with lights for cars and people.
+  (Microcontrollers can run them too, at 5 V or 3.3 V.)
 - **Three-phase power**: source, synchronous generator with a governor, line, transformer (Dy11, Yy0, Yd11, Dd0), load in star or delta, induction
   motor from its nameplate, breaker that trips, faults, power meter, solar panel; and a **phasor diagram**, from the middle or tip to tail, with
   real and reactive power.
 - **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
   light, temperature, soil moisture, accelerometer, Bluetooth module, and a Wi-Fi module (ESP-01 with AT commands) that puts an Arduino on the app's network. What a sensor senses is set in the side panel.
-- **Examples**: 123 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
+- **Examples**: 125 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).
@@ -198,6 +199,7 @@ To use them:
 | `js/control.js` | Loop analysis: a circuit as equations of state, its loop cut open, margins, Nyquist, root locus, poles and step response |
 | `js/signals.js` | Signals: the blocks, their one-way wires, and the converters to and from the circuit |
 | `js/plc.js`, `js/plcedit.js` | The PLC with its language and the machines it runs; its window, with ladder, states and names |
+| `js/pininfo.js` | What each pin of a board, a PLC or a machine can do, shown on hover |
 | `js/power.js` | Three-phase power, the solar panel, and the phasor diagram |
 | `js/lang.js`, `js/lang-data.js` | The interface's languages: translates what the page shows, by its English text |
 | `js/app.js` | Bars, dock, parameters, menus and windows, per-object undo, files, import / export, sharing |

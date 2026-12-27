@@ -199,8 +199,16 @@ plexers, arithmetic, registers, counters, memories, `const`, `splitter`, sheets,
 ```
 
 **PLC** (`plc`; whole programs in `references/plc.md`): `{ "ladder": { "tags": …, "rungs": […], "steps": […], "trans": […] } }`. It has inputs I0.0–I0.7 (24 V; its own supply is the pin
-`+24V`, its ground `M`), outputs Q0.0–Q0.7, analog inputs AI0, AI1 and output AQ0 (0 to 10 V). Machines for it, drawn moving: `m_tank`
-(pump, valve, floats, level), `m_belt` (sorting boxes), `m_lift` (three floors), `m_cross` (traffic lights). Their signals are 24 V; `level=5` for an Arduino. Their pins need no
+`+24V`, its ground `M`), outputs Q0.0–Q0.7, analog inputs AI0, AI1 and output AQ0 (0 to 10 V). Others by its values: `di`, `dq` (up to 32: I1.0, Q1.0 and on), `ai`, `aq` (up to 8).
+Outputs give 24 V, 0.5 A; with `relay=all` or `relay=Q0.0;Q0.3` they are contacts between `Q0.0` and `L0.0` (2 A), joined to nothing else. Machines for it, drawn moving:
+- `m_tank`: `pumps=2` gives PUMP1, PUMP2 (one: PUMP); VALVE; floats LOW, HIGH; LEVEL. From `OUT` to another tank's `IN` its water runs on.
+- `m_belt`: boxes are red (only EYE sees them), black (only METAL) or silver (both); shares `red=1 black=1 silver=1`. `pushers=3` (0 to 6) gives PUSH1, EYE1, METAL1 and on, all on top;
+  EYEIN, METALIN look at the start, EYEOUT, METALOUT at the end; `name1=red` names the first bin. BELT runs it. Below each bin: BIN1 is on from
+  `at1=5` boxes, LEVEL1 is analog, at its top with `full1=10` boxes (the signals' voltage: 24 V; for a PLC's AI set `range=10`). From `OUT` to another one's `IN` its boxes go on.
+- `m_lift`: `floors=2` to `10`: F1…, B1…, UP, DOWN; the door moves only while OPEN or CLOSE is on, and tells OPENED, CLOSED.
+- `m_cross`: R1 Y1 G1 (main road, pins below), R2 Y2 G2 (side road), PR1 PG1 PR2 PG2 for people crossing road 1 and 2, buttons WALK1, WALK2, car sensors CAR1, CAR2. It takes a PLC with `dq=10`.
+
+Their signals are 24 V; `level=5` for an Arduino, `level=3.3` for a Pico or an ESP32. Never join a machine's OUT to its own IN: it is an error. Their pins need no
 ground. Buttons go from `+24V` to an input, and `M` to GND. Give the PLC and the machine a `place` with `nets`, the machine some 30 steps to the right. Its lamp or motor must be one for 24 V (`lamp v=24`).
 
 ```json
@@ -215,7 +223,7 @@ ground. Buttons go from `+24V` to an input, and `M` to GND. Give the PLC and the
 - `s`, items in series: contacts `no`, `nc`, `p` (rising edge), `n` (falling edge) with `a`; `{ "c": "cmp", "e": "MW0 >= 5" }`; timers `ton`, `tof`, `tp`
   with `a` (T0–T31) and `pt` (`"2s"`, `"500ms"`); counters `ctu`, `ctd` with `a` (C0–C31), `pv` and `r` (what resets it); `{ "or": [[…], […]] }` branches.
 - `o`, outputs: `q` is `=`, `/` (inverted), `S` (set) or `R` (reset) with `a`; or `{ "q": "calc", "e": "MW0 := MW0 + 1" }`.
-- Other addresses: bits M0.0–M15.7, numbers MW0–MW63, `T0.ET`, `C0.CV`, `X1` (state 1 is on), `X1.T`. Words: AND, OR, XOR, NOT, MOD.
+- Addresses beyond the PLC's inputs and outputs are an error: set `di`, `dq`, `ai`, `aq`. Other addresses: bits M0.0–M15.7, numbers MW0–MW63, `T0.ET`, `C0.CV`, `X1` (state 1 is on), `X1.T`. Words: AND, OR, XOR, NOT, MOD.
 - A state's `acts`: an output that is on while the state is, `"S Q0.1"`, `"R Q0.1"`, or a calculation done on entering. Never write an output in both the
   ladder and a state. The first transition whose condition is true is taken.
 

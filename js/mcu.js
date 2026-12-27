@@ -177,19 +177,23 @@ const MEGA_PINS = [
   ...['SCL', 'SDA', 'AREF', 'GND'].map((n, i) => [n, 'r', i - 13]), ...range(14, (i) => ['D' + (13 - i), 'r', i - 9]), ...range(8, (i) => ['D' + (14 + i), 'r', i + 5]),
   ['5V', 't', -8], ...range(16, (i) => ['D' + (23 + 2 * i), 't', i - 7]), ['GND', 't', 9], ['5V', 'b', -8], ...range(16, (i) => ['D' + (22 + 2 * i), 'b', i - 7]), ['GND', 'b', 9],
 ];
+/* The Mega's double row at its end, taken apart: the even pins (its inner row) at the top, the odd ones (at the board's edge) at the bottom, 5 V at the
+   side of the digital pins, as on the real board. Before version 2 both rows were the wrong way round: circuits made then keep them (rev). */
+const MEGA_OLD = MEGA_PINS.map((p) => p);
+MEGA_PINS.forEach(([n, s, y], k) => { if (s === 't' || s === 'b') MEGA_PINS[k] = [n, s === 't' ? 'b' : 't', 1 - y]; });
 const PWM_PINS = new Set([3, 5, 6, 9, 10, 11]);
 
 function boardDef(kind) {
   const uno = kind === 'uno', mega = kind === 'mega', chip = mega ? CHIPS.m2560 : CHIPS.m328, P = uno ? UNO_PINS : mega ? MEGA_PINS : NANO_PINS, hw = uno ? 8 : mega ? 12 : 4, top = uno ? -10 : mega ? -14 : -8, bot = uno ? 10 : mega ? 14 : 8;
   const DIG = chip.pins.length, N = mega ? DIG : 22, A0 = chip.a0, ioOf = (n) => (n === 'SDA' ? chip.sda : n === 'SCL' ? chip.scl : /^D\d/.test(n) ? +n.slice(1) : /^A\d/.test(n) ? A0 + +n.slice(1) : -1), isPwm = (d) => (mega ? (d > 1 && d < 14) || (d > 43 && d < 47) : PWM_PINS.has(d));
   const spot = (s, y, d) => (s === 'l' ? [-hw - d, y] : s === 'r' ? [hw + d, y] : s === 't' ? [y, top - d] : [y, bot + d]);
-  const names = P.map((p) => p[0]), terms = P.map(([, s, y]) => spot(s, y, 1));
+  const names = P.map((p) => p[0]), terms = P.map(([, s, y]) => spot(s, y, 1)), oldTerms = mega && MEGA_OLD.map(([, s, y]) => spot(s, y, 1)), was = (c) => mega && +c.props.rev !== 2, pinsOn = (c) => (was(c) ? MEGA_OLD : P);
   const at = (n) => names.indexOf(n), V5 = at('5V'), V3 = at('3V3'), RST = at('RESET'), GND = at('GND');
   // the pins that are one inside the board, and the first pin of each of the chip's
   const joins = [], first = new Map();
   names.forEach((n, k) => { const id = ioOf(n) >= 0 ? 'io' + ioOf(n) : n; if (first.has(id)) joins.push([first.get(id), k]); else first.set(id, k); });
   const io = range(N, (i) => first.get('io' + i) ?? -1);
-  const RB = uno ? [-5.9, -5.9] : mega ? [6, -9] : [0, 0.2];                                  // (its reset button)
+  const RB = uno ? [4.2, -5.9] : mega ? [6, -9] : [0, 0.2];                                  // (its reset button)
   // the serial ports: [TX, RX] of each
   const SER = (mega ? [[1, 0], [18, 19], [16, 17], [14, 15]] : [[1, 0]]).map(([t, r]) => ({ tx: io[t], rx: io[r], pin: t }));
   return {
@@ -197,10 +201,12 @@ function boardDef(kind) {
     terms, box: [-hw - 1, top - (uno || mega ? 1 : 0.6), hw + 1, bot + (mega ? 1 : 0)], labelOff: [0, top - (uno ? 1.4 : mega ? 1.6 : 1)], termNames: names,
     serial: () => SER, baud: (el, k) => { const u = el.st?.mcu?.usarts[k]; return u && (u.txEnable || u.rxEnable) ? u.baudRate : 0; },
     desc: mega ? 'An ATmega2560 board with 54 digital pins, 16 analog inputs, four serial ports and 256 KB for the program. Double-tap it to write it; its GND is the circuit’s ground.' : uno ? 'An ATmega328P board, powered by its USB plug. Double-tap it to write its program; its GND is the circuit’s ground.' : 'The Uno’s ATmega328P on a smaller board, with two more analog inputs. Double-tap it to write its program; its GND is the circuit’s ground.',
+    ...(mega ? { termsOf: (c) => (was(c) ? oldTerms : terms) } : {}),
     joins: () => joins, earth: names.map((n, k) => (n === 'GND' ? k : -1)).filter((k) => k >= 0),
     props: [
       { key: 'files', hidden: true, label: 'files' }, { key: 'prog', hidden: true, label: 'prog', type: 'text' },
       { key: 'progOf', hidden: true, label: 'progOf', type: 'text' }, { key: 'blocks', hidden: true, label: 'blocks', type: 'text' },
+      ...(mega ? [{ key: 'rev', hidden: true, label: 'rev', def: 2, old: 1 }] : []),
     ],
     label: () => '',
     io, chip, compile: kind,
@@ -218,12 +224,12 @@ function boardDef(kind) {
         g.roundRect(-hw, top, 2 * hw, bot - top, 0.5, f, g.bg); g.roundRect(-hw - 0.6, -13, 3.6, 3, 0.2, f, g.bg);
       } else if (uno) {
         g.poly([[-hw, top], [hw - 0.8, top], [hw, top + 0.8], [hw, bot], [-hw, bot]], f, true, g.bg);
-        g.roundRect(-6, top - 1, 4, 3.4, 0.2, f, g.bg); g.roundRect(1.8, top - 0.4, 3, 3, 0.3, f, g.bg);       // (USB, power jack)
+        g.roundRect(1, top - 1, 4, 3.4, 0.2, f, g.bg); g.roundRect(-5.4, top - 0.4, 3, 3, 0.3, f, g.bg);       // (USB, power jack)
       } else {
         g.roundRect(-hw, top, 2 * hw, bot - top, 0.4, f, g.bg);
         g.roundRect(-1.2, top - 0.6, 2.4, 2, 0.2, f, g.bg);
       }
-      P.forEach(([n, s, y], k) => {
+      pinsOn(c).forEach(([n, s, y], k) => {
         const l = s === 'l', d = ioOf(n), t = /^D/.test(n) ? (isPwm(d) ? '~' : '') + d : n === '3V3' ? '3.3V' : n;
         g.line(...spot(s, y, 1), ...spot(s, y, 0), g.tc(k));
         g.circle(...spot(s, y, -0.35), 0.17, f, g.bg);
@@ -241,7 +247,7 @@ function boardDef(kind) {
       g.text(uno ? 'UNO' : mega ? 'MEGA' : 'NANO', uno ? -2.2 : 0, uno ? -3.2 : mega ? 6 : -5.8, { size: uno ? 1.5 : mega ? 2 : 0.8, weight: 700, color: g.muted, rotate: true });
       if (!c.props.prog) g.text('no program', 0, uno ? -1.4 : mega ? 8 : 6.6, { size: 0.6, color: g.muted, rotate: true });
     },
-    paths: () => P.map(([, s, y], k) => ({ pts: [spot(s, y, 1), spot(s, y, 0)], k })),
+    paths: (c) => pinsOn(c).map(([, s, y], k) => ({ pts: [spot(s, y, 1), spot(s, y, 0)], k })),
     mayRest: (k) => ioOf(names[k]) >= 0 || names[k] === 'IOREF' || names[k] === 'VIN',
     /** The voltage of a pin nothing is wired to: left as an input, it drifts about, as a real one picks things up. */
     loneV(el, k) { const st = el.st, i = ioOf(names[k]), q = i < 0 ? PIN_HIGH : st.m[i], v5 = st.vs?.[0] ?? 5; return q === PIN_HIGH || q === PIN_PULLUP ? v5 : q === PIN_LOW ? 0 : (st.drift ??= 1.4); },
@@ -342,7 +348,7 @@ function boardDef(kind) {
       const st = el.st || {}, m = st.mcu;
       return [['Program', !el.c.props.prog ? 'none yet' : st.held ? 'held in reset' : m ? 'running' : 'ready'], ['Running for', m ? fmtTime(m.cpu.cycles / F_CPU) : '—'], ['From USB', fmtSI(Math.max(0, st.over5 || 0), 'A')]];
     },
-    inspect(app, host, c) { app.inspectBoard(host, c); },
+    inspect(app, host, c) { app.inspectBoard(host, c); if (was(c)) app.actions(host, [['rotate', 'Pins 22–53 as on the real board', () => { reshapePart(app.circuit, c, () => { c.props.rev = 2; }); app.commit(); app.refreshInspector(true); }, 'wide']]); },
     placed(app) { app.boardPace(); },
     openLabel: 'Code',
     open(app, c) { app.openBoard(c); },

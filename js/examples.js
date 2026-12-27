@@ -1,6 +1,6 @@
 'use strict';
-// Built-in example circuits (grid coordinates), listed under the headings of EXAMPLE_GROUPS. The first one is what a
-// new visitor sees.
+// Built-in example circuits (grid coordinates), listed under the headings of EXAMPLE_GROUPS. A new visitor sees
+// FIRST_EXAMPLE. Their order is EXAMPLE_ORDER, at the end of js/labexamples.js.
 
 
 function builder() {
@@ -27,6 +27,7 @@ function builder() {
   };
 }
 
+const FIRST_EXAMPLE = 'Astable multivibrator';
 const EXAMPLE_GROUPS = ['Basics', 'Power', 'Transistors', 'Op-amps', 'Oscillators', 'Filters', 'Logic', 'Simulation types', 'Lab exercises: insulators', 'Arduino', 'Arduino in blocks', 'Arduino Mega', 'Mega in blocks', 'Raspberry Pi Pico', 'Pico in blocks', 'ESP32', 'ESP32 in blocks', 'FPGA', 'FPGA as a schematic'];
 /** An FPGA's logic as a schematic: its inside, made with a builder of its own. */
 const drawn = (name) => { const p = EXAMPLE_PROGRAMS[name] || ['', '']; return { prog: p[1], progOf: p[0] }; };
@@ -233,7 +234,7 @@ const EXAMPLES = [
     },
   },
   {
-    name: 'Relay driver', group: 'Power',
+    name: 'Relay driver', group: 'Transistors',
     desc: 'A small current through the button switches a 12 V lamp.',
     build() {
       const b = builder();
@@ -1251,7 +1252,7 @@ void loop() {
     build() {
       const b = builder(), M = pinsOf('mega', 0, 0);
       b.c('mega', 0, 0, inBlocks('Crossroads'));
-      [['red', 30], ['yellow', 32], ['green', 34], ['red', 36], ['yellow', 38], ['green', 40], ['red', 42], ['green', 44]].forEach(([color, n], i) => { const y = 20 + 3 * (i % 3), x = -22 + 18 * Math.floor(i / 3); b.net(`${n}`, ...M[`D${n}`], 1); b.net(`${n}`, x, y, 2); b.r(x + 2, y, 330); b.c('led', x + 6, y, { color }); b.w(x + 8, y, x + 10, y); });
+      [['red', 30], ['yellow', 32], ['green', 34], ['red', 36], ['yellow', 38], ['green', 40], ['red', 42], ['green', 44]].forEach(([color, n], i) => { const y = 20 + 3 * (i % 3), x = -22 + 18 * Math.floor(i / 3); b.net(`${n}`, ...M[`D${n}`], M[`D${n}`][1] > 0 ? 1 : 3); b.net(`${n}`, x, y, 2); b.r(x + 2, y, 330); b.c('led', x + 6, y, { color }); b.w(x + 8, y, x + 10, y); });
       for (const x of [-12, 6]) { b.w(x, 20, x, 26); b.gnd(x, 26); } b.w(24, 20, 24, 23); b.gnd(24, 23);
       b.w(...M.D2, 18, M.D2[1]); b.c('button', 20, M.D2[1]); b.gnd(22, M.D2[1]);
       return b.done(REAL_TIME);

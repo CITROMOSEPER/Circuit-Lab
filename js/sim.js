@@ -205,7 +205,7 @@ function buildNetlist(root, scope0 = '') {
   for (const el of elements) if (el.def.mayRest) {
     const mine = new Map();
     el.pts.forEach((p) => { const r = find(p.i); mine.set(r, (mine.get(r) || 0) + 1); });
-    el.pts.forEach((p, k) => { if (el.def.mayRest(k) && p.deg === 1) lone.set(find(p.i), [el, k, mine.get(find(p.i))]); });
+    el.pts.forEach((p, k) => { if (el.def.mayRest(k, el) && p.deg === 1) lone.set(find(p.i), [el, k, mine.get(find(p.i))]); });
   }
   if (lone.size) { const all = new Map(); for (const p of list) { const r = find(p.i); if (lone.has(r)) all.set(r, (all.get(r) || 0) + (p.deg === 1 ? 1 : 99)); } for (const [r, n] of all) if (n !== lone.get(r)[2]) lone.delete(r); }
 

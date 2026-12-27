@@ -348,7 +348,7 @@ The Uno’s ATmega328P on a smaller board, with two more analog inputs. Double-t
 
 ### `mega` Arduino Mega
 An ATmega2560 board with 54 digital pins, 16 analog inputs, four serial ports and 256 KB for the program. Double-tap it to write it; its GND is the circuit’s ground.
-- pins: IOREF@-13,-9  RESET@-13,-8  3V3@-13,-7  5V@-13,-6  GND@-13,-5  GND@-13,-4  VIN@-13,-3  A0@-13,-2  A1@-13,-1  A2@-13,0  A3@-13,1  A4@-13,2  A5@-13,3  A6@-13,4  A7@-13,5  A8@-13,6  A9@-13,7  A10@-13,8  A11@-13,9  A12@-13,10  A13@-13,11  A14@-13,12  A15@-13,13  SCL@13,-13  SDA@13,-12  AREF@13,-11  GND@13,-10  D13@13,-9  D12@13,-8  D11@13,-7  D10@13,-6  D9@13,-5  D8@13,-4  D7@13,-3  D6@13,-2  D5@13,-1  D4@13,0  D3@13,1  D2@13,2  D1@13,3  D0@13,4  D14@13,5  D15@13,6  D16@13,7  D17@13,8  D18@13,9  D19@13,10  D20@13,11  D21@13,12  5V@-8,-15  D23@-7,-15  D25@-6,-15  D27@-5,-15  D29@-4,-15  D31@-3,-15  D33@-2,-15  D35@-1,-15  D37@0,-15  D39@1,-15  D41@2,-15  D43@3,-15  D45@4,-15  D47@5,-15  D49@6,-15  D51@7,-15  D53@8,-15  GND@9,-15  5V@-8,15  D22@-7,15  D24@-6,15  D26@-5,15  D28@-4,15  D30@-3,15  D32@-2,15  D34@-1,15  D36@0,15  D38@1,15  D40@2,15  D42@3,15  D44@4,15  D46@5,15  D48@6,15  D50@7,15  D52@8,15  GND@9,15
+- pins: IOREF@-13,-9  RESET@-13,-8  3V3@-13,-7  5V@-13,-6  GND@-13,-5  GND@-13,-4  VIN@-13,-3  A0@-13,-2  A1@-13,-1  A2@-13,0  A3@-13,1  A4@-13,2  A5@-13,3  A6@-13,4  A7@-13,5  A8@-13,6  A9@-13,7  A10@-13,8  A11@-13,9  A12@-13,10  A13@-13,11  A14@-13,12  A15@-13,13  SCL@13,-13  SDA@13,-12  AREF@13,-11  GND@13,-10  D13@13,-9  D12@13,-8  D11@13,-7  D10@13,-6  D9@13,-5  D8@13,-4  D7@13,-3  D6@13,-2  D5@13,-1  D4@13,0  D3@13,1  D2@13,2  D1@13,3  D0@13,4  D14@13,5  D15@13,6  D16@13,7  D17@13,8  D18@13,9  D19@13,10  D20@13,11  D21@13,12  5V@9,15  D23@8,15  D25@7,15  D27@6,15  D29@5,15  D31@4,15  D33@3,15  D35@2,15  D37@1,15  D39@0,15  D41@-1,15  D43@-2,15  D45@-3,15  D47@-4,15  D49@-5,15  D51@-6,15  D53@-7,15  GND@-8,15  5V@9,-15  D22@8,-15  D24@7,-15  D26@6,-15  D28@5,-15  D30@4,-15  D32@3,-15  D34@2,-15  D36@1,-15  D38@0,-15  D40@-1,-15  D42@-2,-15  D44@-3,-15  D46@-4,-15  D48@-5,-15  D50@-6,-15  D52@-7,-15  GND@-8,-15
 - box: -13 -15 13 15
 
 ### `pico` Raspberry Pi Pico
@@ -958,34 +958,34 @@ A DC motor that gives its speed (rad/s) and its angle (rad) as signals, and take
 ## Automation
 
 ### `plc` PLC
-A programmable controller with 8 inputs and 8 outputs at 24 V, two analog inputs and an output (0 to 10 V). Double-tap it to write its program as ladder rungs or states.
+A programmable controller at 24 V. Choose how many digital and analog (0 to 10 V) inputs and outputs it has, and which outputs are relay contacts. Double-tap it to write its program as ladder rungs or states.
 - pins: +24V@-11,-6  M@-9,-6  I0.0@-7,-6  I0.1@-5,-6  I0.2@-3,-6  I0.3@-1,-6  I0.4@1,-6  I0.5@3,-6  I0.6@5,-6  I0.7@7,-6  AI0@9,-6  AI1@11,-6  Q0.0@-9,6  Q0.1@-7,6  Q0.2@-5,6  Q0.3@-3,6  Q0.4@-1,6  Q0.5@1,6  Q0.6@3,6  Q0.7@5,6  AQ0@7,6  M@9,6
 - box: -13 -6 13 6
-- values: `scan` Scan time [s] = 10m
+- values: `di` Digital inputs = 8; `dq` Digital outputs = 8; `ai` Analog inputs = 2; `aq` Analog outputs = 1; `relay` Relay outputs; `scan` Scan time [s] = 10m
 
 ### `m_tank` Tank
-A water tank with a pump that fills it and a valve that empties it, two float switches and a level sensor. It holds 100 litres.
-- pins: PUMP@-10,-2  VALVE@-10,0  LOW@10,-2  HIGH@10,0  LEVEL@10,2
-- box: -10 -7 10 7
-- values: `level` Signals: 24 / 5 = 24; `fill` Pump [L/s] = 12; `drain` Valve [L/s] = 8; `use` Always used [L/s] = 0; `v0` At the start [L] = 20
+A water tank with pumps that fill it and a valve that empties it, two float switches and a level sensor. It holds 100 litres. Joined from OUT to the next one’s IN, tanks pour into each other.
+- pins: PUMP@-10,-5  VALVE@-10,5  LOW@10,2  HIGH@10,-4  LEVEL@10,-7  IN@0,-10  OUT@0,8
+- box: -10 -10 10 8
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `pumps` Pumps = 1; `fill` Each pump [L/s] = 12; `drain` Valve [L/s] = 8; `use` Always used (leak) [L/s] = 0; `v0` At the start [L] = 20
 
 ### `m_belt` Conveyor
-Boxes come in at the left, some of metal. A light barrier and a metal sensor sit in front of a pusher, which takes a box off the belt into the bin.
-- pins: BELT@-14,-2  PUSH@-14,0  EYE@14,-2  METAL@14,0  END@14,2
-- box: -14 -5 14 6
-- values: `level` Signals: 24 / 5 = 24; `v` Belt speed [m/s] = 500m; `every` A box every [s] = 2.5; `share` Of metal = 400m
+Red, black and silver boxes come in at the left. A light barrier (EYE) sees the red and the silver ones, a metal sensor (METAL) the black and the silver ones: a pair at the start, one at each pusher, which takes a box off the belt into its bin, and one at the end. Each bin tells when the set number of boxes is in it (BIN) and how full it is (LEVEL). Joined from OUT to the next one’s IN, conveyors pass on their boxes.
+- pins: BELT@-21,4  PUSH1@-8,-7  PUSH2@0,-7  PUSH3@8,-7  EYEIN@-16,-7  METALIN@-13,-7  EYE1@-10,-7  METAL1@-6,-7  EYE2@-2,-7  METAL2@2,-7  EYE3@6,-7  METAL3@10,-7  EYEOUT@13,-7  METALOUT@16,-7  BIN1@-10,9  LEVEL1@-6,9  BIN2@-2,9  LEVEL2@2,9  BIN3@6,9  LEVEL3@10,9  IN@-21,1  OUT@21,1
+- box: -21 -7 21 9
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `pushers` Pushers = 3; `name1` Bin 1 = red; `at1` Bin 1: signal from [boxes] = 5; `full1` Bin 1: full at [boxes] = 10; `name2` Bin 2 = black; `at2` Bin 2: signal from [boxes] = 5; `full2` Bin 2: full at [boxes] = 10; `name3` Bin 3 = silver; `at3` Bin 3: signal from [boxes] = 5; `full3` Bin 3: full at [boxes] = 10; `name4` Bin 4; `at4` Bin 4: signal from [boxes] = 5; `full4` Bin 4: full at [boxes] = 10; `name5` Bin 5; `at5` Bin 5: signal from [boxes] = 5; `full5` Bin 5: full at [boxes] = 10; `name6` Bin 6; `at6` Bin 6: signal from [boxes] = 5; `full6` Bin 6: full at [boxes] = 10; `range` Bin level output: supply / 10 = supply; `v` Belt speed [m/s] = 500m; `every` A box every [s] = 2.5; `share` Of metal = 400m; `red` Share of red boxes = 1; `black` Share of black boxes = 1; `silver` Share of silver boxes = 1
 
 ### `m_lift` Lift
-A lift between three floors: a switch at each floor, a call button at each (tap it), a motor each way and a door that opens while OPEN is on.
-- pins: UP@-9,-6  DOWN@-9,-4  OPEN@-9,-2  F1@9,-6  F2@9,-4  F3@9,-2  B1@9,0  B2@9,2  B3@9,4  CLOSED@9,6
-- box: -9 -9 9 9
-- values: `level` Signals: 24 / 5 = 24; `v` Speed [floors/s] = 500m
+A lift between as many floors as you like: a switch at each floor, a call button at each (tap it), a motor each way, and a door that OPEN and CLOSE move, and that can stop half way. OPENED and CLOSED tell where it is.
+- pins: UP@-9,-10  DOWN@-9,-8  OPEN@-9,2  CLOSE@-9,4  F1@9,7  F2@9,1  F3@9,-5  B1@9,5  B2@9,-1  B3@9,-7  CLOSED@-9,8  OPENED@-9,6
+- box: -9 -12 9 9
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `floors` Floors = 3; `v` Speed [floors/s] = 500m
 
 ### `m_cross` Crossing
-A crossing with two sets of traffic lights: 1 for the main road (across), 2 for the side road. CAR is on while somebody waits in the side road; WALK while its button is pressed (tap it).
-- pins: R1@-12,-6  Y1@-12,-4  G1@-12,-2  R2@-12,0  Y2@-12,2  G2@-12,4  CAR@12,-6  WALK@12,-4
-- box: -12 -9 12 9
-- values: `level` Signals: 24 / 5 = 24; `q1` Main road: a car every [s] = 1.6; `q2` Side road: a car every [s] = 5
+A crossing with two sets of traffic lights: 1 for the main road (across), 2 for the side road. People cross each road at a light of their own (PR red, PG green), and ask for it with the button WALK (tap it). CAR1 and CAR2 are on while a car waits in that road.
+- pins: R1@-8,11  Y1@-6,11  G1@-4,11  R2@12,4  Y2@12,6  G2@12,8  PR1@-12,-6  PG1@-12,-4  PR2@12,-6  PG2@12,-4  CAR2@2,11  WALK1@-12,-8  WALK2@12,-8  CAR1@-10,11
+- box: -12 -10 12 11
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `q1` Main road: a car every [s] = 1.6; `q2` Side road: a car every [s] = 5
 
 ## Three-phase
 

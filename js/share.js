@@ -45,6 +45,7 @@ const Share = (() => {
   function compact(d) {
     const comps = (d.components || []).filter((c) => TYPES[c.type]).map((c) => {
       const def = defaultProps(c.type), props = {};
+      for (const p of TYPES[c.type].props) if ('old' in p) delete def[p.key];             // (always said: a link without it is from before)
       for (const k in c.props || {}) if (c.props[k] !== def[k]) props[k] = c.props[k];
       const row = [c.id, c.type, c.x, c.y, (c.rot & 3) | (c.flip ? 4 : 0)];
       if (Object.keys(props).length || c.name || c.sheet) row.push(props);
@@ -66,7 +67,7 @@ const Share = (() => {
     return {
       title: o.t || '',
       board: o.b ? normalizeBoard({ kind: 'sheet', name: o.b[0], orient: o.b[1] ? 'portrait' : 'landscape', offPage: !!o.b[2], pw: o.b[3], ph: o.b[4] }) : { kind: 'infinite' },
-      components: (o.c || []).map((r) => ({ id: r[0], type: r[1], x: r[2], y: r[3], rot: r[4] & 3, flip: !!(r[4] & 4), props: { ...(TYPES[r[1]] ? defaultProps(r[1]) : {}), ...(r[5] || {}) }, name: r[6] || undefined, ...(r[7] && typeof r[7] === 'object' ? { sheet: r[7] } : {}) })),
+      components: (o.c || []).map((r) => ({ id: r[0], type: r[1], x: r[2], y: r[3], rot: r[4] & 3, flip: !!(r[4] & 4), props: TYPES[r[1]] ? savedProps(r[1], r[5]) : { ...(r[5] || {}) }, name: r[6] || undefined, ...(r[7] && typeof r[7] === 'object' ? { sheet: r[7] } : {}) })),
       ...(o.p && typeof o.p === 'object' ? { parts: o.p } : {}),
       wires: (o.w || []).map((r) => ({ id: r[0], x1: r[1], y1: r[2], x2: r[3], y2: r[4] })),
       pictures: [],

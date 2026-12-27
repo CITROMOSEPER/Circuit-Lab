@@ -121,7 +121,7 @@ class App {
   acceptBare(k, r, num, id) {
     if (k === 'c') {
       if (!TYPES[r.type]) return null;
-      const c = { id, type: r.type, x: Math.round(num(r.x)), y: Math.round(num(r.y)), rot: num(r.rot) & 3, flip: !!r.flip, name: typeof r.name === 'string' ? r.name.slice(0, 40) : undefined, props: { ...defaultProps(r.type), ...(r.props && typeof r.props === 'object' ? r.props : {}) } };
+      const c = { id, type: r.type, x: Math.round(num(r.x)), y: Math.round(num(r.y)), rot: num(r.rot) & 3, flip: !!r.flip, name: typeof r.name === 'string' ? r.name.slice(0, 40) : undefined, props: savedProps(r.type, r.props && typeof r.props === 'object' ? r.props : {}) };
       if (TYPES[r.type].hasSheet || (TYPES[r.type].fabric && r.sheet)) c.sheet = acceptSheet(r.sheet, (kk, rr) => this.accept(kk, rr));
       return c;
     }
@@ -252,7 +252,7 @@ class App {
       const m = e.def.misfit(e.c), [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y];
       return m && { msg: `${e.c.name || e.def.name}: the value ${m.value} doesn’t fit in ${m.bits} bits`, places: [{ scope: e.scope, id: e.c.id, x, y }] };
     }).filter(Boolean);
-    for (const e of this.net.elements) { const w = !e.internal && e.def.wrong?.(e.c); if (w) { const [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y]; this.valueErrors.push({ msg: `${e.c.name || e.def.name}: ${WB.l10n ? WB.l10n.t(w) : w}`, places: [{ scope: e.scope, id: e.c.id, x, y }] }); } }
+    for (const e of this.net.elements) { const w = !e.internal && e.def.wrong?.(e.c, e); if (w) { const [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y]; this.valueErrors.push({ msg: `${e.c.name || e.def.name}: ${WB.l10n ? WB.l10n.t(w) : w}`, places: [{ scope: e.scope, id: e.c.id, x, y }] }); } }
     this.clashes = new Map(); this.clashKey = '';
     this.renderErrors();
     if (this.results) { clearTimeout(this.resT); this.resT = setTimeout(() => this.showResults(), 120); }
@@ -1934,13 +1934,15 @@ class App {
     this.renderSearch();
     m.classList.add('open');
     this.placeSearch();
+    $('#search-results').scrollTop = this.findAt || 0;
     $('#btn-search').setAttribute('aria-expanded', 'true');
     if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('#search').focus(), 50);
   }
   renderSearch() {
     const q = $('#search').value.trim().toLowerCase();
     const host = $('#search-results');
-    host.innerHTML = ''; host.scrollTop = 0;
+    if (this.findQ === '') this.findAt = host.scrollTop;   // (where the whole list was scrolled to is kept, also while something is searched for)
+    this.findQ = q; host.innerHTML = ''; host.scrollTop = 0;
     // In the dock's order, under their categories' headings (as in the parts browser); your own parts last.
     const tr = (t) => (WB.l10n ? WB.l10n.t(t) : t);
     const hit = (d) => !d.hidden && this.partFits(d) && (!q || d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q)
@@ -1960,6 +1962,7 @@ class App {
       host.appendChild(h);
       for (const d of list) host.appendChild(this.partButton(d));
     }
+    if (!q) host.scrollTop = this.findAt || 0;
     requestAnimationFrame(() => { for (const el of host.querySelectorAll('.part')) Editor.drawIcon(el.querySelector('canvas'), el.dataset.type, this.editor.colors); });
   }
 
@@ -2107,7 +2110,7 @@ class App {
   }
 
   propControl(c, p) {
-    const set = (v, live) => { c.props[p.key] = v; if (p.more) delete c.props.model; if (live) { this.live(true); this.editor.dirty = true; this.commit(); } else { this.commit(); } };
+    const set = (v, live) => { const put = () => { c.props[p.key] = v; }; if (p.pins) reshapePart(this.circuit, c, put); else put(); if (p.more) delete c.props.model; if (live) { this.live(true); this.editor.dirty = true; this.commit(); } else { this.commit(); } };
     const v = c.props[p.key];
     if (p.type === 'bool') return this.toggle(v, (x) => set(x, true));
     if (p.type === 'select') {
@@ -2317,7 +2320,7 @@ class App {
     const heard = d.props.filter((p) => p.sensed);           // (what a sensor senses: set here)
     if (heard.length) { const s = this.section(host, 'Sensed values'); for (const p of heard) this.row(s, p.label, this.propControl(c, p)).dataset.key = p.key; }
     for (const p of d.props) {
-      if (p.hidden || p.more || p.sensed || (p.when && !p.when(c.props))) continue;
+      if (p.hidden || p.own || p.more || p.sensed || (p.when && !p.when(c.props))) continue;
       const r = this.row(s1, p.label, this.propControl(c, p));
       r.dataset.key = p.key;
       if (p.type === 'multiline') r.classList.add('col');
@@ -3619,7 +3622,7 @@ class App {
     let data = null, refPath = null;
     const saved = await Store.kv.get('autosave');
     if (saved && saved.file && Array.isArray(saved.file.components)) { data = saved.file; refPath = saved.refPath || null; this.unsaved = !!saved.unsaved; }
-    if (!data) data = this.exampleData(EXAMPLES[0]);
+    if (!data) data = this.exampleData(EXAMPLES.find((e) => e.name === FIRST_EXAMPLE));
     this.setCircuit(data, { fit: false });
     if (refPath && WB.gallery.restoreRef) await WB.gallery.restoreRef(refPath);
     this.showTitle();

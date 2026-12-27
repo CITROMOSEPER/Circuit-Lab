@@ -295,6 +295,80 @@ function turnPart(circ, c, change) {
   const to = termPos(c), pt = (m) => { const k = from.findIndex((p) => p[0] === m[0] && p[1] === m[1]); return k >= 0 && to[k] ? to[k] : m; };
   applyMovePlan(circ, plan, 0, 0, { pt, seg: (s) => [...pt([s[0], s[1]]), ...pt([s[2], s[3]])], comp: (q) => q });
 }
+/** Change a part so that its pins are others, or elsewhere (change: does it). What hangs on a pin (a wire with a label or a ground) goes along
+    with it; wires that lead on to other parts are drawn anew; what is on a pin that is gone goes too. */
+function reshapePart(circ, c, change) {
+  const keep = JSON.stringify([circ.components.map((q) => [q.x, q.y, q.rot]), circ.wires.map((w) => [w.x1, w.y1, w.x2, w.y2])]), comps = circ.components.slice(), wires = circ.wires.slice(), props = { ...c.props }, was = pinGroups(circ, c);
+  const back = () => { const [C, W] = JSON.parse(keep); circ.components = comps.slice(); circ.wires = wires.slice(); comps.forEach((q, i) => { [q.x, q.y, q.rot] = C[i]; }); wires.forEach((w, i) => { [w.x1, w.y1, w.x2, w.y2] = W[i]; }); c.props = { ...props }; };
+  reshapeOnce(circ, c, change, false); if (!was || !pinJoins(was, pinGroups(circ, c))) return;
+  back(); reshapeOnce(circ, c, change, true);                 // (drawn as wires it would join what doesn't belong together: net labels instead)
+}
+const pinKeyOf = (c, k) => { const d = TYPES[c.type], n = termName(c, k); return n == null ? String(k) : d.pinKey ? d.pinKey(n) : n; };
+/** Which pins are joined: each pin's net; a pin nothing is on has none. */
+function pinGroups(circ) {
+  let net; try { net = buildNetlist({ ...circ }); } catch { return null; } const m = new Map();
+  for (const q of circ.components) if (TYPES[q.type] && termsOf(q).length > 1) termPos(q).forEach(([x, y], k) => { const p = net.points.get(x + ',' + y); m.set(`${q.id}.${pinKeyOf(q, k)}`, !p || p.lone || p.deg < 2 ? null : p.g ? 'g' + p.g[0] : 'n' + p.node); }); return m;
+}
+/** Are pins joined now that weren't? (A pin that is new, or had nothing on it, is to be on its own.) */
+function pinJoins(was, now) {
+  if (!now) return false; const by = new Map(); for (const [pin, n] of now) if (n !== null) { const o = was.get(pin) ?? '?' + pin; if (by.has(n) && by.get(n) !== o) return true; by.set(n, o); } return false;
+}
+function reshapeOnce(circ, c, change, labels) {
+  const d = TYPES[c.type], namesOf = (q) => { const n = new Map(); return termsOf(q).map((_, k) => { const s = d.pinKey ? d.pinKey(termName(q, k)) : termName(q, k) || String(k), i = n.get(s) || 0; n.set(s, i + 1); return s + '#' + i; }); };
+  const from = termPos(c), A = namesOf(c), next = { ...c, props: { ...c.props } }; change.call(null); const after = { ...c, props: { ...c.props } }; c.props = next.props;
+  const to = termPos(after), B = namesOf(after), own = new Set(from.map((p) => p.join())), segs = new Map(circ.wires.map((w) => [w, wireSeg(w)]));
+  const single = (q) => termsOf(q).length === 1 && !q.locked, at = new Map(); for (const q of circ.components) if (q !== c) for (const p of termPos(q)) { const k = p.join(); if (!at.has(k)) at.set(k, []); at.get(k).push(q); }
+  /** What is joined to a point: { wires, parts, free: nothing but labels and grounds }. */
+  const hang = (p0) => {
+    const W = new Set(), Q = new Set(), seen = new Set(), todo = [p0]; let free = true;
+    while (todo.length) {
+      const p = todo.pop(), k = p.join(); if (seen.has(k)) continue; seen.add(k); if (p !== p0 && own.has(k)) free = false;
+      for (const q of at.get(k) || []) if (single(q)) Q.add(q); else free = false;
+      for (const [w, s] of segs) if (!W.has(w) && ((s[0] === p[0] && s[1] === p[1]) || (s[2] === p[0] && s[3] === p[1]) || segHas(s, p[0], p[1]))) { W.add(w); todo.push([s[0], s[1]], [s[2], s[3]]); for (const pt of at.keys()) { const [x, y] = pt.split(',').map(Number); if (segHas(s, x, y)) todo.push([x, y]); } for (const v of segs.values()) for (const e of [[v[0], v[1]], [v[2], v[3]]]) if (segHas(s, e[0], e[1])) todo.push(e); }
+    }
+    return { W, Q, free };
+  };
+  const drop = new Set(), along = [], named = [], hung = from.map(hang), joined = (h) => h.W.size || h.Q.size;
+  /* Grown into something next to it, it steps aside, as little as it has to. */
+  const mine = new Set(hung.filter((h) => h.free).flatMap((h) => [...h.W, ...h.Q])), box0 = worldBox(c), hits = (p, q, m = 0) => p[0] < q[2] + m && p[2] > q[0] - m && p[1] < q[3] + m && p[3] > q[1] - m;
+  const others = circ.components.filter((q) => q !== c && !mine.has(q)).map((q) => ({ b: worldBox(q), t: termPos(q) })), wires = circ.wires.filter((w) => !mine.has(w) && !hung.some((h) => h.W.has(w))).map(wireSeg);
+  /* Where what hangs on a pin comes to: with the pin, and turned with it when the pin goes to another side. */
+  const edge = (p, b) => [[b[2] - p[0], 0], [b[3] - p[1], 1], [p[0] - b[0], 2], [p[1] - b[1], 3]].sort((q, r) => q[0] - r[0])[0][1], box1 = worldBox(after), turns = from.map((p, k) => { const j = B.indexOf(A[k]); return j < 0 ? 0 : (edge(to[j], box1) - edge(p, box0) + 4) & 3; });
+  const taken = (k, t, x, y) => { let a = x - from[k][0], b = y - from[k][1]; for (let i = 0; i < turns[k]; i++) [a, b] = [-b, a]; return [t[0] + a, t[1] + b]; };
+  const clear = (dx, dy) => {
+    const t = termPos({ ...after, x: c.x + dx, y: c.y + dy }), b = worldBox({ ...after, x: c.x + dx, y: c.y + dy }), pts = t.slice(), segsOf = [];
+    from.forEach((p, k) => { const j = B.indexOf(A[k]), h = hung[k]; if (j < 0 || !h.free) return; for (const w of h.W) segsOf.push([...taken(k, t[j], w.x1, w.y1), ...taken(k, t[j], w.x2, w.y2)]); for (const q of h.Q) pts.push(taken(k, t[j], ...termPos(q)[0])); });
+    const on = (s, x, y) => segHas(s, x, y); if (others.some((o) => (hits(b, o.b) && !hits(box0, o.b)) || o.t.some(([x, y]) => pts.some((p) => p[0] === x && p[1] === y && !own.has(p.join())) || segsOf.some((s) => on(s, x, y))))) return false;
+    return !wires.some((s) => pts.some((p) => on(s, p[0], p[1])) || segsOf.some((q) => on(q, s[0], s[1]) || on(q, s[2], s[3])) || hits(b, [Math.min(s[0], s[2]), Math.min(s[1], s[3]), Math.max(s[0], s[2]), Math.max(s[1], s[3])], -0.1) && !hits(box0, [Math.min(s[0], s[2]), Math.min(s[1], s[3]), Math.max(s[0], s[2]), Math.max(s[1], s[3])], -0.1));
+  };
+  const grew = B.some((n) => !A.includes(n)), shift = !grew || clear(0, 0) ? [0, 0] : (() => { for (let r = 1; r <= 80; r++) for (const [x, y] of [[-r, 0], [0, -r], [0, r], [r, 0]]) if (clear(x, y)) return [x, y]; return [0, 0]; })();
+  after.x = c.x + shift[0]; after.y = c.y + shift[1]; to.forEach((p) => { p[0] += shift[0]; p[1] += shift[1]; });
+  if (labels) from.forEach((p, k) => {
+    const j = B.indexOf(A[k]), h = hung[k]; if (!h.W.size) return; const own1 = [...h.Q].filter((q) => q.type !== 'netlabel'), tag = [...h.Q].find((q) => q.type === 'netlabel'), name = tag?.props.name || `${c.name || TYPES[c.type].name} ${termName(c, k) || k + 1}`;
+    if (h.free) { for (const o of [...h.W, ...h.Q]) drop.add(o); if (j >= 0) named.push({ j, name: own1.length && !tag ? null : name, parts: own1.slice(0, 1).map((q) => ({ type: q.type, props: { ...q.props }, name: q.name })) }); return; }
+    // (its wire goes as far as it leads to nothing else; there it gets the same label)
+    let q = p; for (let guard = 0; guard < 200; guard++) { const L = [...h.W].filter((w) => !drop.has(w) && ((w.x1 === q[0] && w.y1 === q[1]) || (w.x2 === q[0] && w.y2 === q[1]))); if (L.length !== 1 || (guard && at.has(q.join())) || [...h.W].some((w) => w !== L[0] && !drop.has(w) && segHas(segs.get(w), ...q))) break; const w = L[0], e = w.x1 === q[0] && w.y1 === q[1] ? [w.x2, w.y2] : [w.x1, w.y1]; if ([...at.keys()].some((t) => { const [x, y] = t.split(',').map(Number); return (x !== e[0] || y !== e[1]) && (x !== q[0] || y !== q[1]) && segHas(segs.get(w), x, y); }) || [...h.W].some((v) => v !== w && !drop.has(v) && [[v.x1, v.y1], [v.x2, v.y2]].some(([x, y]) => (x !== e[0] || y !== e[1]) && segHas(segs.get(w), x, y)))) break; drop.add(w); q = e; }
+    if (q === p) return; named.push({ at: q, name }); if (j >= 0) named.push({ j, name });
+  });
+  else from.forEach((p, k) => {
+    const j = B.indexOf(A[k]); if (j >= 0 && to[j][0] === p[0] && to[j][1] === p[1]) return; const h = hung[k]; if (!joined(h)) return;
+    if (j < 0) { if (h.free) for (const o of [...h.W, ...h.Q]) drop.add(o); else for (const w of h.W) if ((w.x1 === p[0] && w.y1 === p[1]) || (w.x2 === p[0] && w.y2 === p[1])) drop.add(w); }
+    else if (h.free) along.push({ ...h, at: (x, y) => taken(k, to[j], x, y), turn: turns[k], k: 'hang' + k });
+  });
+  const moved = new Set(along.flatMap((h) => [...h.W, ...h.Q])), keep = (l) => l.filter((o) => !drop.has(o) && !moved.has(o)), back = (l, kind) => l.push(...along.flatMap((h) => [...h[kind]]));
+  circ.wires = keep(circ.wires); circ.components = keep(circ.components);
+  const plan = planMove(circ, new Set([c.id])); c.props = after.props; c.x = after.x; c.y = after.y;
+  for (const h of along) { for (const w of h.W) { [w.x1, w.y1] = h.at(w.x1, w.y1); [w.x2, w.y2] = h.at(w.x2, w.y2); plan.env?.addWire(wireSeg(w), h.k); } for (const q of h.Q) { const [x, y] = termPos(q)[0], [nx, ny] = h.at(x, y); if (q.type === 'netlabel') q.rot = ((q.rot || 0) + h.turn) & 3; const [mx, my] = termPos(q)[0]; q.x += nx - mx; q.y += ny - my; } }
+  if (plan.mpins) for (const m of plan.mpins) m.at = B.map((n) => { const i = A.indexOf(n); return i >= 0 && m.at[i] != null ? m.at[i] : 'pin ' + n; });
+  const pt = (m) => { const k = from.findIndex((p) => p[0] === m[0] && p[1] === m[1]), j = k < 0 ? -1 : B.indexOf(A[k]); return j >= 0 ? to[j] : m; };
+  applyMovePlan(circ, plan, 0, 0, { pt, seg: (s) => [...pt([s[0], s[1]]), ...pt([s[2], s[3]])], comp: (q) => q });
+  back(circ.wires, 'W'); back(circ.components, 'Q');
+  const put = (type, x, y, rot, props, name) => circ.components.push({ id: uid(), type, x, y, rot, flip: false, props: { ...defaultProps(type), ...props }, ...(name ? { name } : {}) });
+  for (const o of named) {
+    if (o.at) { put('netlabel', o.at[0], o.at[1], 0, { name: o.name }); continue; }
+    const [x, y] = to[o.j], q = edge(to[o.j], worldBox(c)), e = [x + [1, 0, -1, 0][q], y + [0, 1, 0, -1][q]]; circ.wires.push({ id: uid(), x1: x, y1: y, x2: e[0], y2: e[1] }); if (o.name) put('netlabel', e[0], e[1], q, { name: o.name }); for (const r of o.parts || []) put(r.type, e[0], e[1], 0, r.props, r.name);
+  }
+}
 function applyMovePlan(circ, plan, dx, dy, pos = null) {
   const r = routeMove(plan, dx, dy, pos);
   for (const [w, s] of r.set) [w.x1, w.y1, w.x2, w.y2] = s;

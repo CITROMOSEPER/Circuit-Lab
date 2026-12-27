@@ -1993,7 +1993,7 @@ class Editor {
   drawTooltipHere(ctx, h) {
     const app = this.app;
     if (!app.net) return;
-    const lines = [];
+    const lines = []; let more = [];                        // (more: what a board's pin can do, js/pininfo.js)
     if (h.kind === 'term' || h.kind === 'wire') {
       const x = h.kind === 'term' ? h.x : h.wire.x1, y = h.kind === 'term' ? h.y : h.wire.y1;
       const p = app.ptAt(x, y);
@@ -2001,6 +2001,7 @@ class Editor {
       if (h.kind === 'term') {
         const nm = termName(h.comp, h.k);
         lines.push([`${h.comp.name || TYPES[h.comp.type].name}${nm ? ' · ' + nm : ''}`, '']);
+        more = TYPES[h.comp.type].pinInfo?.(h.comp, h.k, app.shown ? null : app.elOf(h.comp)) || more;
       } else lines.push(['Wire', '']);
       if (p.werr) lines.push(['Widths', 'don’t match']);
       if (p.g) lines.push(['Bus', `${p.g.length} bits`], ['Value', codesText(p.g.map((g) => app.eyes.sim.S.code(g)))]);
@@ -2019,6 +2020,7 @@ class Editor {
       if (el && app.overIds?.has(el.id)) lines.push(['Overloaded', 'it would burn out']);
       if (el && def.readout) for (const r of def.readout(el, (app.shown || app.eyes).sim)) lines.push(r);
     } else return;
+    lines.push(...more);
     if (lines.length < 2 && h.kind !== 'comp') return;
     const pad = 8, lh = 17;
     ctx.font = `500 12px ${FONT}`;
@@ -2034,11 +2036,11 @@ class Editor {
     ctx.fillStyle = this.colors.tip; ctx.fill();
     ctx.restore();
     ctx.textBaseline = 'middle';
-    lines.forEach(([a, b], i) => {
+    lines.forEach(([a, b, tone], i) => {
       const yy = y + pad + i * lh + 6;
       ctx.textAlign = 'left';
       ctx.font = i === 0 ? `600 12px ${FONT}` : `400 12px ${FONT}`;
-      ctx.fillStyle = i === 0 ? this.colors.tipInk : this.colors.muted;
+      ctx.fillStyle = i === 0 ? this.colors.tipInk : tone === 'warn' ? (this.colors.tipInk === '#f5f5f7' ? '#ff9f0a' : '#c45500') : this.colors.muted;
       ctx.fillText(a, x + pad, yy);
       if (b) {
         ctx.textAlign = 'right';
@@ -2183,7 +2185,7 @@ class Editor {
       ctx.save();
       ctx.translate(c.x, c.y); ctx.rotate((c.rot & 3) * Math.PI / 2); if (c.flip) ctx.scale(-1, 1);
       g.c = c; g.el = null; g.fg = colors.fg; g.sel = false;
-      try { TYPES[c.type].draw(g, { ...c, props: { ...defaultProps(c.type), ...c.props } }, null, null); } catch { /* ignore */ }
+      try { TYPES[c.type].draw(g, { ...c, props: savedProps(c.type, c.props) }, null, null); } catch { /* ignore */ }
       ctx.restore();
     }
     return cv;
