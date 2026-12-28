@@ -1133,6 +1133,7 @@ class App {
 
   resetSim() {
     for (const el of this.net.elements) if (el.c._pressed || el.c._latched) { el.c._pressed = false; el.c._latched = false; }     // (buttons held down come up)
+    for (const el of this.net.elements) el.def.letGo?.(el.c);
     this.noiseUntil = 0; this.sim.noise = 0;
     this.clashes = new Map(); this.clashKey = '';
     this.sim.reset();
@@ -2861,6 +2862,7 @@ class App {
     Live.stop();
     this.setCircuit(this.exampleData(ex), { fit: false, history: 'step', doc: { title: WB.l10n ? WB.l10n.t(ex.name) : ex.name, ref: null, fileHandle: null, saveTarget: 'gallery' } });
     this.markSaved();
+    if (ex.sound) this.exampleSound(ex);
     // (one that shows an analysis sets it, and what it is worked out from; the next one runs in time again)
     if (ex.analysis) {
       const { mode, f, ...set } = ex.analysis, id = (n) => this.root.components.find((c) => c.name === n)?.id;
@@ -2872,6 +2874,20 @@ class App {
     this.setRunning(true);
     requestAnimationFrame(() => this.editor.fit(true));
     if ($('#analysis').classList.contains('open')) this.hideToast(); else this.toast(ex.name, 'Undo', () => this.undo(), 6000);          // (not over the curves)
+  }
+
+  /** An example's music (js/media): fetched when it is opened, as it is too big to be in the app itself; then it is the circuit's own, like any sound file. */
+  async exampleSound(ex) {
+    const key = this.circuit.components.find((c) => c.type === 'soundfile').props.sound;
+    try {
+      if (!this.images.get(key)?.src) {
+        const res = await fetch(new URL('js/media/' + ex.sound, location.protocol === 'file:' ? APP_URL : document.baseURI).href); if (!res.ok) throw new Error(res.status);
+        const blob = await res.blob(), src = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+        this.addImage(src.replace(/^data:[^;,]*/, 'data:audio/mpeg'), key);
+      }
+      if (SoundFiles.state(key) !== 'ready') { SoundFiles.cache.delete(key); SoundFiles.load(key); }
+      this.refreshInspector(true);
+    } catch (e) { console.warn(e); this.toast('The example’s music couldn’t be fetched: choose a sound file of your own'); }
   }
 
   /* A preview of a circuit, drawn on the canvas colour (gallery tiles and examples). */

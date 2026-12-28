@@ -10,6 +10,8 @@
 // connections of what came of it compared with the file's. What isn't the same is joined by net labels instead: the drawing may be plainer
 // than the original, its connections never differ. A netlist has no places: it is drawn as Nova's circuits are (js/autobuild.js).
 
+/** A fixed regulator's name (LM7805, L79M12…): which part it is, and its voltage. */
+const regOf = (name) => { const m = String(name || '').match(/^(?:LM|L|MC|UA|µA|KA|NJM|TS)?7([89])(?:L|M)?(05|06|08|09|12|15|18|24)/i); return m && [m[1] === '8' ? 'reg78' : 'reg79', String(+m[2])]; };
 const Import = (() => {
   const num = (s) => Spice.number(s), GND = 'GND';
   const isGnd = (n) => /^(0|gnd|gnd!|ground|agnd|dgnd|pgnd|gnda|gndd|gndref|gndpwr|earth|earth_clean|earth_protective)$/i.test(n);
@@ -171,6 +173,7 @@ const Import = (() => {
           if (m && sub) { const [gain, gbw, sr, vmax, vmin] = m[1].split('_').map((x) => +x.replace(/m(?=\d)/g, '-').replace(/p/g, '.').replace(/e(?=\d)/, 'e+')); put('opamp', ref, n, [0, 1, 2], { gain, gbw, sr, vmax, vmin }, at); return; }
           m = name.match(/^(AND|NAND|OR|NOR|XOR|XNOR|NOT|BUF)(\d?)$/);
           if (m && n.length >= 2 && (!sub || /tanh/.test(sub.body.join()))) { const c = n.length - 1; put(m[1].toLowerCase(), ref, n, range(c + 1, (i) => i), c > 1 ? { inputs: c } : {}, at); return; }
+          { const m = regOf(name); if (m && n.length === 3) { put(m[0], ref, n, [0, 1, 2], { v: m[1] }, at); if (!sub) note(`${ref}: its pins are taken as input, ground, output.`); return; } }
           if (/^(NE|LM|TLC|ICM|SE)?-?555/i.test(name) && n.length === 8) { put('timer555', ref, n, sub && /trig/i.test(sub.pins[0]) ? range(8, (i) => i) : [1, 5, 6, 2, 4, 7, 3, 0], {}, at); return; }
           const amp = !COMPARATOR.test(name) && (OPAMP.test(name) || /^level\d/i.test(name)), cmp = COMPARATOR.test(name);
           if ((amp || cmp) && (n.length === 5 || n.length === 3)) {
@@ -358,7 +361,7 @@ const Import = (() => {
       return w ? make('ac', w, [a, b]) : make('dc', { v: Number.isFinite(dcv) ? dcv : 5 }, [a, b]);
     }
     if (/potentiometer|^pot\b|^trim|_trim/i.test(name) && P.length === 3) return make('pot', { r: r(1e4) }, ['1', '3', '2'].map((n) => (nums.includes(n) ? n : null)));
-    if (/potentiometer_dual/i.test(name) && P.length === 6) return ['a', 'b'].map((s, i) => ({ type: 'pot', props: props('pot', { r: r(1e4) }), pins: [1 + 3 * i, 3 + 3 * i, 2 + 3 * i].map(String), sub: s }));
+    if (/potentiometer_dual/i.test(name) && P.length === 6) return make('dualpot', { r: r(1e4) }, ['1', '3', '2', '4', '6', '5']);
     if (/^R([-_]|$|\d)|resistor/i.test(name) && !/pack|network|array|varistor/i.test(name) && P.length === 2) return make('resistor', { r: /photo|ldr/i.test(name + about) ? 1e4 : r(1e3) }, nums);
     if (/^(LDR|R_Photo)/i.test(name)) return make('ldr', {}, nums); if (/^Thermistor/i.test(name)) return make('ntc', { r25: r(1e4) }, nums);
     if (/^C(P?\d*)?([-_]|$)|^cap/i.test(name) && P.length === 2) return make('capacitor', { c: small(1e-7, 'F') }, two); if (/^L([-_]|$)|^ind/i.test(name) && P.length === 2) return make('inductor', { l: small(1e-3, 'H') }, nums);
@@ -376,6 +379,7 @@ const Import = (() => {
     const inp = nOf('+', 'in+', '+in', 'IN+', 'noninv'), inn = nOf('-', 'in-', '-in', 'IN-', 'inv'), pout = nOf('out', 'output', 'vout') ?? P.find((p) => ['', '~'].includes(p.name) && !['', '~'].includes('x') && p.kind === 'output')?.num ?? P.find((p) => p.kind === 'output')?.num;
     if (inp && inn && pout && (/op-?amp|amplifier|comparator|buffer/i.test(name + dir + about) || OPAMP.test(name) || OPAMP.test(V) || dir === 'Simulation_SPICE')) { if (/comparator/i.test(dir + about) || COMPARATOR.test(name)) note(`${q.ref} (${V}): a comparator is a general op-amp here, so its output isn’t an open collector.`); return [{ ...make('opamp', {}, [inn, inp, pout])[0], supply: [nOf('V+', 'VCC', 'VDD', 'VS+', 'VSS+'), nOf('V-', 'VEE', 'VSS', 'VS-', 'GND')] }]; }
     if (P.every((p) => p.kind === 'power_in') && /op-?amp|amplifier|74|4\d{3}|logic|gate/i.test(name + dir + about)) return [];      // (the unit with a chip's supply pins)
+    { const m = regOf(name) || regOf(V), I = nOf('VI', 'IN', 'VIN', 'INPUT'), O = nOf('VO', 'OUT', 'VOUT', 'OUTPUT'), G = nOf('GND', 'ADJ/GND'); if (m && I && O && G) return make(m[0], { v: m[1] }, [I, G, O]); }
     if (/555/.test(name + V) && P.length === 8) return make('timer555', {}, ['2', '6', '7', '3', '5', '8', '4', '1']);
     if (/^SW_(Push|MEC)/i.test(name) || /push.?button/i.test(name + about)) { const u = [...new Set(nums)]; if (u.length >= 2) return make(/open|_NC/i.test(name) && /NC|open/i.test(name) ? 'button_nc' : 'button', {}, [nums.includes('1') ? '1' : u[0], nums.includes('2') ? '2' : u[1]]); }
     if (/^SW_SPST/i.test(name)) return make('switch', {}, nums.slice(0, 2)); if (/^SW_SPDT/i.test(name) && P.length >= 3) return make('spdt', {}, ['2', '1', '3']);

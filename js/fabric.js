@@ -207,6 +207,7 @@ function schematicVerilog(sheet, scope = '') {
       case 'bitadder': { const a = vector(0); wire(1, W(0) > 1 ? range(W(0), (i) => `${a}[${i}]`).join(' + ') : a); break; }
       case 'register': { const q = out(3), en = read(e, 1, null); reg(3); clocked(2, 4, `${en ? `if (${en}) ` : ''}${q} <= ${read(e, 0)};`, `${q} <= 0;`); break; }
       case 'counter': {
+        if (P.edge === 'both edges') say(errors, e, `${called(e)} counts on both edges of its clock: in an FPGA it can only on one`);
         const q = out(4), w = W(4), m = wmask(w), top = +P.max > 0 ? Math.min(+P.max, m) : m, dn = read(e, 7, null), always = P.dir === 'down', ld = read(e, 1, null), en = read(e, 2, null), whole = top === m;
         const up = whole ? `${q} + 1` : `${q} >= ${lit(w, top)} ? ${lit(w, 0)} : ${q} + 1`, down = whole ? `${q} - 1` : `${q} == 0 ? ${lit(w, top)} : ${q} - 1`;
         const step = always ? `${q} <= ${down};` : dn ? `if (${dn}) ${q} <= ${down}; else ${q} <= ${up};` : `${q} <= ${up};`;

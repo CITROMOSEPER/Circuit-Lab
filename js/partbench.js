@@ -86,7 +86,7 @@ class PartBench {
       const d = p.drive;
       if (p.w > 1) { if (p.src && p.src.props.value !== d.v) { p.src.props.value = d.v; const e = this.byId.get(p.src.id); if (e) e.still = 0; } continue; }
       if (d.kind === 'amps') p.src.props.i = d.v;
-      else if (d.kind === 'load') { p.res.props.r = Math.max(1e-3, d.r); if (p.src) p.src.props.v = d.to; }
+      else if (d.kind === 'load') { p.res.props.r = Math.max(1e-3, d.r); this.sim.base = null; if (p.src) p.src.props.v = d.to; }
       else if (d.kind === 'clock' || d.kind === 'sine') Object.assign(p.src.props, this.waveOf(d));
       else if (p.src) p.src.props.v = this.volts(d);
     }

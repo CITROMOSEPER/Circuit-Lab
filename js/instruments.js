@@ -812,7 +812,7 @@ const Instruments = {
     const id = app.pid(c.id);
     let pn = this.panels.get(id);
     if (!pn) {
-      const K = { dmm: DmmPanel, oscilloscope: ScopePanel, awg: AwgPanel }[c.type];
+      const K = { dmm: DmmPanel, oscilloscope: ScopePanel, awg: AwgPanel }[c.type] || TYPES[c.type].panel?.();
       if (!K) return;
       pn = new K(app, id, c.type);
       this.panels.set(id, pn);

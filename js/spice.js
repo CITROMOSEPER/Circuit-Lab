@@ -166,6 +166,7 @@ const Spice = (() => {
     const put = {
       resistor: (n, p, id) => card('R', id, n, n6(p.r)),
       pot: (n, p, id) => { const f = potPart(p); card('R', id + '_a', [n[0], n[2]], n6(Math.max(p.r * f, 1e-3))); card('R', id + '_b', [n[2], n[1]], n6(Math.max(p.r * (1 - f), 1e-3))); },
+      dualpot: (n, p, id) => [0, 3].forEach((k) => put.pot(n.slice(k, k + 3), p, id + (k ? '_B' : '_A'))),
       ldr: (n, p, id, c) => card('R', id, n, n6(TYPES.ldr.ohms(c))), ntc: (n, p, id, c) => card('R', id, n, n6(TYPES.ntc.ohms(c))),
       lamp: (n, p, id) => card('R', id, n, n6((p.v * p.v) / p.p)),
       speaker: (n, p, id) => card('R', id, n, n6(p.r)), buzzer: (n, p, id) => card('R', id, n, n6(p.r)), buzzer_a: (n, p, id) => card('R', id, n, n6(p.r)),
@@ -207,6 +208,11 @@ const Spice = (() => {
         ] : [`B1 out 0 V=${lim(`${n6(p.gain)}*V(inp,inn)`)}`]);
         card('X', id, n, key, false); ties.push([N(n[2]), '0']);
       },
+      reg78: (n, p, id, c) => {                               // (the current limit as it is with little voltage across it)
+        const neg = c.type === 'reg79', V = (a) => (neg ? `V(gnd,${a})` : `V(${a},gnd)`), key = `REG${neg ? 79 : 78}_${p.v}`, [a, b] = neg ? ['out', 'in'] : ['in', 'out'];
+        sub(key, 'in gnd out', [`B1 ${a} ${b} I=max(0,min(2.2,min((${n6(+p.v)}-${V('out')})/0.007,(${V('in')}-1.6-${V('out')})/0.4)))`, `B2 ${neg ? 'gnd in' : 'in gnd'} I=${neg ? '3m' : '5m'}*tanh(${V('in')}/2)`]);
+        card('X', id, n, key, false);
+      },
       timer555: (n, p, id, c, e) => {                          // (its latch is a capacitor, filled when set, emptied when reset)
         const wired = e.pts[6].deg > 1, on = (x) => `(0.5+0.5*tanh(1000*(${x})))`, set = on('V(ctrl,gnd)/2-V(trig,gnd)'), clr = on('V(thr,ctrl)');
         const r = wired ? on('0.7-V(reset,gnd)') : '0', out = '(0.5+0.5*tanh(100*(V(q)-0.5)))';
@@ -235,7 +241,7 @@ const Spice = (() => {
       logicin: (n, p, id) => { const m = inner(id, 'v'); card('V', id, [m, '0'], `DC ${p.high ? n6(H) : 0}`); card('R', id, [m, n[0]], '10'); },
       clock: (n, p, id) => { const m = inner(id, 'v'); card('V', id, [m, '0'], wave({ wave: 'pulse', amp: H, f: p.f })); card('R', id, [m, n[0]], '10'); },
     };
-    Object.assign(put, { button_nc: put.button, pnp: put.npn, pmos: put.nmos, pjf: put.njf });
+    Object.assign(put, { button_nc: put.button, reg79: put.reg78, pnp: put.npn, pmos: put.nmos, pjf: put.njf });
     for (const [t, [fn, inv]] of Object.entries(GATES)) put[t] = (n, p, id) => {
       const k = n.length - 1, ins = Array.from({ length: k }, (_, i) => `(0.5+0.5*tanh(${n6(40 / H)}*(V(i${i + 1})-${n6(TH)})))`), key = `${t.toUpperCase()}${k > 1 ? k : ''}`;
       let x = fn === 'or' ? `1-${ins.map((a) => `(1-${a})`).join('*')}` : fn === 'xor' ? ins.reduce((a, b) => `abs(${a}-${b})`) : ins.join('*');

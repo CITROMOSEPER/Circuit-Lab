@@ -35,18 +35,21 @@ const DIO = {
   /** bit i of pin k: 0, 1, 2 or 3 */
   b(k, i = 0) { return this.S.code(this.el.g[k][i]); },
   /** pin k as a number (unknown bits as 0) */
-  v(k) { const g = this.el.g[k]; let v = 0; for (let i = 0; i < g.length && i < 32; i++) if (this.S.code(g[i]) === 1) v += 2 ** i; return v; },
+  v(k) { const g = this.el.g[k]; const S = this.S; let v = 0; for (let i = 0; i < g.length && i < 32; i++) if (S.code(g[i]) === 1) v |= 1 << i; return v >>> 0; },
   /** are all of pin k's bits 0 or 1? */
   ok(k) { const g = this.el.g[k]; for (let i = 0; i < g.length; i++) if (this.S.code(g[i]) > 1) return false; return true; },
-  codes(k) { return this.el.g[k].map((g) => this.S.code(g)); },
+  codes(k) { const g = this.el.g[k], S = this.S, o = new Array(g.length); for (let i = 0; i < g.length; i++) o[i] = S.code(g[i]); return o; },
   /** nothing is wired to pin k */
   open(k) { const p = this.el.pts[k]; return !!p && p.deg <= 1 && !this.el.internal; },
   /** a 1-bit control input: its default when nothing is wired to it, else 0, 1 or 3 */
   ctl(k, def) { if (this.open(k)) return def; const c = this.b(k); return c === 2 ? 3 : c; },
   rise(k) { return !this.S.boot && this.el.st.pv[k] === 0 && this.b(k) === 1; },      // (starting up, levels only find their places: see js/sim.js, finish)
+  /** the same for any change of a clock, up or down */
+  turn(k) { const was = this.el.st.pv[k], c = this.b(k); return !this.S.boot && was < 2 && c < 2 && was !== c; },
   V(k) { return this.S.V(this.el.n[k]); },
   out(k, v, x = 0, z = 0) {
     const o = this.el.st.o[k];
+    if (!x && !z) { for (let i = 0; i < o.length; i++) o[i] = bitOf(v, i); return; }
     for (let i = 0; i < o.length; i++) o[i] = bitOf(z, i) ? 2 : bitOf(x, i) ? 3 : bitOf(v, i);
   },
   outCodes(k, codes) { const o = this.el.st.o[k]; for (let i = 0; i < o.length; i++) o[i] = codes[i] ?? 3; },
@@ -101,7 +104,7 @@ function ddef(type, d) {
   d.accept = (el, S) => {
     if (!S.quick) d.currents(el, S);
     if (!el.g) return;
-    const l = L(el.c);
+    const l = el.lay || L(el.c);                              // (as when the circuit was put together)
     if (!eager && !S.boot && !(S.noisy)) {
       const was = el.seen ||= l.pins.map((p) => new Uint8Array(p.w).fill(9));
       let same = true;
@@ -283,7 +286,15 @@ function gateDef(name, kind, invd, single) {
     draw(g, c) { drawGate(g, kind, invd, nIn(c), pv(c, 'bits', 1, 1, 32)); },
     paths: (c) => [{ pts: [[3, 0], [2, 0]], k: nIn(c) }],
     eval(el, D) {
-      const n = el.g.length - 1, w = el.g[n].length, o = el.st.o[n], cs = new Array(n);
+      const n = el.g.length - 1, w = el.g[n].length, o = el.st.o[n], cs = new Array(n), S = D.S, dull = kind === 'and' ? 0 : kind === 'or' ? 1 : -1;
+      if (dull >= 0) {                                        // (one input at 0, of an OR at 1, decides)
+        for (let i = 0; i < w; i++) {
+          let r = 1 - dull;
+          for (let j = 0; j < n; j++) { const c = el.g[j][i] !== undefined ? S.code(el.g[j][i]) : 3; if (c === dull) { r = dull; break; } if (c > 1) r = 3; }
+          o[i] = invd ? inv(r) : r;
+        }
+        return;
+      }
       for (let i = 0; i < w; i++) {
         for (let j = 0; j < n; j++) cs[j] = el.g[j][i] !== undefined ? D.S.code(el.g[j][i]) : 3;
         const r = GATE_FN[kind](cs);
@@ -383,7 +394,7 @@ const constText = (c) => { const w = pv(c, 'bits', 1, 1, 32), m = wmask(w) + 1, 
 /* A part whose value needs more bits than it has says so (def.misfit): { value, bits }. */
 const misfitOf = (v, w) => (v > wmask(w) || v < -(2 ** (w - 1)) ? { value: v, bits: w } : null);
 ddef('const', {
-  name: 'Constant', cat: 'Logic', prefix: 'K', labelOff: [-1.6, 0],
+  name: 'Constant', cat: 'Logic', prefix: 'K', labelOff: (c) => [TYPES.const.lay(c).box[0] - 0.4, 0],
   desc: 'A fixed value: decimal, 0x… hexadecimal or 0b… binary.',
   props: [BITS(), { key: 'value', label: 'Value', type: 'text', def: '1' }],
   lkey: (c) => pv(c, 'bits', 1, 1, 32) + '/' + constText(c),
@@ -614,7 +625,8 @@ ddef('mux', {
   eval(el, D) {
     const n = el.g.length - 2, s = n + 1;
     if (!D.ok(s)) { D.fill(n, 3); return; }
-    D.outCodes(n, D.codes(D.v(s)).map((c) => (c > 1 ? 3 : c)));
+    const a = D.codes(D.v(s)); for (let i = 0; i < a.length; i++) if (a[i] > 1) a[i] = 3;
+    D.outCodes(n, a);
   },
 });
 ddef('demux', {
@@ -784,13 +796,9 @@ ddef('shifter', arith('Shifter', 'Shifts or rotates A by S places.', '⇆',
   (el, D, w) => {
     if (!D.ok(0) || !D.ok(1)) return allX(D, 2);
     const a = D.codes(0), s = D.v(1) % Math.max(1, w), m = el.c.props.mode || 'logical left';
-    D.outCodes(2, range(w, (i) => {
-      if (m === 'logical left') return i - s >= 0 ? a[i - s] : 0;
-      if (m === 'logical right') return i + s < w ? a[i + s] : 0;
-      if (m === 'arithmetic right') return i + s < w ? a[i + s] : a[w - 1];
-      if (m === 'rotate left') return a[(i - s + w) % w];
-      return a[(i + s) % w];
-    }));
+    const left = m === 'logical left' || m === 'rotate left', round = m === 'rotate left' || m === 'rotate right', rest = m === 'arithmetic right' ? a[w - 1] : 0, y = new Array(w);
+    for (let i = 0; i < w; i++) { const k = left ? i - s : i + s; y[i] = k >= 0 && k < w ? a[k] : round ? a[(k + w) % w] : rest; }
+    D.outCodes(2, y);
   }, [{ key: 'mode', label: 'Shift', type: 'select', def: 'logical left', options: SHIFTS }]));
 ddef('bitadder', arith('Bit Counter', 'How many of A’s bits are 1.', 'Σ1',
   (w) => [{ name: 'A', side: 'l', w }, { name: 'N', side: 'r', w: Math.ceil(Math.log2(w + 1)), o: true }],
@@ -880,7 +888,7 @@ ddef('counter', {
   name: 'Counter', cat: 'Memory', prefix: 'U', labelOff: [0, -2.6], desc: 'Counts on each rising clock while EN is 1 (or not wired), down while DN is 1. LD loads D; CLR clears; C is 1 at the end of the count.',
   optTerms: 1,
   misfit: (c) => misfitOf(+c.props.max || 0, pv(c, 'bits', 4, 1, 32)),
-  props: [BITS(4), { key: 'max', label: 'Maximum value', def: 0, min: 0, hint: '0: all ones' }, { key: 'dir', label: 'Direction', type: 'select', def: 'up', options: ['up', 'down'] }],
+  props: [BITS(4), { key: 'max', label: 'Maximum value', def: 0, min: 0, hint: '0: all ones' }, { key: 'dir', label: 'Direction', type: 'select', def: 'up', options: ['up', 'down'] }, { key: 'edge', label: 'Clock edges', type: 'select', def: 'rising edges', options: ['rising edges', 'both edges'] }],
   lkey: (c) => pv(c, 'bits', 4, 1, 32),
   layout(c) {
     const w = pv(c, 'bits', 4, 1, 32);
@@ -891,7 +899,7 @@ ddef('counter', {
   eval(el, D) {
     const st = el.st, w = el.g[0].length, top = (+el.c.props.max > 0 ? Math.min(+el.c.props.max, wmask(w)) : wmask(w)), down = el.c.props.dir === 'down' || D.ctl(7, 0) === 1;
     if (D.ctl(6, 0) === 1) st.v = 0;
-    else if (D.rise(3)) {
+    else if (el.c.props.edge === 'both edges' ? D.turn(3) : D.rise(3)) {
       if (D.ctl(1, 0) === 1) st.v = D.v(0) % (top + 1);
       else if (D.ctl(2, 1) === 1) st.v = down ? (st.v <= 0 ? top : st.v - 1) : (st.v >= top ? 0 : st.v + 1);
     }

@@ -89,7 +89,7 @@ class Scope {
     if (time - this.lastT < bin / 12) return;                  // (a dozen looks at each moment are plenty)
     this.lastT = time;
     const app = this.app;
-    app.sim.catchUp();
+    if (this.traces.some((t) => t.kind === 'i')) app.sim.catchUp();      // (the parts' currents: nothing else needs them now)
     if (this.traces.some((t) => t.kind === 'i' && t.id.startsWith('w:'))) app.sim.wireCurrents();   // (wire currents, fresh for this moment)
     if (this.b0 === undefined) { this.b0 = time; this.bn = 0; }
     for (const tr of this.traces) {

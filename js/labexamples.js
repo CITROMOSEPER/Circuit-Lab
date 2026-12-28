@@ -2,11 +2,13 @@
 // The examples of what came later: signals and control, PLCs, power (js/examples.js has the others, and how one is made).
 const EXAMPLE_ORDER = {
   Basics: ['LED and switch', 'Voltage divider', 'Wheatstone bridge', 'RC charge & discharge', 'RLC ringing'],
-  Power: ['Half-wave rectifier', 'Bridge rectifier', 'Zener regulator', 'Boost converter'],
+  Power: ['Half-wave rectifier', 'Bridge rectifier', 'Zener regulator'],
+  'Power converters': ['Linear ±5 V supply', 'Buck converter', 'Boost converter', 'Buck-boost converter', 'Wall adapter'],
   Transistors: ['Relay driver', 'MOSFET switch', 'Common-emitter amplifier', 'JFET amplifier', 'Differential pair', 'Push-pull output stage', 'CMOS inverter'],
   'Op-amps': ['Inverting amplifier', 'Integrator', 'Schmitt trigger', 'Gain and bandwidth', 'Slew rate'],
   Oscillators: ['555 oscillator', 'Astable multivibrator', 'Relaxation oscillator', 'Wien bridge oscillator'],
   Filters: ['Sallen–Key low-pass', 'Twin-T notch'],
+  Sound: ['Music through effects', 'Analog synthesizer'],
   'Simulation types': ['Two tones beating', 'Bias point', 'Phasors of a series circuit', 'Zener curve', 'Band-pass curve', 'Damping, step by step', 'Two hundred filters', 'Margins of a loop'],
   'Lab exercises: insulators': ['Insulation resistance', 'Surface resistance', 'Permittivity and loss factor', 'Ceramic capacitors by frequency'],
   Logic: ['Half adder', 'Full adder', 'SR latch from NAND gates', 'Counter with display', 'Delay timers', 'Staircase light'],

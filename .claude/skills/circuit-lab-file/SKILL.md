@@ -14,7 +14,7 @@ schematic, compiles the programs, simulates the circuit, and gives the file, pic
 
 1. Work out what the user wants, and design the circuit: real values, current-limiting resistors, pull-ups, decoupling where it
    matters. Ask only if the answer changes the circuit; otherwise choose and say what you chose.
-2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 158 working circuits to
+2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 164 working circuits to
    start from; `references/plc.md` PLC programs; `references/blocks.md` the boards' blocks. Search these files rather than reading them whole.
 3. Write the recipe (`recipe.json`) in a working folder, with the programs as files beside it.
 4. `python <this skill>/scripts/make.py recipe.json -o "<where the user wants it>/Name.crctlb"`

@@ -167,6 +167,8 @@ current ones):
     buzzer      2 terminals (active: plays its note); values: r [Ω], von [V]
     buzzer_a    2 terminals (passive: sounds what drives it); values: r [Ω]
     speaker     2 terminals; values: r [Ω], vfs [V]
+    reg78       3 terminals (IN, GND, OUT); values: v (5, 6, 8, 9, 12, 15, 18, 24)
+    reg79       3 terminals (IN, GND, OUT); values: v (as reg78; its output is −v)
     optocoupler 4 terminals (A, K, C, E); values: vf [V], ctr
     vactrol     4 terminals (A, K, R1, R2); values: vf [V], ron [Ω], roff [Ω]
     timer555    8 terminals (TRIG, THR, DIS, OUT, CTRL, VCC, RESET, GND)

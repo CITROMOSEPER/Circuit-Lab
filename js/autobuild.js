@@ -10,7 +10,7 @@
 /* ---------- pins and types by name ---------- */
 
 const PIN_NAMES = {
-  pot: ['1', '2', 'W'], transformer: ['P1', 'P2', 'S1', 'S2'], rail: ['+'], isrc: ['out', 'in'], iac: ['out', 'in'],
+  pot: ['1', '2', 'W'], dualpot: ['A1', 'A2', 'AW', 'B1', 'B2', 'BW'], transformer: ['P1', 'P2', 'S1', 'S2'], rail: ['+'], isrc: ['out', 'in'], iac: ['out', 'in'],
   dc: ['+', '-'], ac: ['+', '-'], soundfile: ['+', '-'], voltmeter: ['+', '-'], ammeter: ['+', '-'], motor: ['+', '-'], buzzer: ['+', '-'],
   diode: ['A', 'K'], zener: ['A', 'K'], led: ['A', 'K'], spdt: ['COM', 'A', 'B'], opamp: ['-', '+', 'out'], dmm: ['V', 'COM', 'A'], clock: ['Y'],
 };
@@ -44,19 +44,20 @@ function pinIndex(c, name) {
 function pinOptional(c, k) {
   const d = TYPES[c.type], n = pinNames(c)[k];
   if (d.optTerms && k >= termsOf(c).length - d.optTerms) return true;
-  if (['Microcontrollers', 'Modules', 'Sensors', 'Automation', 'MPS stations'].includes(d.cat)) return true;
+  if (['Microcontrollers', 'Modules', 'Sensors', 'Automation', 'MPS stations', 'Synthesizer'].includes(d.cat) || c.type === 'rotary') return true;
   if (d.sig) return (d.sigOut?.(c)?.has(k) ?? false) || c.type === 'sigsum' || c.type === 'encmotor' && k === 2;
   if (d.power3) return /N$/.test(n);
   if (['Instruments', 'Annotation'].includes(d.cat) && !['voltmeter', 'ammeter'].includes(c.type)) return true;
   if (d.digital) return (d.outPins?.(c) || []).includes(k) || !/^(buf|not|n?and|n?or|xn?or|tri|[sjdt]+[rk]*ff|srlatch|logicout)/.test(c.type);
-  return { relay: ['NC', 'NO'], spdt: ['A', 'B'], pot: ['1', '2'], cttransformer: ['CT'], timer555: ['CTRL', 'RESET', 'DIS'], optocoupler: [], }[c.type]?.includes(n) || ['seg7', 'ledmatrix', 'rgbled'].includes(c.type) || (c.type === 'relay' && /^(NC|NO|COM)/.test(n) && k > 4);
+  return { relay: ['NC', 'NO'], spdt: ['A', 'B'], pot: ['1', '2'], dualpot: ['A1', 'A2', 'B1', 'B2'], cttransformer: ['CT'], timer555: ['CTRL', 'RESET', 'DIS'], optocoupler: [], }[c.type]?.includes(n) || ['seg7', 'ledmatrix', 'rgbled'].includes(c.type) || (c.type === 'relay' && /^(NC|NO|COM)/.test(n) && k > 4);
 }
 
 const TYPE_WORDS = {
-  r: 'resistor', res: 'resistor', c: 'capacitor', cap: 'capacitor', l: 'inductor', ind: 'inductor', coil: 'inductor', d: 'diode', potentiometer: 'pot', trimmer: 'pot', bulb: 'lamp', lightbulb: 'lamp', light: 'lamp',
+  r: 'resistor', res: 'resistor', c: 'capacitor', cap: 'capacitor', l: 'inductor', ind: 'inductor', coil: 'inductor', d: 'diode', potentiometer: 'pot', trimmer: 'pot', dualpotentiometer: 'dualpot', stereopotentiometer: 'dualpot', stereopot: 'dualpot', bulb: 'lamp', lightbulb: 'lamp', light: 'lamp',
   v: 'dc', vsource: 'dc', voltagesource: 'dc', battery: 'dc', vdc: 'dc', dcsource: 'dc', dcvoltagesource: 'dc', cell: 'dc', powersupply: 'dc', supply: 'dc', vcc: 'rail', vdd: 'rail', power: 'rail', voltagerail: 'rail',
   vac: 'ac', acsource: 'ac', acvoltage: 'ac', acvoltagesource: 'ac', signal: 'ac', signalsource: 'ac', signalgenerator: 'ac', generator: 'ac', sine: 'ac', sinesource: 'ac', functiongenerator: 'ac', squarewave: 'ac', vpulse: 'ac', vsin: 'ac',
   i: 'isrc', idc: 'isrc', currentsource: 'isrc', isource: 'isrc', iacsource: 'iac', accurrent: 'iac', accurrentsource: 'iac', isin: 'iac',
+  '7805': 'reg78', lm7805: 'reg78', l7805: 'reg78', voltageregulator: 'reg78', regulator: 'reg78', positiveregulator: 'reg78', '7905': 'reg79', lm7905: 'reg79', l7905: 'reg79', negativeregulator: 'reg79',
   gnd: 'ground', earth: 'ground', q: 'npn', transistor: 'npn', bjt: 'npn', npntransistor: 'npn', pnptransistor: 'pnp', mosfet: 'nmos', nmosfet: 'nmos', nfet: 'nmos', arduino: 'uno', arduinouno: 'uno', arduinonano: 'nano', raspberrypipico: 'pico', rpipico: 'pico', rp2040: 'pico', picow: 'pico', arduinomega: 'mega', arduinomega2560: 'mega', mega2560: 'mega', atmega2560: 'mega', esp32devkit: 'esp32', esp32wroom32: 'esp32', esp32wroom: 'esp32', esp: 'esp32', hm10: 'btmodule', esp01: 'wifimodule', esp8266: 'wifimodule', wifi: 'wifimodule', bluetooth: 'btmodule', bluetoothmodule: 'btmodule', fpgaboard: 'fpga', ice40: 'fpga', icestick: 'fpga', hcsr04: 'ultrasonic', ultrasonicsensor: 'ultrasonic', dht22: 'dht', dht11: 'dht', ssd1306: 'oled', ws2812: 'neopixel', ledstrip: 'neopixel', lcd1602: 'lcd', servomotor: 'servo', photoresistor: 'ldr', thermistor: 'ntc', mpu6050: 'imu', motionsensor: 'pir', jfet: 'njf', njfet: 'njf', pjfet: 'pjf', nchanneljfet: 'njf', pchanneljfet: 'pjf', delay: 'delaytimer', timerelay: 'delaytimer', ton: 'delaytimer', tof: 'delaytimer', ondelay: 'delaytimer', offdelay: 'delaytimer', nchannelmosfet: 'nmos', pmosfet: 'pmos', pfet: 'pmos',
   operationalamplifier: 'opamp', amplifier: 'opamp', '555': 'timer555', ne555: 'timer555', timer: 'timer555', '555timer': 'timer555', inverter: 'not', notgate: 'not', buffer: 'buf',
   pushbutton: 'button', momentary: 'button', spst: 'switch', toggle: 'switch', schottky: 'diode', lightemittingdiode: 'led', dflipflop: 'dff', jkflipflop: 'jkff', tflipflop: 'tff', srflipflop: 'srff', input: 'logicin', output: 'logicout', probe: 'logicout', label: 'netlabel', netlabel: 'netlabel', clocksource: 'clock',
@@ -346,7 +347,7 @@ function arrange(circ, comps, nets) {
     }
     return [P, out];
   };
-  const drives = comps.map((c) => new Set(TYPES[c.type].digital ? TYPES[c.type].outPins(c) : c.type === 'opamp' ? [2] : c.type === 'timer555' ? [3] : TR.has(c.type) ? [1, 2] : SOURCES.has(c.type) ? termsOf(c).map((_, k) => k) : []));
+  const drives = comps.map((c) => new Set(TYPES[c.type].digital ? TYPES[c.type].outPins(c) : c.type === 'opamp' || c.type.startsWith('reg7') ? [2] : c.type === 'timer555' ? [3] : TR.has(c.type) ? [1, 2] : SOURCES.has(c.type) ? termsOf(c).map((_, k) => k) : []));
   const gates = comps.map((c) => new Set(TR.has(c.type) ? [0] : c.type === 'opamp' ? [0, 1] : TYPES[c.type].digital ? termsOf(c).map((_, k) => k).filter((k) => !TYPES[c.type].outPins(c).includes(k)) : c.type === 'timer555' ? [0, 1] : []));
   const role = comps.map((c) => (SOURCES.has(c.type) ? 1 : SINKS.has(c.type) ? -1 : 0));
   const cost = () => {

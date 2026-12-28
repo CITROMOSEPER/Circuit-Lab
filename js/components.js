@@ -138,7 +138,7 @@ function diodeStamp(el, S, Is, nVt, vz, rs) {
   if (rs) {
     junctionAt(v, Is, nVt, vz, rs);
     const i = JI, g = JG + 1e-12;
-    st.vd = v;
+    st.vd = v; st.ip = i; st.gp = g;
     S.G(a, c, g); S.Isrc(a, c, i - g * v);
     return;
   }
@@ -346,6 +346,39 @@ def('pot', {
   paths: () => [{ pts: [[-2, 0], [2, 0]], k: 0 }, { pts: [[0, -2], [0, -1.3]], k: 2 }],
   ...TWO_TERM,
   readout(el, S) { const r = +el.c.props.r, f = potPart(el.c.props); return [...TWO_TERM.readout.call(this, el, S), ['Left of the wiper', fmtSI(r * f, 'Ω')], ['Right of the wiper', fmtSI(r * (1 - f), 'Ω')]]; },
+});
+
+/* Two potentiometers on one shaft: what tunes a filter with two equal resistors. Each half is one of the above, all by itself but for its knob. */
+def('dualpot', {
+  name: 'Dual Potentiometer', cat: 'Basics', prefix: 'RV', terms: [[-5, 0], [-1, 0], [-3, -2], [1, 0], [5, 0], [3, -2]], box: [-5, -2, 5, 0.6], labelOff: [0, 0.9], termNames: ['A1', 'A2', 'AW', 'B1', 'B2', 'BW'],
+  desc: 'Two equal potentiometers turned by one knob, as in stereo volume controls and tunable filters. Scroll over it to turn the wipers.',
+  props: [
+    { key: 'r', label: 'Resistance', unit: 'Ω', def: 10000, min: 1e-3 },
+    { key: 'pos', label: 'Wiper', type: 'range', def: 0.5, min: 0, max: 1, step: 0.01 },
+    { key: 'taper', label: 'Taper', type: 'select', def: 'linear', options: TAPERS },
+  ],
+  label: (c) => '2 × ' + TYPES.pot.label(c),
+  draw(g, c) {
+    const x = -1 + 2 * c.props.pos;
+    [[-3, 0], [3, 3]].forEach(([m, k]) => {
+      g.line(m - 2, 0, m - 1, 0, g.tc(k)); g.line(m + 1, 0, m + 2, 0, g.tc(k + 1));
+      const col = g.sel ? g.fg : g.grad(m - 1, 0, m + 1, 0, k, k + 1);
+      if (g.iec) g.poly([[m - 1, -0.38], [m + 1, -0.38], [m + 1, 0.38], [m - 1, 0.38]], col, true, g.bg);
+      else g.poly([[m - 1, 0], ...range(6, (i) => [m - 1 + (i + 0.5) / 3, i % 2 ? 0.4 : -0.4]), [m + 1, 0]], col);
+      g.poly([[m, -2], [m, -1.3], [m + x, -1.3], [m + x, -0.75]], g.tc(k + 2)); arrowHead(g, m + x, -0.45, Math.PI / 2, g.fg, 0.32);
+    });
+    for (let q = -1.9 + x; q < 2.8 + x; q += 0.7) g.line(q, -1, Math.min(q + 0.35, 2.9 + x), -1, g.muted);      // (the shaft)
+  },
+  wheel(c, d) { return TYPES.pot.wheel(c, d); },
+  halves(el) { const r = +el.c.props.r, p = potPart(el.c.props); return [1 / Math.max(r * p, 1e-3), 1 / Math.max(r * (1 - p), 1e-3)]; },
+  stamp(el, S) { const [a, b] = this.halves(el), n = el.n; for (const k of [0, 3]) { S.G(n[k], n[k + 2], a); S.G(n[k + 2], n[k + 1], b); } },
+  accept(el, S) {
+    const [a, b] = this.halves(el), n = el.n, t = el.ti = [0, 0, 0, 0, 0, 0];
+    for (const k of [0, 3]) { t[k] = (S.V(n[k]) - S.V(n[k + 2])) * a; t[k + 1] = (S.V(n[k + 1]) - S.V(n[k + 2])) * b; t[k + 2] = -(t[k] + t[k + 1]); }
+  },
+  paths: () => [0, 3].flatMap((k) => { const m = k ? 3 : -3; return [{ pts: [[m - 2, 0], [m + 2, 0]], k }, { pts: [[m, -2], [m, -1.3]], k: k + 2 }]; }),
+  measure: (el, S) => ({ v: S.V(el.n[0]) - S.V(el.n[1]), i: el.ti ? el.ti[0] : 0 }),
+  readout(el) { const r = +el.c.props.r, f = potPart(el.c.props); return [['Left of the wiper', fmtSI(r * f, 'Ω')], ['Right of the wiper', fmtSI(r * (1 - f), 'Ω')]]; },
 });
 
 def('capacitor', {
@@ -790,8 +823,9 @@ def('diode', {
     let i = diodeI(v, p.is, p.n * VT, this.vb(p), this.rs(el.c));
     if (S.mode === 'tran') { this.charge(el.c, v); i += chargeTake(el.st, S, 0, QQ); }
     put2(el, i);
+    const st = el.st, a = Math.abs(i); st.avg = S.mode === 'tran' && Number.isFinite(st.avg) ? st.avg + (a - st.avg) * (1 - Math.exp(-S.dt / DIODE_WARM)) : S.mode === 'tran' ? 0 : a;
   },
-  over: (el) => Math.abs(el.ti?.[0] || 0) > DIODE_IMAX,
+  over: (el) => el.st.avg > DIODE_IMAX || Math.abs(el.ti?.[0] || 0) > DIODE_SURGE,
   ...TWO_TERM,
 });
 
@@ -810,7 +844,7 @@ def('zener', {
 /* What diodes and LEDs have in series inside them, and what burns them out (marked while running):
    an LED over 30 mA (each one, in an RGB LED, a display or a matrix), a diode over 1 A, a zener
    over 1 W. An LED's Vf is its whole voltage at 10 mA, rs included. */
-const DIODE_RS = 0.05, LED_RS = 10, LED_IMAX = 0.03, DIODE_IMAX = 1, ZENER_PMAX = 1;
+const DIODE_RS = 0.05, LED_RS = 10, LED_IMAX = 0.03, DIODE_IMAX = 1, DIODE_SURGE = 30, DIODE_WARM = 50e-3, ZENER_PMAX = 1;          // (a diode's rating is for its average current: 1 A, and 30 A for a moment, as a 1N4007's)
 const ledIs = (vf) => 0.01 / Math.exp((Math.max(vf - 0.01 * LED_RS, 0.2)) / (2 * VT));
 /* How bright a light looks: the simulator averages what each part gives off (its light(), one number or
    one for each of its LEDs) over what the eye blurs together (st.lum, js/sim.js), so an LED driven with
@@ -845,6 +879,8 @@ def('led', {
   isOf: (c) => ledIs(+c.props.vf),
   init(el) { el.st.vd = 0; },
   stamp(el, S) { diodeStamp(el, S, this.isOf(el.c), 2 * VT, 0, LED_RS); },
+  /** After a pass: was the straight line it was taken for right where it ended up (to a microvolt)? (See newton, js/sim.js.) */
+  right(el, S) { const st = el.st, v = S.V(el.n[0]) - S.V(el.n[1]); junctionAt(v, this.isOf(el.c), 2 * VT, 0, LED_RS); return Math.abs(JI + 1e-12 * v - st.ip - 1e-12 * st.vd - st.gp * (v - st.vd)) <= 1e-13 + 1e-6 * st.gp; },
   accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), this.isOf(el.c), 2 * VT, 0, LED_RS); put2(el, i); },
   over: (el) => (el.ti?.[0] || 0) > LED_IMAX,
   ...TWO_TERM,
@@ -1204,10 +1240,17 @@ def('opamp', {
     st.vd = vd;
     let [fv, fp] = moves ? this.after(el.c, st, S, vd) : this.f(el.c, vd);
     if (S.mode === 'ac' && Math.abs(2 * fv - p.vmax - p.vmin) < 0.98 * (p.vmax - p.vmin)) fp = p.gain;      // (within its rails, the whole of its gain)
+    st.fv = fv; st.fp = fp;
     if (no > 0) { S.M(no - 1, r, 1); S.M(r, no - 1, 1); }
     if (np > 0) S.M(r, np - 1, -fp);
     if (nm > 0) S.M(r, nm - 1, fp);
     S.R(r, fv - fp * vd);
+  },
+  /** After a pass: was the straight line it was taken for right where it ended up? */
+  right(el, S) {
+    if (!this.moves(el.c)) return false;
+    const st = el.st, v = S.V(el.n[1]) - S.V(el.n[0]), f = this.after(el.c, st, S, v)[0];
+    return Math.abs(f - st.fv - st.fp * (v - st.vd)) <= 1e-7 + 1e-6 * Math.abs(f);
   },
   accept(el, S) {
     if (S.mode === 'tran') {

@@ -87,7 +87,40 @@ R2 resistor 1=N2 2=GND r=1k
 ```
 settings: dt 0.00001, rate 0.009
 
-### Boost converter (Power)
+### Linear ±5 V supply (Power converters)
+Mains, a transformer, a bridge and two regulators: a 7805 for +5 V and a 7905 for −5 V. The ripple of the capacitors stays before them.
+```
+V1 ac +=N1 -=GND amp=325
+T1 cttransformer P1=N1 P2=GND S1=N2 CT=GND S2=N3 l=10 ratio=80m k=990m
+D1 diode A=N2 K=N4
+D2 diode A=N5 K=N2
+D3 diode A=N3 K=N4
+D4 diode A=N5 K=N3
+C1 capacitor 1=N4 2=GND c=1m
+C2 capacitor 1=GND 2=N5 c=1m
+U1 reg78 IN=N4 GND=GND OUT=N6
+U2 reg79 IN=N5 GND=GND OUT=N7
+C3 capacitor 1=N6 2=GND c=1µ
+C4 capacitor 1=GND 2=N7 c=1µ
+R1 resistor 1=N6 2=GND r=20
+R2 resistor 1=GND 2=N7 r=20
+```
+settings: dt 0.00002, rate 0.03
+
+### Buck converter (Power converters)
+A fast switch, a diode and a coil make 5 V out of 12 V, with little loss. The longer the switch is on, the higher the output.
+```
+V1 rail +=VCC v=12
+M1 pmos G=N1 D=N2 S=VCC k=2
+V2 ac +=N1 -=GND wave=pulse amp=12 f=50k duty=560m
+D1 diode A=GND K=N2 is=31.7µ n=1.37 cj=110p
+L1 inductor 1=N2 2=N3 l=100µ
+C1 capacitor 1=N3 2=GND c=47µ
+R1 resistor 1=N3 2=GND r=10
+```
+settings: dt 4e-7, rate 0.00048
+
+### Boost converter (Power converters)
 A coil and a fast switch make 12 V out of 5 V.
 ```
 V1 rail +=VCC v=5
@@ -99,6 +132,51 @@ C1 capacitor 1=N3 2=GND c=4.7µ
 R1 resistor 1=N3 2=GND r=100
 ```
 settings: dt 5e-7, rate 0.0006
+
+### Buck-boost converter (Power converters)
+Makes a negative voltage, lower or higher than its input: change the duty cycle and see. The coil takes energy from the input, then gives it to the output.
+```
+V1 rail +=VCC v=12
+M1 pmos G=N1 D=N2 S=VCC k=2
+V2 ac +=N1 -=GND wave=pulse amp=12 f=50k
+L1 inductor 1=N2 2=GND l=220µ
+D1 diode A=N3 K=N2 is=31.7µ n=1.37 cj=110p
+C1 capacitor 1=N3 2=GND c=47µ
+R1 resistor 1=N3 2=GND r=22
+```
+settings: dt 4e-7, rate 0.00048
+
+### Wall adapter (Power converters)
+As in a phone charger: 5 V out of any mains, 120 V 60 Hz or 230 V 50 Hz. Tap the switch to change it. A flyback converter, its output watched through an optocoupler.
+```
+V1 ac +=N1 -=N2 amp=170 f=60
+V2 ac +=N3 -=N2 amp=325
+S1 spdt COM=N4 A=N1 B=N3
+R1 resistor 1=N4 2=N5 r=10
+D1 diode A=N5 K=N6
+D2 diode A=GND K=N5
+D3 diode A=N2 K=N6
+D4 diode A=GND K=N2
+C1 capacitor 1=N6 2=GND c=22µ
+T1 transformer P1=N6 P2=N7 S1=N8 S2=N9 l=1.2m ratio=60m
+M1 nmos G=DRIVE D=N7 S=SENSE k=500m
+R2 resistor 1=SENSE 2=GND r=2.7
+D5 diode A=N7 K=N10
+R3 resistor 1=N6 2=N10 r=100k
+C2 capacitor 1=N6 2=N10 c=2.2n
+D6 diode A=N9 K=N11 is=31.7µ n=1.37 cj=110p
+C3 capacitor 1=N11 2=N8 c=470µ
+R4 resistor 1=N11 2=N8 r=10
+R5 resistor 1=N11 2=N12 r=100
+D7 zener A=N13 K=N12 vz=3.9
+U1 optocoupler A=N13 K=N8 C=FEEDBACK E=GND
+C4 capacitor 1=GND 2=N8 c=1n
+U2 dff D=FEEDBACK CLK=N14 Q=DRIVE CLR=SENSE
+R6 resistor 1=VCC 2=FEEDBACK r=10k
+V3 rail +=VCC v=12
+CLK1 clock Y=N14 f=50k
+```
+settings: dt 2e-7, rate 0.00101
 
 ### Relay driver (Transistors)
 A small current through the button switches a 12 V lamp.
@@ -329,6 +407,112 @@ R3 resistor 1=N4 2=GND r=5k
 R4 resistor 1=N3 2=GND r=1M
 ```
 settings: dt 0.00002, rate 0.018
+
+### Music through effects (Sound)
+Music through a high-pass, an overdrive, a bit crusher and a low-pass, all played live. Turn your sound on, then the knobs: scroll over them. A slower computer may stutter.
+```
+V1 soundfile +=N1 -=GND amp=1.1 start=150m stop=80.2
+C1 capacitor 1=N1 2=N2 c=10n
+C2 capacitor 1=N2 2=N3 c=10n
+U1 opamp -=N4 +=N3 out=N5 gbw=10M sr=13M
+R1 resistor 1=N2 2=N6 r=10k
+RV1 dualpot A1=N6 A2=N5 AW=N6 B1=N7 B2=BIAS BW=N7 r=820k pos=0 taper=antilog
+R2 resistor 1=N7 2=N3 r=10k
+R3 resistor 1=N4 2=N5 r=5.86k
+R4 resistor 1=N4 2=BIAS r=10k
+U2 opamp -=N8 +=N5 out=N9 gbw=10M sr=13M
+RV2 pot 1=N8 2=N9 W=N9 pos=0 taper=log
+R5 resistor 1=N8 2=N10 r=1k
+C3 capacitor 1=N10 2=GND c=470n
+R6 resistor 1=N9 2=DRIVEN r=3.3k
+D1 led A=DRIVEN K=BIAS
+D2 led A=BIAS K=DRIVEN
+V2 rail +=BIAS v=2.5
+U3 adc VIN=DRIVEN REF+=VCC REF-=GND D=N11 bits=16
+V3 rail +=VCC v=5
+U4 and A=N11 B=N12 Y=N13 bits=16
+K1 const Y=N14 bits=16 value=65.5k
+U5 shifter A=N14 S=N15 Y=N12 bits=16
+SL1 slider Y=N15
+U6 mux 0=N16 1=N13 Y=N16 S=N17 bits=16
+U7 counter D=N18 LD=N17 CLK=N19 C=N17 CLR=GND bits=5 dir=down edge=bothedges
+SL2 slider Y=N18 bits=5
+V4 ac +=N19 -=GND wave=square amp=2.5 f=24k offset=2.5 phase=90
+U8 dac D=N16 REF+=VCC4 REF-=GND VOUT=N20 bits=16
+V5 rail +=VCC4 v=5
+R7 resistor 1=N20 2=N21 r=3.9k
+RV3 dualpot A1=N21 A2=N22 AW=N21 B1=N22 B2=N23 BW=N22 r=640k pos=1 taper=antilog
+R8 resistor 1=N23 2=N24 r=3.9k
+U9 opamp -=N25 +=N24 out=N25 gbw=10M sr=13M
+C4 capacitor 1=N24 2=GND c=750p
+C5 capacitor 1=N22 2=N25 c=1.5n
+LS1 speaker 1=N25 2=GND r=1k vfs=2.2
+```
+settings: dt 0.000020833333333333333, rate 1
+
+### Analog synthesizer (Sound)
+Two oscillators, a filter with resonance, two envelopes and an LFO that can move all of it. Turn your sound on, drag the knobs, play the keys; SEQ opens the sequencer.
+```
+X1 knob OUT=RATE label=Rate kind=−5to5V pos=400m
+X2 knob OUT=WAVE3 label=Waveform kind=switch pos=1 n=4 m1=SAW m2=SQR m3=TRI m4=SIN
+X3 knob IN=LFO OUT=VIB1 label=Pitch1 kind=partofIN pos=10m
+X4 knob IN=LFO OUT=VIB2 label=Pitch2 kind=partofIN pos=10m
+X5 knob IN=LFO OUT=PWM label=Pulsewidth kind=partofIN pos=300m
+X6 knob IN=LFO OUT=SWEEP label=Cut-off kind=partofIN pos=200m
+X7 knob IN=LFO OUT=WAH label=Resonance kind=partofIN pos=0
+X8 knob IN=LFO OUT=TREM label=Volume kind=partofIN pos=0
+X9 knob OUT=WAVE1 label=Wave1 kind=switch pos=0 n=4 m1=SAW m2=SQR m3=TRI m4=SIN
+X10 knob OUT=WIDTH label=Pulsewidth pos=800m
+X11 knob IN=OSC1 OUT=LVL1 label=Level1 kind=partofIN pos=800m
+X12 knob OUT=WAVE2 label=Wave2 kind=switch pos=333m n=4 m1=SAW m2=SQR m3=TRI m4=SIN
+X13 knob OUT=DET label=Detune kind=−5to5V pos=504m
+X14 knob IN=OSC2 OUT=LVL2 label=Level2 kind=partofIN pos=600m
+X15 knob OUT=CUT label=Cut-off kind=−5to5V pos=420m
+X16 knob OUT=RES label=Resonance pos=550m
+X17 knob IN=ENV OUT=SHAPE label=Envelope kind=partofIN;+or− pos=800m
+X18 knob OUT=MODE label=Mode kind=switch pos=0 n=3 m1=LP m2=BP m3=HP
+X19 knob OUT=F·A label=Attack pos=100m
+X20 knob OUT=F·D label=Decay pos=550m
+X21 knob OUT=F·S label=Sustain pos=200m
+X22 knob OUT=F·R label=Release pos=450m
+X23 knob OUT=V·A label=Attack pos=50m
+X24 knob OUT=V·D label=Decay
+X25 knob OUT=V·S label=Sustain pos=800m
+X26 knob OUT=V·R label=Release pos=350m
+X27 knob IN=VCF OUT=VOL label=Volume kind=partofIN pos=700m
+X28 knob OUT=INV label=Envelope kind=switch pos=1 m1=INV m2=NORM
+KB1 keyboard CV=CV GATE=GATE octs=5 oct=1 play=true bpm=108
+U1 vco CV=N1 PW=PW SEL=WAVE1 OUT=OSC1
+R1 resistor 1=VIB1 2=N1 r=500k
+R2 resistor 1=CV 2=N1 r=100k
+U2 vco CV=N2 PW=PW SEL=WAVE2 OUT=OSC2
+R3 resistor 1=VIB2 2=N2 r=500k
+R4 resistor 1=CV 2=N2 r=100k
+R5 resistor 1=DET 2=N2 r=500k
+U3 vco CV=N3 SEL=WAVE3 OUT=LFO f=1.5
+R6 resistor 1=RATE 2=N3 r=100k
+R7 resistor 1=WIDTH 2=PW r=47k
+R8 resistor 1=PWM 2=PW r=47k
+U4 vcf IN=N4 CV=N5 RES=N6 SEL=MODE OUT=VCF f=700
+R9 resistor 1=LVL1 2=N4 r=220k
+R10 resistor 1=LVL2 2=N4 r=220k
+R11 resistor 1=CUT 2=N5 r=100k
+R12 resistor 1=SHAPE 2=N5 r=100k
+R13 resistor 1=SWEEP 2=N5 r=200k
+R14 resistor 1=RES 2=N6 r=10k
+R15 resistor 1=WAH 2=N6 r=47k
+U5 envgen GATE=GATE A=F·A D=F·D S=F·S R=F·R OUT=ENV
+U6 envgen GATE=GATE A=V·A D=V·D S=V·S R=V·R OUT=AMP INV=INV
+R16 resistor 1=VOL 2=N7 r=30k
+U7 vca IN=N7 OUT=N8 CV=N9 max=0
+U8 opamp -=N8 +=GND out=N10 gbw=10M sr=13M
+R17 resistor 1=N8 2=N10 r=30k
+LS1 speaker 1=N10 2=GND r=1k vfs=2.5
+R18 resistor 1=N9 2=AMP r=16k
+R19 resistor 1=N9 2=TREM r=100k
+R20 resistor 1=N9 2=GND r=33k
+```
+settings: dt 0.000020833333333333333, rate 1
 
 ### Two tones beating (Simulation types)
 Time domain: 1 kHz and 1.1 kHz in series grow and fade together, a hundred times a second.

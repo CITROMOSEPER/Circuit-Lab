@@ -10,7 +10,7 @@
 
 /* What a tolerance is of, by kind: { type: the value's key }. */
 const TOL_KINDS = [
-  { k: 'r', label: 'Resistors', def: 5, of: { resistor: 'r', pot: 'r', ldr: 'r10', ntc: 'r25' } },
+  { k: 'r', label: 'Resistors', def: 5, of: { resistor: 'r', pot: 'r', dualpot: 'r', ldr: 'r10', ntc: 'r25' } },
   { k: 'c', label: 'Capacitors', def: 10, of: { capacitor: 'c' } },
   { k: 'l', label: 'Inductors', def: 10, of: { inductor: 'l', transformer: 'l', cttransformer: 'l' } },
   { k: 's', label: 'Semiconductors', def: 20, of: { npn: 'beta', pnp: 'beta', nmos: 'k', pmos: 'k', njf: 'idss', pjf: 'idss', zener: 'vz' } },

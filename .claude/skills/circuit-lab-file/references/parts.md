@@ -23,6 +23,12 @@ Scroll over it, or press and hold then drag along it, to turn the wiper.
 - box: -2 -2 2 0.6
 - values: `r` Resistance [Ω] = 10k; `pos` Wiper = 500m; `taper` Taper: linear / log / antilog = linear
 
+### `dualpot` Dual Potentiometer
+Two equal potentiometers turned by one knob, as in stereo volume controls and tunable filters. Scroll over it to turn the wipers.
+- pins: A1@-5,0  A2@-1,0  AW@-3,-2  B1@1,0  B2@5,0  BW@3,-2
+- box: -5 -2 5 0.6
+- values: `r` Resistance [Ω] = 10k; `pos` Wiper = 500m; `taper` Taper: linear / log / antilog = linear
+
 ### `capacitor` Capacitor
 
 - pins: 1@-2,0  2@2,0
@@ -153,6 +159,12 @@ SPDT. Click to flip between the two outputs.
 - box: -2 -1.4 2 1.4
 - values: `pos` Position: A / B = A
 
+### `rotary` Rotary Switch
+Joins COM to one of its other pins. Click it for the next one, or scroll over it.
+- pins: 1@-2,-3  2@-2,-1  3@-2,1  4@-2,3  COM@2,0
+- box: -2 -4 2 4
+- values: `n` Positions = 4; `pos` Position = 1
+
 ### `relay` Relay
 A coil (left) that flips its changeover contacts together: each COM to its NC at rest, to its NO while energised.
 - pins: A1@-2,-3  A2@-2,3  COM@2,3  NC@1,-3  NO@3,-3
@@ -221,6 +233,18 @@ Op-amp with a real one’s limits: its gain falls with frequency, its output mov
 - box: -3 -2 3 2
 - values: `gain` Open-loop gain = 100k; `gbw` Gain-bandwidth (0: no limit) [Hz] = 1M; `sr` Slew rate (0: no limit) [V/s] = 500k; `vmax` Positive rail [V] = 15; `vmin` Negative rail [V] = -15
 
+### `reg78` Positive Regulator (7805)
+Makes a steady 5 V (or another voltage) out of a higher one. Its input has to be about 2 V above its output.
+- pins: IN@-3,0  GND@0,3  OUT@3,0
+- box: -3 -1.5 3 3
+- values: `v` Output voltage [V]: 5 / 6 / 8 / 9 / 12 / 15 / 18 / 24 = 5
+
+### `reg79` Negative Regulator (7905)
+Makes a steady −5 V (or another voltage) out of a more negative one. Its input has to be about 2 V further from zero than its output.
+- pins: IN@-3,0  GND@0,-3  OUT@3,0
+- box: -3 -3 3 1.5
+- values: `v` Output voltage [V]: 5 / 6 / 8 / 9 / 12 / 15 / 18 / 24 = 5
+
 ### `optocoupler` Optocoupler
 An LED and a phototransistor in one closed box: current through the LED (left) lets the transistor (right, collector at the top) conduct, its current transfer ratio times as much. The two sides share no wire.
 - pins: A@-3,-1  K@-3,1  C@3,-1  E@3,1
@@ -257,6 +281,43 @@ Digital to analog: VOUT from REF− (0) to REF+ (all ones would reach it), an id
 - pins: D@-4,-2  REF+@-4,0  REF-@-4,2  VOUT@4,0
 - box: -4 -3 4 3
 - values: `bits` Data bits = 4
+
+## Synthesizer
+
+### `keyboard` Keyboard
+Keys to play, with several fingers too; the last one pressed sounds. With Shift, or another finger on it, a key stays down until it is pressed again. CV: 1 V an octave, 0 V at middle C; GATE: 5 V while a key is down. SEQ opens its sequencer.
+- pins: CV@9,-1  GATE@9,1
+- box: -10.2 -5.2 9 3.6
+- values: `octs` Octaves = 2; `oct` Lowest octave = 2; `lock` A click doesn’t select it = false; `play` Plays by itself = false; `bpm` Tempo [BPM] = 110
+
+### `knob` Panel Knob
+Drag it up and down, or scroll over it. It puts out a voltage, or a part of what comes in; or it is a switch, with a voltage for each position; or a potentiometer like any other.
+- pins: OUT@0,3
+- box: -2 -3.1 2 3
+- values: `label` Label; `kind` What it does: 0 to 5 V / −5 to 5 V / part of IN / part of IN, + or − / switch / potentiometer = 0 to 5 V; `pos` Position = 500m; `r` Resistance [Ω] = 10k; `taper` Taper: linear / log / antilog = linear; `n` Positions = 2; `m1` Position 1; `m2` Position 2; `m3` Position 3; `m4` Position 4; `m5` Position 5; `m6` Position 6; `m7` Position 7; `m8` Position 8
+
+### `vco` Oscillator (VCO)
+Four waves at once, ±5 V, from slow to beyond hearing. Each volt that reaches CV through 100 kΩ makes it an octave higher; several can be added there. PW: the width of the pulse, 0 to 5 V. OUT: the wave that SEL chooses, 0 to 5 V. With digital control, CV, PW and SEL are buses: the frequency, the width, and a bit for each wave.
+- pins: CV@-4,-2  PW@-4,0  SEL@-4,2  SAW@4,-4  SQR@4,-2  TRI@4,0  SIN@4,2  OUT@4,4
+- box: -4 -5 4 5
+- values: `dig` Digital control = false; `f` Frequency at 0 V [Hz] = 261.6; `step` Each step of CV [Hz] = 1; `fbits` CV bits = 16; `pbits` PW bits = 8
+
+### `vcf` Filter (VCF)
+Low-pass, band-pass and high-pass at once. Signals come to IN through 100 kΩ each. Each volt that reaches CV through 100 kΩ opens it an octave. RES: resonance, 0 to 5 V. OUT: the one that SEL chooses, 0 to 5 V.
+- pins: IN@-4,-3  CV@-4,-1  RES@-4,1  SEL@-4,3  LP@4,-3  BP@4,-1  HP@4,1  OUT@4,3
+- box: -4 -4 4 4
+- values: `f` Frequency at 0 V [Hz] = 1k
+
+### `envgen` Envelope Generator
+A voltage that rises when GATE goes high, falls to a level, stays, and dies away when it goes low. A, D, R: the times, 1 ms to 10 s; S: the level; all 0 to 5 V. INV high: upside down. −OUT: below 0 V.
+- pins: GATE@-5,-4  A@-5,-2  D@-5,0  S@-5,2  R@-5,4  OUT@5,-2  -OUT@5,0  INV@0,7
+- box: -5 -5 5 7
+
+### `vca` Gain Cell (VCA)
+Passes a current on, more or less of it: all at 0 V on CV, 1 dB less for each 33 mV. Put a resistor before IN, and an op-amp behind OUT.
+- pins: IN@-3,0  OUT@3,0  CV@0,3
+- box: -3 -1 3 3
+- values: `max` Highest gain [dB] = 20
 
 ## Outputs
 
@@ -743,7 +804,7 @@ Stores D on a rising clock while EN is 1 (or not wired); CLR clears it at once.
 Counts on each rising clock while EN is 1 (or not wired), down while DN is 1. LD loads D; CLR clears; C is 1 at the end of the count.
 - pins: D@-4,-3  LD@-4,-1  EN@-4,1  CLK@-4,3  Q@4,-3  C@4,3  CLR@0,6  DN@2,6
 - box: -4 -4 4 6
-- values: `bits` Data bits = 4; `max` Maximum value = 0; `dir` Direction: up / down = up
+- values: `bits` Data bits = 4; `max` Maximum value = 0; `dir` Direction: up / down = up; `edge` Clock edges: rising edges / both edges = rising edges
 
 ### `shiftreg` Shift Register
 On each rising clock (while SH is 1 or not wired) its stages move along by one, D coming in at Q0.
@@ -1088,3 +1149,9 @@ A note on the schematic: several lines, justified as you like.
 - pins: none
 - box: -0.2 -0.8 2.5 0.9
 - values: `text` Text = Note; `size` Size = 1; `halign` Justify: left / center / right = left; `valign` Vertical: top / middle / bottom = top
+
+### `frame` Frame
+A box with a title, to group parts. Hold it by its edge; selected, it has points to drag it to size.
+- pins: none
+- box: 0 0 20 12
+- values: `label` Title = Frame; `w` Width = 20; `h` Height = 12

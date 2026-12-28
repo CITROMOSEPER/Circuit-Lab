@@ -143,6 +143,12 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
   its nameplate and the generator's droop against theory. In a row, their lines lie at y = −3, −1 and 1, and the neutral at 3.
 - A source with phasors of its own has `phasors`, `freq` and `inject`; a part with three phases says in `three` what the phasor diagram can show.
 
+## Regulators and converters
+
+- The 78xx and 79xx (`regulator` in `js/devices.js`) work out their output voltage from their current, never the other way round, or Newton leaps. After a change, check them
+  unloaded, at 1 A, short-circuited, with too low an input, and in “Linear ±5 V supply”.
+- “Wall adapter” sets its logic levels itself (12 V, threshold 1 V: the sense resistor's voltage ends each pulse). It has to give 5 V from both mains.
+
 ## Blocks and schematics
 
 - How a board is programmed is chosen once (`modeOf` in `js/code.js`): the text made from blocks or a schematic is read-only
@@ -153,3 +159,11 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
   The blocks' texts are translated in `js/lang-data.js`; Blockly's own come with it (`msg/`).
 - The examples in blocks keep their blocks and code in `js/example-programs.js` (third and fourth; a Pico's drivers fifth).
 - An example with `analysis` (`js/examples.js`, “Simulation types”) opens in that analysis. A new kind of analysis gets one too.
+- An example with `sound` fetches its music from `js/media/` when it is opened (`exampleSound` in `js/app.js`), as it is too big to be in the app. “Music through effects” and “Analog synthesizer” have to keep up with real time:
+  after a change to the solver or the logic (`SparseLU`, `newton`, `js/digital.js`), run all the examples on the last release's engine and on this one and compare every voltage, and time that one in a real
+  browser (not in the app's own pane, which is many times slower). `right` of a part says whether a pass of the solver was good enough.
+- Several fingers can press parts at once (`pokes` in `js/editor.js`): `grabs` says where, `interact` gets which finger (`o.id`) and whether Shift is held; `shifts` keeps Shift for the part, `shy` says where a press
+  doesn't select it.
+- The parts of `js/synth.js` are sources whose controls count from the next step on, so that they need no second pass of the solver. `SAME` in `js/sim.js` lists parts whose stamp is kept from step to
+  step: when one's value is changed without `setNetlist`, set the simulator's `base` to null.
+- A part may work in another way with some of its values: `as(c)` gives the definition that takes its place in the simulation (the oscillator with digital control, `VCO_DIG`). Its pins stay where they are.

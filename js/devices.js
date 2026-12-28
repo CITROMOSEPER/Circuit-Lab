@@ -77,7 +77,7 @@ const lit = (i) => Math.min(1, Math.max(0, i) / 0.02);
 /* ------------------------------------------------------------------ */
 
 /* Parts with a wiper: press and hold, then drag along the part to move it (js/editor.js). */
-TYPES.pot.wiper = { key: 'pos', axis: [1, 0], span: 2 };
+TYPES.pot.wiper = TYPES.dualpot.wiper = { key: 'pos', axis: [1, 0], span: 2 };
 TYPES.pot.desc = 'Scroll over it, or press and hold then drag along it, to turn the wiper.';
 
 const ctTurns = (p) => { const t = clamp(+p.tap, 0.02, 0.98), r = Math.max(+p.ratio || 1, 1e-3); return [1, r * t, r * (1 - t)]; };
@@ -399,6 +399,58 @@ def('optocoupler', {
   measure(el, S) { return { v: S.V(el.n[2]) - S.V(el.n[3]), i: el.st?.Ic || 0 }; },
   readout(el, S) { return [['LED current', fmtSI(el.st?.If || 0, 'A')], ['Output current', fmtSI(el.st?.Ic || 0, 'A')], ['V_CE', fmtSI(S.V(el.n[2]) - S.V(el.n[3]), 'V')]]; },
 });
+
+/* ---------- fixed voltage regulators ----------
+   The 78xx (positive) and the 79xx (negative), after Fairchild's datasheets: 2 V of dropout at 1 A, a few milliamps for themselves out of GND, at most 2.2 A,
+   and less when much voltage lies across them (they protect themselves): isc is what is left at 35 V. A little of the input's ripple comes through (rr).
+   Worked out as the voltage at OUT for the current drawn, so that Newton never meets a flat current: y = f(I, x), y the output and x the input as seen
+   from GND, both positive for the 79xx too (p turns them round). Past the limit it falls by 100 Ω; backwards, it hardly takes anything. */
+const REG_V = ['5', '6', '8', '9', '12', '15', '18', '24'], REG_DROP = 1.6, REG_DR = 0.4;
+const softMin = (a, b, w) => { const d = a - b, s = Math.hypot(d, w); return [(a + b - s) / 2, (1 - d / s) / 2]; };     // (and how much of a's change comes through)
+const softPos = (a, w) => { const s = Math.hypot(a, w); return [(a + s) / 2, (1 + a / s) / 2]; };
+function regulator(neg) {
+  const p = neg ? -1 : 1, k = neg ? { iq: 3e-3, isc: 0.3, ro: 7e-3, rr: 1e-3 } : { iq: 5e-3, isc: 0.23, ro: 6e-3, rr: 2.2e-4 }, gy = neg ? -3 : 3;
+  const vMax = (c) => (+c.props.v >= 24 ? 40 : 35), at = (S, el) => { const [i, g, o] = el.n, v0 = S.V(g); return [p * (S.V(i) - v0), p * (S.V(o) - v0), -p * S.I(el.vrow)]; };
+  return {
+    name: neg ? 'Negative Regulator (7905)' : 'Positive Regulator (7805)', cat: 'Semiconductors', prefix: 'U', terms: [[-3, 0], [0, gy], [3, 0]], termNames: ['IN', 'GND', 'OUT'], nonlinear: true, vsrc: 1,
+    box: neg ? [-3, -3, 3, 1.5] : [-3, -1.5, 3, 3], labelOff: [0, neg ? 2.4 : -1.9],
+    desc: neg ? 'Makes a steady −5 V (or another voltage) out of a more negative one. Its input has to be about 2 V further from zero than its output.' : 'Makes a steady 5 V (or another voltage) out of a higher one. Its input has to be about 2 V above its output.',
+    props: [{ key: 'v', label: 'Output voltage', unit: 'V', type: 'select', def: '5', options: REG_V }],
+    label: () => '',
+    draw(g, c) {
+      const f = g.fg, y = neg ? -1.5 : 1.5;
+      g.line(-3, 0, -2, 0, g.tc(0)); g.line(2, 0, 3, 0, g.tc(2)); g.line(0, y, 0, gy, g.tc(1));
+      g.poly([[-2, -1.5], [2, -1.5], [2, 1.5], [-2, 1.5]], f, true, g.bg);
+      g.text((neg ? '79' : '78') + String(c.props.v).padStart(2, '0'), 0, neg ? 0.75 : -0.75, { size: 0.85, weight: 600, color: f });
+      g.text('IN', -1.75, 0, { size: 0.5, color: g.muted, align: 'left' }); g.text('OUT', 1.75, 0, { size: 0.5, color: g.muted, align: 'right' }); g.text('GND', 0, neg ? -1.05 : 1.05, { size: 0.5, color: g.muted });
+    },
+    paths: () => [{ pts: [[-3, 0], [3, 0]], k: 0 }, { pts: [[0, neg ? -1.5 : 1.5], [0, gy]], k: 1 }],
+    init(el) { el.st.lim = 2.2; },
+    /** Its output for a current I and an input x, and its slopes: [y, dy/dI, dy/dx]. */
+    curve(c, I, x, lim) {
+      const v = +c.props.v || 5, [up, u] = softPos(x - REG_DROP, 0.05), a = v + k.rr * (x - v - 5) - k.ro * I, b = up - REG_DR * I, [y, wa] = softMin(a, b, 0.05);
+      const [m, dm] = softPos(I - lim, 0.01), [r, dr] = softPos(-I, 1e-7);
+      return [y - 100 * m + 1e4 * r, -wa * k.ro - (1 - wa) * REG_DR - 100 * dm - 1e4 * dr, wa * k.rr + (1 - wa) * u];
+    },
+    limit: (d) => 2.2 - (2.2 - k.isc) * clamp((d - 10) / 25, 0, 1),
+    stamp(el, S) {
+      const [i, g, o] = el.n, r = el.vrow, [x, , I] = at(S, el), [y, dI, dx] = this.curve(el.c, I, x, el.st.lim), t = Math.tanh(x / 2), q = k.iq * t, gq = (k.iq * (1 - t * t)) / 2 + 1e-9;
+      S.M(o - 1, r, 1); S.M(i - 1, r, -1); S.M(r, o - 1, 1); S.M(r, g - 1, -1);
+      S.M(r, r, dI); S.M(r, i - 1, -dx); S.M(r, g - 1, dx); S.R(r, p * (y - dI * I - dx * x));
+      S.NL([i, g], [p * q, -p * q], [[gq, -gq], [-gq, gq]], [S.V(i), S.V(g)]);
+    },
+    accept(el, S) {
+      const [x, y, I] = at(S, el), q = k.iq * Math.tanh(x / 2), st = el.st;
+      st.lim = this.limit(x - y); st.x = x; st.I = I; st.p = (x - y) * I + x * q; st.low = x - REG_DROP - REG_DR * I < (+el.c.props.v || 5) - 0.02;
+      el.ti = [p * (I + q), -p * q, -p * I];
+    },
+    over: (el) => (el.st.x || 0) > vMax(el.c),
+    measure: (el, S) => ({ v: S.V(el.n[2]) - S.V(el.n[1]), i: el.ti ? -el.ti[2] : 0 }),
+    readout(el, S) { const v0 = S.V(el.n[1]); return [['Input', fmtSI(S.V(el.n[0]) - v0, 'V')], ['Output', fmtSI(S.V(el.n[2]) - v0, 'V')], ['Output current', fmtSI(el.ti ? -el.ti[2] : 0, 'A')], ['Power loss', fmtSI(el.st.p || 0, 'W')], ...(el.st.low ? [['Input voltage', 'too low']] : [])]; },
+  };
+}
+def('reg78', regulator(false));
+def('reg79', regulator(true));
 
 /* The vactrol's resistance falls with the light, nearly as 1 / current: its resistance at 10 mA
    times (10 mA / I)^0.85, never above its dark resistance. It follows the light in about 3 ms and
@@ -1203,11 +1255,12 @@ def('ohmmeter', {
    within one from the simplest and commonest on. TYPES itself is put in this order. */
 const PART_ORDER = {
   // what a circuit is made of
-  Basics: ['ground', 'resistor', 'pot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp', 'insulator'],
+  Basics: ['ground', 'resistor', 'pot', 'dualpot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp', 'insulator'],
   Sources: ['dc', 'rail', 'ac', 'isrc', 'iac', 'vcvs', 'vccs', 'ccvs', 'cccs', 'solar', 'soundfile'],
-  Switches: ['switch', 'button', 'button_nc', 'spdt', 'relay'],
-  Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'optocoupler', 'vactrol'],
+  Switches: ['switch', 'button', 'button_nc', 'spdt', 'rotary', 'relay'],
+  Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'reg78', 'reg79', 'optocoupler', 'vactrol'],
   'Mixed-signal': ['timer555', 'delaytimer', 'adc', 'dac'],
+  Synthesizer: ['keyboard', 'knob', 'vco', 'vcf', 'envgen', 'vca'],
   Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],
   Instruments: ['voltmeter', 'ammeter', 'ohmmeter', 'dmm', 'oscilloscope', 'awg'],
   // boards, and what is wired to them

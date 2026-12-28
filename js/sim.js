@@ -61,10 +61,10 @@ function buildNetlist(root, scope0 = '') {
     const labels = new Map();
     for (const c of circ.components) {
       if (!TYPES[c.type]) upgradeComp(c);                  // (a part of an old type: js/devices.js)
-      const def = TYPES[c.type];
+      const def = TYPES[c.type];                           // (as: with some of its values a part works in another way, js/synth.js)
       if (!def) continue;
       const tp = termPos(c).map(([x, y]) => { const p = P(scope, x, y); p.deg++; p.term++; return p; });
-      const el = { id: scope + c.id, type: c.type, def, c, pts: tp, n: [], ti: null, scope };
+      const el = { id: scope + c.id, type: c.type, def: def.as?.(c) || def, c, pts: tp, n: [], ti: null, scope };
       elements.push(el);
       if (c.type === 'ground') groundPts.push(tp[0]);
       for (const k of def.earth || []) groundPts.push(tp[k]);                        // (a board on USB: its GND is the circuit's)
@@ -303,12 +303,14 @@ class SparseLU {
   constructor(n) {
     this.n = n; this.W = new Float64Array(n * n); this.last = new Float64Array(n * n); this.y = new Float64Array(n);
     this.pat = new Uint8Array(n * n); this.ready = false; this.have = false; this.count = 0; this.misses = 0;
+    this.kept = [];                // the last few orders, the one in use first
+    this.stray = 0;                // (something was put where there never was anything: see the simulator's stamps, buildContext)
   }
   /** Choose the order, by the matrix as it is. False: it can't be solved. */
   plan(A) {
     const n = this.n, W = this.W, P = this.pat;
     for (let i = 0; i < n * n; i++) { W[i] = A[i]; if (A[i] !== 0) P[i] = 1; }
-    this.nz = Int32Array.from([...P.keys()].filter((i) => P[i])); this.off = Int32Array.from([...P.keys()].filter((i) => !P[i]));
+    this.nz = Int32Array.from([...P.keys()].filter((i) => P[i])); this.stray = 0;
     const F = Uint8Array.from(P), rowUp = new Uint8Array(n).fill(1), colUp = new Uint8Array(n).fill(1), rn = new Int32Array(n), cn = new Int32Array(n), cm = new Float64Array(n);
     const pr = this.pr = new Int32Array(n), pc = this.pc = new Int32Array(n), lr = [], uc = [], lp = this.lp = new Int32Array(n + 1), up = this.up = new Int32Array(n + 1);
     for (let k = 0; k < n; k++) {
@@ -336,39 +338,48 @@ class SparseLU {
     lp[n] = lr.length; up[n] = uc.length;
     this.lr = Int32Array.from(lr); this.uc = Int32Array.from(uc);
     this.par = parity(pr) * parity(pc);
+    // Where everything it touches lies in the matrix, in the order it is wanted: the pivots, the entries under and beside them, what each step changes.
+    const di = [], beside = Int32Array.from(uc), under = Int32Array.from(lr);
+    this.pi = Int32Array.from(pr, (r, k) => r * n + pc[k]);
+    for (let k = 0; k < n; k++) {
+      for (let u = up[k]; u < up[k + 1]; u++) beside[u] = pr[k] * n + uc[u];
+      for (let l = lp[k]; l < lp[k + 1]; l++) { under[l] = lr[l] * n + pc[k]; for (let u = up[k]; u < up[k + 1]; u++) di.push(lr[l] * n + uc[u]); }
+    }
+    this.ui = beside; this.li = under; this.di = Int32Array.from(di); this.fresh = Int32Array.from([...F.keys()].filter((i) => F[i] && !P[i]));
     this.have = false;
+    this.kept.unshift(Object.fromEntries(['nz', 'pr', 'pc', 'lp', 'up', 'lr', 'uc', 'pi', 'ui', 'li', 'di', 'fresh', 'par'].map((k) => [k, this[k]]))); if (this.kept.length > 6) this.kept.pop();
     return (this.ready = true);
   }
   /** Factor the matrix in the order chosen. False: that order no longer does. */
   factor(A) {
-    const { n, W, pr, pc, lr, uc, lp, up, off } = this;
-    for (let i = 0; i < off.length; i++) if (A[off[i]] !== 0) return false;
-    W.set(A);
-    for (let k = 0; k < n; k++) {
-      const r = pr[k] * n, c = pc[k], pv = W[r + c], small = Math.abs(pv) * 1e4, u0 = up[k], u1 = up[k + 1];
+    const { n, W, pi, li, ui, di, lp, up, nz, fresh } = this;
+    if (this.stray) return false;
+    for (let i = 0; i < nz.length; i++) W[nz[i]] = A[nz[i]];
+    for (let i = 0; i < fresh.length; i++) W[fresh[i]] = 0;
+    for (let k = 0, d = 0; k < n; k++) {
+      const pv = W[pi[k]], small = Math.abs(pv) * 1e4, u0 = up[k], u1 = up[k + 1];
       if (!(small > 1e-9)) return false;
       for (let l = lp[k], l1 = lp[k + 1]; l < l1; l++) {
-        const i = lr[l] * n, a = W[i + c];
-        if (a === 0) continue;
+        const a = W[li[l]];
+        if (a === 0) { d += u1 - u0; continue; }
         if (a > small || a < -small) return false;
-        const f = (W[i + c] = a / pv);
-        for (let u = u0; u < u1; u++) { const j = uc[u]; W[i + j] -= f * W[r + j]; }
+        const f = (W[li[l]] = a / pv);
+        for (let u = u0; u < u1; u++) W[di[d++]] -= f * W[ui[u]];
       }
     }
     return true;
   }
   /** Solve for b (into b) with the factors at hand. */
   back(b) {
-    const { n, W, pr, pc, lr, uc, lp, up, y } = this;
+    const { n, W, pr, pc, pi, li, ui, lr, uc, lp, up, y } = this;
     for (let k = 0; k < n; k++) {
-      const v = b[pr[k]], c = pc[k];
-      if (v !== 0) for (let l = lp[k], l1 = lp[k + 1]; l < l1; l++) { const i = lr[l]; b[i] -= W[i * n + c] * v; }
+      const v = b[pr[k]];
+      if (v !== 0) for (let l = lp[k], l1 = lp[k + 1]; l < l1; l++) b[lr[l]] -= W[li[l]] * v;
     }
     for (let k = n - 1; k >= 0; k--) {
-      const r = pr[k] * n;
       let s = b[pr[k]];
-      for (let u = up[k], u1 = up[k + 1]; u < u1; u++) { const j = uc[u]; s -= W[r + j] * y[j]; }
-      y[pc[k]] = s / W[r + pc[k]];
+      for (let u = up[k], u1 = up[k + 1]; u < u1; u++) s -= W[ui[u]] * y[uc[u]];
+      y[pc[k]] = s / W[pi[k]];
     }
     b.set(y);
   }
@@ -387,13 +398,12 @@ class SparseLU {
     if (this.dense) return solve(A, b, n);
     this.count++;
     if (keep && this.have) {
-      const L = this.last, nz = this.nz, off = this.off;
-      let same = true;
+      const L = this.last, nz = this.nz;
+      let same = !this.stray;
       for (let i = 0; same && i < nz.length; i++) same = A[nz[i]] === L[nz[i]];
-      for (let i = 0; same && i < off.length; i++) same = A[off[i]] === 0;
       if (same) { this.back(b); return true; }
     }
-    if ((this.ready && this.factor(A)) || (this.miss() && this.plan(A) && this.factor(A))) {
+    if ((this.ready && this.factor(A)) || this.another(A) || (this.miss() && this.plan(A) && this.factor(A))) {
       if (keep) { this.last.set(A); this.have = true; }
       this.back(b);
       return true;
@@ -401,12 +411,24 @@ class SparseLU {
     this.have = this.ready = false; this.whole = true;
     return solve(A, b, n);
   }
+  /** An order that did before: a circuit that goes back and forth (an op-amp between its rails) needs the same few again and again. */
+  another(A) {
+    if (this.stray) { this.kept.length = 0; return false; }      // (there is more in the matrix now than any of them knew of)
+    for (let i = 1; i < this.kept.length; i++) {
+      const o = this.kept[i]; Object.assign(this, o);
+      if (this.factor(A)) { this.kept.splice(i, 1); this.kept.unshift(o); this.have = false; return this.ready = true; }
+    }
+    if (this.kept.length) Object.assign(this, this.kept[0]);
+    return false;
+  }
   /** The order has to be chosen anew. A circuit that keeps needing that is better off without. */
   miss() { if (++this.misses > 40 && this.misses > this.count * 0.02) this.dense = true; return !this.dense; }
 }
 
 /* Parts with nothing to remember from a step but their currents. */
-const LATER = new Set(['resistor', 'pot', 'dc', 'ac', 'iac', 'isrc', 'rail', 'switch', 'button', 'button_nc', 'spdt', 'zener', 'ammeter']);
+/* Parts that put the same into the matrix at every step, as long as nobody changes them (and then the circuit is put together anew: setNetlist). */
+const SAME = { has: (el) => el.type === 'resistor' || el.type === 'pot' || el.type === 'dualpot' || !!el.def.same?.(el) };
+const LATER = new Set(['rotary', 'resistor', 'pot', 'dualpot', 'dc', 'ac', 'iac', 'isrc', 'rail', 'switch', 'button', 'button_nc', 'spdt', 'zener', 'ammeter']);
 /* Nonlinear parts whose curves bend gently on the scale of a tenth of a millivolt (see newton). */
 const SMOOTH = new Set(['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'rgbled', 'seg7', 'ledmatrix', 'optocoupler']);
 
@@ -509,6 +531,7 @@ class Simulator {
     this.gv = new Uint8Array(net.gnode ? net.gnode.length : 0).fill(2);
     for (const el of this.digital) {
       if (!el.def.shapeOk?.(el)) el.def.init(el);
+      el.lay = el.def.lay?.(el.c);
       el.aouts = []; el.douts = []; el.sc = null;
       el.def.outPins(el.c).forEach((k) => (el.g[k] || []).forEach((g, i) => {
         const nd = net.gnode[g];
@@ -518,17 +541,19 @@ class Simulator {
 
     // What each part has to do, once a pass and once a step: only those that do it are asked.
     const custom = (el) => el.def.nonlinear || el.def.custom;
-    this.stampers = net.elements.filter((el) => el.def.stamp && !custom(el)); this.benders = net.elements.filter((el) => el.def.stamp && custom(el));
+    this.stampers = net.elements.filter((el) => el.def.stamp && !custom(el) && !SAME.has(el)); this.same = net.elements.filter((el) => SAME.has(el)); this.base = null; this.benders = net.elements.filter((el) => el.def.stamp && custom(el));
     // (LATER: parts whose taking a step is nothing but writing down their currents: see catchUp)
-    this.later = net.elements.filter((el) => LATER.has(el.type)); this.accepters = net.elements.filter((el) => el.def.accept && !LATER.has(el.type));
+    this.later = net.elements.filter((el) => LATER.has(el.type)); this.accepters = net.elements.filter((el) => el.def.accept && !LATER.has(el.type) && el.type !== 'ground'); this.flows = net.elements.filter((el) => el.def.flow);
     this.takers = net.elements.filter((el) => el.def.over && !LATER.has(el.type));
     this.stale = false;
     this.smooth = nonlinear && this.benders.every((el) => SMOOTH.has(el.type));
+    // (when every part that bends can tell whether its straight line was right, a pass that was needs no second one to show it)
+    this.sure = nonlinear && this.benders.every((el) => el.def.right);
     for (const el of this.digital) el.still = 0;
     this.lights = net.elements.filter((el) => el.def.light);
     this.reactive = net.elements.some((el) => el.def.acStamp || el.def.reactive);
     // Logic decides once every time step (that is its delay), however small the steps between.
-    const logic = (el) => el.def.digital || el.def.logicOuts?.length || el.def.stepwise;
+    const logic = (el) => (el.def.digital && !el.def.between) || el.def.logicOuts?.length || el.def.stepwise;
     this.between = this.accepters.filter((el) => !logic(el));
     this.watch = [];
     for (const el of net.elements) { const w = WATCH[el.type] || el.def.watch?.(el); if (w) for (const get of Array.isArray(w) ? w : [w]) this.watch.push({ el, get, amps: AMPS.has(el.type) }); }
@@ -601,6 +626,9 @@ class Simulator {
   buildContext() {
     const sim = this;
     const n = this.size, A = this.A, b = this.b;
+    // Every number put into the matrix goes through here: the solver has to know when one lands where there has been none (SparseLU).
+    const lu = this.lu || { stray: 0 }, pat = this.lu ? this.lu.pat : new Uint8Array(n * n);
+    const put = (k, v) => { A[k] += v; if (pat[k] === 0 && v !== 0) lu.stray = 1; };
     const S = {
       x: this.x, t: 0, dt: this.dt, trap: this.trap, iter: 0, limited: false,
       /* What is being worked out (js/analysis.js): 'tran' a moment in time; 'dc' the operating point
@@ -618,13 +646,13 @@ class Simulator {
         return c === 3 && sim.noise && S.inStep ? (Math.random() < 0.5 ? 0 : 1) : c;       // (noise pushes an undefined level one way or the other)
       },
       I: (row) => S.x[row],
-      M(i, j, v) { if (i >= 0 && j >= 0) A[i * n + j] += v; },
+      M(i, j, v) { if (i >= 0 && j >= 0) put(i * n + j, v); },
       R(i, v) { if (i >= 0) b[i] += v; },
       /** conductance g between nodes a and b */
       G(a, c, g) {
-        if (a > 0) A[(a - 1) * n + a - 1] += g;
-        if (c > 0) A[(c - 1) * n + c - 1] += g;
-        if (a > 0 && c > 0) { A[(a - 1) * n + c - 1] -= g; A[(c - 1) * n + a - 1] -= g; }
+        if (a > 0) put((a - 1) * n + a - 1, g);
+        if (c > 0) put((c - 1) * n + c - 1, g);
+        if (a > 0 && c > 0) { put((a - 1) * n + c - 1, -g); put((c - 1) * n + a - 1, -g); }
       },
       /** current i flowing from node a, through the element, into node c */
       Isrc(a, c, i) {
@@ -633,13 +661,13 @@ class Simulator {
       },
       /** voltage source V(a) - V(c) = v using extra row `row`; current var flows a -> c through it */
       VS(row, a, c, v) {
-        if (a > 0) { A[(a - 1) * n + row] += 1; A[row * n + a - 1] += 1; }
-        if (c > 0) { A[(c - 1) * n + row] -= 1; A[row * n + c - 1] -= 1; }
+        if (a > 0) { put((a - 1) * n + row, 1); put(row * n + a - 1, 1); }
+        if (c > 0) { put((c - 1) * n + row, -1); put(row * n + c - 1, -1); }
         b[row] += v;
       },
       /** current g*(V(c)-V(d)) flowing from a through element into b */
       VCCS(a, bb, c, d, g) {
-        const m = (i, j, v) => { if (i > 0 && j > 0) A[(i - 1) * n + j - 1] += v; };
+        const m = (i, j, v) => { if (i > 0 && j > 0) put((i - 1) * n + j - 1, v); };
         m(a, c, g); m(a, d, -g); m(bb, c, -g); m(bb, d, g);
       },
       /** generic linearised multi-terminal: I_k = I0_k + sum_j J[k][j](V_j - V0_j) (current into element) */
@@ -653,7 +681,7 @@ class Simulator {
             if (g === 0) continue;
             r -= g * V0[j];
             const nj = nodes[j];
-            if (nj > 0) A[(nk - 1) * n + nj - 1] += g;
+            if (nj > 0) put((nk - 1) * n + nj - 1, g);
           }
           b[nk - 1] -= r;
         }
@@ -861,6 +889,7 @@ class Simulator {
     S.quick = false;
     for (const el of this.later) { el.def.accept(el, S); if (el.def.over) el.st.over = !!el.def.over(el, S); }
     for (const el of this.digital) el.def.currents(el, S);
+    for (const el of this.flows) el.def.flow(el, S);
     S.quick = q;
   }
   /** One step of h (or, where Newton finds no answer for it, two of half as much, a few times over). */
@@ -956,18 +985,25 @@ class Simulator {
     const net = this.net, n = this.size, S = this.S, lu = this.lu;
     const A = this.A, b = this.b, x = this.x;
     const maxIter = this.nonlinear ? tries : 1;
+    // (of a big circuit's matrix only the places that are ever used are cleared and copied, while the solver knows which they are)
+    const known = () => (lu && lu.nz && !lu.stray && !lu.whole && !lu.dense ? lu.nz : null);
+    let kept = null;
     for (let iter = 0; iter < maxIter; iter++) {
       S.limited = false; S.iter = iter; S.x = x;
       if (iter === 0) {
         // The linear parts put in the same in every pass of a step: once.
-        A.fill(0); b.fill(0);
-        for (let i = 0; i < this.nodeRows; i++) A[i * n + i] = this.leak[i];
+        b.fill(0);
+        if (!this.base) { A.fill(0); for (let i = 0; i < this.nodeRows; i++) A[i * n + i] = this.leak[i]; for (const el of this.same) el.def.stamp(el, S); this.base = Float64Array.from(A); }
+        const nz = known(), base = this.base; if (nz) for (let i = 0; i < nz.length; i++) A[nz[i]] = base[nz[i]]; else A.set(base);
         for (const el of this.stampers) el.def.stamp(el, S);
         // Logic inputs hold a net nobody drives at the threshold (through 10 MΩ): it reads as undefined.
         for (const nd of net.biasNodes || []) { S.G(nd, 0, 1e-7); S.Isrc(0, nd, LOGIC_TH * 1e-7); }
         if (this.noise) for (let i = 0; i < this.nodeRows; i++) { S.G(i + 1, 0, 1e-5); S.Isrc(0, i + 1, this.kicks[i] * 1e-5); }
-        if (maxIter > 1) { this.A0.set(A); this.b0.set(b); }
-      } else { A.set(this.A0); b.set(this.b0); }
+        if (maxIter > 1) { kept = known(); if (kept) for (let i = 0; i < kept.length; i++) this.A0[kept[i]] = A[kept[i]]; else this.A0.set(A); this.b0.set(b); }
+      } else {
+        if (kept) { const nz = known(); if (nz) for (let i = 0; i < nz.length; i++) A[nz[i]] = 0; else A.fill(0); for (let i = 0; i < kept.length; i++) A[kept[i]] = this.A0[kept[i]]; } else A.set(this.A0);
+        b.set(this.b0);
+      }
       for (const el of this.benders) el.def.stamp(el, S);
       if (!(lu ? lu.solve(A, b, maxIter === 1) : solve(A, b, n))) {
         this.errorAt = solve.failed;
@@ -990,6 +1026,7 @@ class Simulator {
       }
       x.set(b);
       if (!this.nonlinear || ((conv || near) && !S.limited)) return 1;
+      if (this.sure && !S.limited && S.mode === 'tran' && this.benders.every((el) => el.def.right(el, S))) return 1;
     }
     return 0;
   }

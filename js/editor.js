@@ -116,6 +116,7 @@ class Editor {
     this.pinSel = null;            // a sheet block's pin, selected on its own: { comp, id }
     this.laser = { el: document.getElementById('laser'), trail: [] };
     this.touches = new Map();
+    this.pokes = new Map();                                    // fingers that press something while another one does: { pointer: the part }
     this.tap = null;
     this.lastTap = null;
     this.penDown = false; this.lastPen = -1e9;
@@ -186,7 +187,7 @@ class Editor {
   }
 
   animateTo(s, ox, oy, animate = true) {
-    if (!animate || reducedMotion.value) { this.scale = s; this.ox = ox; this.oy = oy; this.dirty = true; this.app.viewChanged?.(); return; }
+    if (!animate || reducedMotion.value) { this.viewAnim = null; this.scale = s; this.ox = ox; this.oy = oy; this.dirty = true; this.app.viewChanged?.(); return; }
     const mk = (v, t) => { const sp = new Spring(v, { response: 0.45, damping: 1 }); sp.to(t); return sp; };
     this.viewAnim = { s: mk(this.scale, s), x: mk(this.ox, ox), y: mk(this.oy, oy) };
   }
@@ -254,7 +255,7 @@ class Editor {
       if (Live.heldByOther(c.id)) continue;
       const [lx, ly] = toLocal(c, wx, wy);
       const b = boxOf(c);
-      if (lx >= b[0] - pad && lx <= b[2] + pad && ly >= b[1] - pad && ly <= b[3] + pad) return c;
+      if (lx >= b[0] - pad && lx <= b[2] + pad && ly >= b[1] - pad && ly <= b[3] + pad && (!TYPES[c.type].hit || TYPES[c.type].hit(c, [lx, ly]))) return c;
     }
     return null;
   }
@@ -295,11 +296,18 @@ class Editor {
       const [hx, hy] = this.toScreen(...xf(c, c.sheet.w, c.sheet.h));
       return Math.hypot(hx - sx, hy - sy) < (touch ? 22 : 11) ? { block: c } : null;
     }
+    const own = this.app.circuit.components.find((q) => q.id === id && TYPES[q.type].handles);
+    if (own) {                                       // a part with drag points of its own (a frame): the nearest one
+      const near = TYPES[own.type].handles(own).map((h) => { const [hx, hy] = this.toScreen(...xf(own, h.x, h.y)); return { h, d: Math.hypot(hx - sx, hy - sy) }; }).sort((a, b) => a.d - b.d)[0];
+      return near.d < (touch ? 22 : 10) ? { size: own, h: near.h } : null;
+    }
     const p = (this.app.circuit.pictures || []).find((q) => q.id === id);
     if (!p) return null;
     const [hx, hy] = this.toScreen(p.x + p.w, p.y + p.h);
     return Math.hypot(hx - sx, hy - sy) < (touch ? 22 : 11) ? p : null;
   }
+  /** The pointer over a part's drag point: the way it goes, as the part is turned. */
+  gripCursor({ size, h }) { const [ox, oy] = xf(size, 0, 0), [x, y] = xf(size, h.dx, h.dy), dx = x - ox, dy = y - oy; return !dy ? 'ew-resize' : !dx ? 'ns-resize' : dx * dy > 0 ? 'nwse-resize' : 'nesw-resize'; }
   hitAt(wx, wy, touch, withLocked) {
     const t = this.hitTerminal(wx, wy, touch);
     if (t) return { kind: 'term', ...t };
@@ -349,6 +357,13 @@ class Editor {
       if (n === 1) {
         this.tap = { t: now, max: 1, moved: false, dirty: now - this.lastPen < 1000, downs: [down], ups: [] };
         this.begin(e, sx, sy, 'touch');
+        return;
+      }
+      // While one finger holds a key or a knob, others may press more of them (nothing else: no pinching, no undo).
+      if (this.drag?.kind === 'poke' || this.pokes.size) {
+        this.tap = null;
+        const [wx, wy] = this.toWorld(sx, sy), c = this.hitComp(wx, wy, true), at = c && toLocal(c, wx, wy);
+        if (c && TYPES[c.type].grabs?.(c, at)) { this.pokes.set(e.pointerId, c); if (TYPES[c.type].interact(c, 'down', at, { id: e.pointerId, shift: e.shiftKey })) this.app.live(true); }
         return;
       }
       if (this.tap) { this.tap.max = Math.max(this.tap.max, n); this.tap.downs.push(down); }
@@ -412,6 +427,7 @@ class Editor {
 
     const hp = this.hitHandle(sx, sy, touch);
     if (hp && hp.block) { this.drag = { ...base, kind: 'sheetsize', comp: hp.block }; return; }
+    if (hp && hp.size) { this.drag = { ...base, kind: 'partsize', comp: hp.size, h: hp.h }; return; }
     if (hp) { this.drag = { ...base, kind: 'resize', pic: hp, x0: hp.x, y0: hp.y, w0: hp.w, h0: hp.h }; return; }
 
     if (this.tool === 'wire') {
@@ -447,16 +463,18 @@ class Editor {
     if (comp) {
       const def = TYPES[comp.type];
       const wasSel = this.sel.has(comp.id), ids = this.app.withGroups(new Set([comp.id]));
-      if (e.shiftKey || e.ctrlKey || e.metaKey) { this.toggleAt(sx, sy); return; }      // with Ctrl (or Shift): only in or out of the selection
-      if (!wasSel) this.sel = new Set(ids);
-      this.app.selectionChanged();
       const at = toLocal(comp, wx, wy);
+      // (a part may keep Shift for itself where it is pressed; and it may not want to be selected by a press there)
+      const shy = !!def.shy?.(comp, at);
+      if ((e.shiftKey && !(def.shifts && def.grabs?.(comp, at))) || e.ctrlKey || e.metaKey) { this.toggleAt(sx, sy); return; }      // with Ctrl (or Shift): only in or out of the selection
+      if (!shy) { if (!wasSel) this.sel = new Set(ids); this.app.selectionChanged(); }
       // A knob to drag (a slider, a joystick): pressed, it moves with the pointer instead of the part.
       if (def.grabs && def.grabs(comp, at)) {
-        if (def.interact(comp, 'down', at)) this.app.live(true);
+        if (def.interact(comp, 'down', at, { id: e.pointerId, shift: e.shiftKey })) this.app.live(true);
         this.drag = { ...base, kind: 'poke', comp };
         return;
       }
+      if (shy) { this.drag = { ...base, kind: 'poke', comp, body: true }; return; }
       if (def.interactive && def.interact(comp, 'down', at)) this.app.live(true);
       this.drag = { ...base, kind: 'move', target: comp, wasSel };
       if (touch && !def.interactive) this.armHold(base, { kind: 'comp', comp });
@@ -551,8 +569,9 @@ class Editor {
     const d = this.drag;
     if (!d) return;
     if (d.kind === 'move' && d.moved) { this.res.x.set(0); this.res.y.set(0); if (d.tied) this.app.cleanupWires(); this.app.commit(); }
+    if (d.kind === 'poke' && !d.body && TYPES[d.comp.type].interact(d.comp, 'up', [0, 0], { id: d.id })) this.app.live(true);
     if (d.kind === 'endpoint') { this.app.cleanupWires(); this.app.commit(); }
-    if (d.kind === 'resize') this.app.commit();
+    if (d.kind === 'resize' || d.kind === 'partsize') this.app.commit();
     if (d.holding) Live.release();
     this.drag = null;
     this.cv.classList.remove('panning');
@@ -599,6 +618,8 @@ class Editor {
       if (!t) return;
       t.x = sx; t.y = sy;
       if (this.tap && Math.hypot(t.x - t.sx, t.y - t.sy) > 8) this.tap.moved = true;
+      const poked = this.pokes.get(e.pointerId);
+      if (poked) { this.dirty = true; if (TYPES[poked.type].interact(poked, 'drag', toLocal(poked, ...this.toWorld(sx, sy)), { id: e.pointerId })) this.app.live(); return; }
       if (this.drag?.kind === 'pinch') { this.movePinch(); return; }
     } else {
       if (e.pointerType === 'pen') this.lastPen = performance.now();
@@ -619,7 +640,7 @@ class Editor {
     if (d.id !== undefined && d.id !== e.pointerId) return;
     if (d.kind === 'poke') {
       d.moved = true;
-      if (TYPES[d.comp.type].interact(d.comp, 'drag', toLocal(d.comp, wx, wy))) this.app.live();
+      if (!d.body && TYPES[d.comp.type].interact(d.comp, 'drag', toLocal(d.comp, wx, wy), { id: d.id })) this.app.live();
       return;
     }
     if (d.kind === 'move' && d.adjust) { d.moved = true; clearTimeout(this.holdT); this.adjustMove(d, wx, wy); return; }
@@ -694,6 +715,7 @@ class Editor {
         if (w !== s.w || h !== s.h) { s.w = w; s.h = h; this.app.live(); }
         break;
       }
+      case 'partsize': if (TYPES[d.comp.type].resize(d.comp, d.h, ...toLocal(d.comp, wx, wy))) this.app.live(); break;
       case 'resize': {
         const p = d.pic;
         let w = Math.max(1, wx - d.x0), h = Math.max(1, wy - d.y0);
@@ -728,6 +750,11 @@ class Editor {
     if (e.pointerType === 'touch') {
       const tt = this.touches.get(e.pointerId);
       if (!this.touches.delete(e.pointerId)) return;
+      const poked = this.pokes.get(e.pointerId);
+      if (poked) {
+        this.pokes.delete(e.pointerId); this.dirty = true;
+        TYPES[poked.type].interact(poked, 'up', toLocal(poked, ...this.toWorld(...this.local(e))), { id: e.pointerId }); this.app.live(true); this.app.refreshInspector(true); this.app.commit(); return;
+      }
       if (this.tap) this.tap.ups.push(now);
       const ft = this.fingerTap;
       if (ft && ft.id === e.pointerId) {
@@ -781,7 +808,8 @@ class Editor {
         return;
       case 'poke': {
         const [wx, wy] = this.toWorld(ux, uy);
-        TYPES[d.comp.type].interact(d.comp, 'up', toLocal(d.comp, wx, wy));
+        if (!d.body) TYPES[d.comp.type].interact(d.comp, 'up', toLocal(d.comp, wx, wy), { id: d.id });
+        else if (!tapped || !TYPES[d.comp.type].interact(d.comp, 'click', toLocal(d.comp, wx, wy))) return;
         this.app.live(true); this.app.refreshInspector(true); this.app.commit();
         return;
       }
@@ -859,6 +887,7 @@ class Editor {
       case 'resize':
         this.app.commit();
         return;
+      case 'partsize':
       case 'sheetsize':
         if (d.moved) { this.app.commit(); this.app.refreshInspector(true); }
         return;
@@ -980,11 +1009,11 @@ class Editor {
   updateHover(wx, wy, pen) {
     const h = this.hitAt(wx, wy, pen);
     this.hover = h;
-    let cur = 'default';
+    let cur = 'default', grip = null;
     if (this.tool === 'laser') cur = 'none';                 // the laser's dot is the pointer
     else if (this.placing) cur = 'default';                  // (the part itself follows the pointer)
     else if (this.tool === 'hand') cur = 'grab';
-    else if (this.hitHandle(this.mouse.sx, this.mouse.sy, pen)) cur = 'nwse-resize';
+    else if ((grip = this.hitHandle(this.mouse.sx, this.mouse.sy, pen))) cur = grip.size ? this.gripCursor(grip) : 'nwse-resize';
     else if (this.tool === 'wire' || h?.kind === 'term') cur = 'crosshair';
     else if (h?.kind === 'comp') cur = TYPES[h.comp.type].interactive ? 'pointer' : 'grab';
     else if (h?.kind === 'wire' || h?.kind === 'pic') cur = 'move';
@@ -1221,7 +1250,7 @@ class Editor {
   /* A gesture that changes one thing (a wire's end, a picture's or a sheet's size, a sheet pin):
      that thing is mine while it lasts. False (and the gesture ends) if someone else has it. */
   holdFor(d) {
-    const id = d.kind === 'endpoint' ? d.w.id : d.kind === 'resize' ? d.pic.id : d.kind === 'pin' || d.kind === 'sheetsize' ? d.comp.id : null;
+    const id = d.kind === 'endpoint' ? d.w.id : d.kind === 'resize' ? d.pic.id : d.kind === 'pin' || d.kind === 'sheetsize' || d.kind === 'partsize' ? d.comp.id : null;
     if (!id) return true;
     if (!Live.hold([id])) { this.drag = null; this.app.toast('Someone else is working on that'); return false; }
     d.holding = true;
@@ -1727,6 +1756,11 @@ class Editor {
       this.drawComponent(g, c, el);
     }
 
+    // a single selected part with drag points of its own (a frame)
+    if (live && this.sel.size === 1) {
+      const c = app.circuit.components.find((q) => TYPES[q.type].handles && this.sel.has(q.id)), mv = c && this.moving?.comps.has(c.id);
+      if (c) for (const h of TYPES[c.type].handles(c)) { const [hx, hy] = xf(c, h.x, h.y); ctx.beginPath(); ctx.arc(hx + (mv ? rx : 0), hy + (mv ? ry : 0), 5 / s, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5 / s; ctx.stroke(); }
+    }
     // a single selected sheet block: its resize handle at the bottom right corner
     if (live && this.sel.size === 1) {
       const c = app.circuit.components.find((q) => q.sheet && TYPES[q.type].hasSheet && this.sel.has(q.id));

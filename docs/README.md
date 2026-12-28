@@ -94,6 +94,8 @@ The timer, and the real parts that can be picked by name in a diode's or a trans
 | 1N4148 diode | [1N4148 diode - datasheet](datasheets/1N4148%20diode%20-%20datasheet.pdf) (4 p.) | [vishay.com](https://www.vishay.com/docs/81857/1n4148.pdf) |
 | 1N4007 diode | [1N4007 diode - datasheet](datasheets/1N4007%20diode%20-%20datasheet.pdf) (5 p.) | [vishay.com](https://www.vishay.com/docs/88503/1n4001.pdf) |
 | 1N5819 Schottky diode | [1N5819 Schottky diode - datasheet](datasheets/1N5819%20Schottky%20diode%20-%20datasheet.pdf) (4 p.) | [vishay.com](https://www.vishay.com/docs/88525/1n5817.pdf) |
+| negative regulators (7905 and its kin) | [LM7905 regulator - datasheet](datasheets/LM7905%20regulator%20-%20datasheet.pdf) (Fairchild) | [mouser.com](https://mouser.com/datasheet/2/149/fairchild%20semiconductor_lm7905-549206.pdf) |
+| positive regulators (7805 and its kin) | Fairchild LM7805, its table of electrical characteristics (no PDF fetched yet) | [datasheetq.com](https://datasheetq.com/pdf-html/30076-2013/Fairchild/3page/7805.html) |
 | 2N3904 transistor | [2N3904 transistor - datasheet](datasheets/2N3904%20transistor%20-%20datasheet.pdf) (9 p.) | [onsemi.com](https://www.onsemi.com/pdf/datasheet/2n3903-d.pdf) |
 | 2N3906 transistor | [2N3906 transistor - datasheet](datasheets/2N3906%20transistor%20-%20datasheet.pdf) (9 p.) | [onsemi.com](https://www.onsemi.com/pdf/datasheet/2n3906-d.pdf) |
 | 2N2222 transistor | [2N2222 transistor - datasheet](datasheets/2N2222%20transistor%20-%20datasheet.pdf) (8 p.) | [onsemi.com](https://www.onsemi.com/pdf/datasheet/p2n2222a-d.pdf) |
@@ -175,3 +177,13 @@ The insulation sample's materials (resistivity, polarization index, loss factor,
 the permittivities are worked out again from its capacitances (glass 7.8, polyester 2.9, circuit board 4.8, epoxy 6.7), polyimide and
 the ceramics have usual textbook values. How it behaves in between (a current that falls as 1/t, a loss factor that is the same at every frequency) is the common model of a
 row of RC branches, one for every decade.
+
+## Music
+
+`js/media/evening-loop.mp3`, which the example “Music through effects” plays, was written and synthesized for Circuit Lab by [music/evening_loop.py](music/evening_loop.py):
+no samples, and nobody else's music. The script makes the WAV file; it was packed as an MP3 (mono, 96 kbit/s) with Windows' own encoder.
+
+## Synthesizer parts
+
+The oscillator, the filter, the envelope generator and the gain cell (`js/synth.js`) are no models of real ones. They work the way the chips of analog synthesizers do: 1 V an octave through
+100 kΩ into a node that stays at ground, an envelope whose times voltages set, and a current passed on, 1 dB less for each 33 mV.

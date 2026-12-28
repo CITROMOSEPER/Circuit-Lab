@@ -22,10 +22,11 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   netlists. A schematic keeps its drawing, and its connections are checked against the file's. What Circuit Lab has nothing like is left
   out, and a window lists it.
 - **Over 160 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
-  - *Basics*: resistor, potentiometer, capacitor, inductor, transformers, lamp, ground.
+  - *Basics*: resistor, potentiometer (single and dual), capacitor, inductor, transformers, lamp, ground.
+  - *Synthesizer*: keyboard (1 V an octave, with a sequencer), oscillator (VCO), filter (VCF), envelope generator, gain cell (VCA), knobs for a front panel: what analog synthesizers are built from.
   - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
     controlled sources, and a sound file that plays into the circuit. *Switches*: switch, push buttons, changeover, relay.
-  - *Semiconductors*: diode, Zener, LED, NPN/PNP, N/P-MOSFET, N/P-JFET, op-amp, optocoupler, vactrol.
+  - *Semiconductors*: diode, Zener, LED, NPN/PNP, N/P-MOSFET, N/P-JFET, op-amp, voltage regulators (7805 and 7905, 5 to 24 V), optocoupler, vactrol.
   - *Outputs*: RGB LED, 7-segment display, LED matrix, buzzers, a speaker you can hear, DC motor.
   - *Insulation sample*: a real insulator between electrodes, with its volume and surface resistance, its slow charging, and its permittivity and losses.
   - *Boards*: Arduino Uno, Nano and Mega, Raspberry Pi Pico, ESP32, FPGA. *Modules and sensors*: see below.
@@ -122,7 +123,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   real and reactive power.
 - **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
   light, temperature, soil moisture, accelerometer, Bluetooth module, and a Wi-Fi module (ESP-01 with AT commands) that puts an Arduino on the app's network. What a sensor senses is set in the side panel.
-- **Examples**: 158 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
+- **Examples**: 160 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).
