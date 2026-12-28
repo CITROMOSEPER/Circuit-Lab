@@ -2865,7 +2865,7 @@ class App {
     if (ex.analysis) {
       const { mode, f, ...set } = ex.analysis, id = (n) => this.root.components.find((c) => c.name === n)?.id;
       for (const k of ['stepId', 'dcSrc']) if (set[k]) set[k] = id(set[k]);
-      Object.assign(this.analysisCfg(), { mark: null, phPick: null, phChain: false }, JSON.parse(JSON.stringify(set))); if (f) this.phasorF = f;
+      Object.assign(this.analysisCfg(), { mark: null, phPick: null, phChain: false, bodeLines: false }, JSON.parse(JSON.stringify(set))); if (f) this.phasorF = f;
       this.setAnalysis(mode); this.exampleMode = mode !== 'tran';
       const pn = Instruments.panels.get('__analysis'); if (pn && !ON_BOARD(mode) && mode !== 'tran') { pn.build(); pn.run(); }
     } else if (this.exampleMode) this.setAnalysis('tran');

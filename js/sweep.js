@@ -53,7 +53,7 @@ const Sweep = {
       return r.ok ? { xs: [0], ys: probes.map((p) => [Analysis.read(sim, p)]) } : { error: r.error };
     }
     if (of === 'dc') { const r = Analysis.dc(app, { src: cfg.dcSrc, start: cfg.dcStart, stop: cfg.dcStop, n: Math.min(num(cfg.dcN, 101), 201) }); return r.error ? r : { xs: r.xs, ys: r.series.map((s) => s.y), src: r.src }; }
-    if (of === 'ac') { const r = Analysis.ac(app, { f0: cfg.acF0, f1: cfg.acF1, ppd: cfg.acPpd }); return r.error ? r : { xs: r.freqs, ys: r.series.map((s) => s.mag), y2: r.series.map((s) => s.ph) }; }
+    if (of === 'ac') { const r = Analysis.ac(app, { f0: cfg.acF0, f1: cfg.acF1, ppd: cfg.acPpd, most: 400 }); return r.error ? r : { rough: r.rough, xs: r.freqs, ys: r.series.map((s) => s.mag), y2: r.series.map((s) => s.ph) }; }
     const s = app.root.settings, T = this.time(app, cfg), sim = new Simulator(), M = 400;
     sim.dt = Math.max(Math.min(s.dt, T / M), T / 20000); sim.trap = app.sim.trap; sim.adaptive = app.sim.adaptive;
     sim.setNetlist(buildNetlist(app.root));
@@ -92,6 +92,17 @@ const Sweep = {
     const mean = a.reduce((s, x) => s + x, 0) / n;
     return { n, mean, sd: Math.sqrt(a.reduce((s, x) => s + (x - mean) ** 2, 0) / Math.max(1, n - 1)), min: Math.min(...a), max: Math.max(...a) };
   },
+  /* The curves of an AC sweep have points of their own each, closer together where each one bends. What they are read at, all of them: */
+  axis(r) { return r.axis ||= r.of === 'ac' && r.mode === 'step' ? [...new Set(r.runs.flatMap((q) => q.xs))].sort((a, b) => a - b) : r.runs[0].xs; },
+  /** The value of a curve at the frequency f, between its points. */
+  between(xs, y, f) {
+    let a = 0, b = xs.length - 1;
+    if (f <= xs[0]) return y[0]; if (f >= xs[b]) return y[b];
+    while (b - a > 1) { const m = (a + b) >> 1; if (xs[m] <= f) a = m; else b = m; }
+    return xs[a] === f ? y[a] : y[a] + ((y[b] - y[a]) * Math.log(f / xs[a])) / Math.log(xs[b] / xs[a]);
+  },
+  /** The value of the run q's curve y at the i-th point of the axis. */
+  look(r, q, y, i) { return r.of === 'ac' ? this.between(q.xs, y, this.axis(r)[i]) : y[i]; },
   /* A figure taken from a curve. */
   FIGURES: [
     { v: 'at', label: 'Value at the mark' }, { v: 'max', label: 'Highest value' }, { v: 'min', label: 'Lowest value' }, { v: 'mean', label: 'Mean', of: ['tran', 'dc'] }, { v: 'f3', label: '−3 dB frequency', of: ['ac'] },
@@ -186,6 +197,8 @@ const SweepPanel = {
     if (!done || pn.job !== job) return undefined;
     if (done.error) return fail(done.error);
     const bad = done.filter((r) => r.error).length, good = done.filter((r) => !r.error);
+    // (a phase is the same a whole turn further: every circuit's begins where the first one's does)
+    if (of === 'ac') for (const q of good) q.y2.forEach((y, k) => { const at = (a) => a.find(Number.isFinite), d = 360 * Math.round((at(y) - at(good[0].y2[k])) / 360); if (d) q.y2[k] = y.map((v) => v - d); });
     pn.result = { mode, of, probes, runs: good, bad, step, src: good[0].src, ms: performance.now() - t0 };
     pn.showResult();
     return undefined;
@@ -203,13 +216,14 @@ const SweepPanel = {
       pn.cv = pn.screen(out, r.of === 'ac' ? 440 : 360); pn.hoverAt = null; pn.bg = null;
       pn.cv.addEventListener('pointermove', (e) => { const b = pn.cv.getBoundingClientRect(); pn.hoverAt = (e.clientX - b.left) / b.width; pn.plotDirty = true; });
       pn.cv.addEventListener('pointerleave', () => { pn.hoverAt = null; pn.plotDirty = true; });
-      if (r.mode === 'mc') pn.cv.addEventListener('click', (e) => { const b = pn.cv.getBoundingClientRect(), i = this.indexAt(r, (e.clientX - b.left - 52) / (b.width - this.right(r))); cfg.mark = i / Math.max(1, r.runs[0].xs.length - 1); cfg.mcFig = 'at'; pn.app.saveSettings(); this.statistics(pn); pn.plotDirty = true; });
+      if (r.mode === 'mc') pn.cv.addEventListener('click', (e) => { const b = pn.cv.getBoundingClientRect(), q = (e.clientX - b.left - 52) / (b.width - this.right(r)); cfg.mark = r.of === 'ac' ? clamp(q, 0, 1) : this.indexAt(r, q) / Math.max(1, r.runs[0].xs.length - 1); cfg.mcFig = 'at'; pn.app.saveSettings(); this.statistics(pn); pn.plotDirty = true; });
       const keys = document.createElement('div'); keys.className = 'imeas';
       const key = (color, text, own) => { const s = document.createElement('span'), i = document.createElement('i'), t = document.createElement('em'); i.style.background = color; t.textContent = text; if (own) t.dataset.l10n = 'off'; s.append(i, t); keys.appendChild(s); };
       if (r.mode === 'step' && !line) { if (r.probes.length > 1) for (const p of r.probes) key(p.color, p.label, true); r.runs.forEach((q, i) => key(this.colour(r, 0, i), q.label, true)); } else for (const p of r.probes) key(p.color, p.label, true);
       out.appendChild(keys);
     }
     if (r.mode === 'step') pn.note(out, `${r.step.part} — ${r.step.label}`);
+    if (r.runs.some((q) => q.rough)) pn.note(out, ROUGH);
     if (r.bad) pn.note(out, `${r.bad} of the circuits couldn’t be worked out: they are left out.`);
     if (r.mode === 'mc') { pn.stat = document.createElement('div'); out.appendChild(pn.stat); this.statistics(pn); }
     pn.plotDirty = true;
@@ -217,7 +231,7 @@ const SweepPanel = {
   right: (r) => (r.of === 'ac' || (r.mode === 'step' && r.of === 'op' && !r.probes.some((p) => p.kind === 'i')) ? 70 : 104),
   /** Which point of the curves is at a share of the plot's width. */
   indexAt(r, q) {
-    const xs = r.mode === 'step' && r.of === 'op' ? r.runs.map((s) => s.value) : r.runs[0].xs, log = r.of === 'ac' || (r.mode === 'step' && r.of === 'op' && r.step?.log), L = (v) => (log ? Math.log10(v) : v), x = L(xs[0]) + clamp(q, 0, 1) * (L(xs[xs.length - 1]) - L(xs[0]));
+    const xs = r.mode === 'step' && r.of === 'op' ? r.runs.map((s) => s.value) : Sweep.axis(r), log = r.of === 'ac' || (r.mode === 'step' && r.of === 'op' && r.step?.log), L = (v) => (log ? Math.log10(v) : v), x = L(xs[0]) + clamp(q, 0, 1) * (L(xs[xs.length - 1]) - L(xs[0]));
     let best = 0; for (let i = 1; i < xs.length; i++) if (Math.abs(L(xs[i]) - x) < Math.abs(L(xs[best]) - x)) best = i;
     return best;
   },
@@ -230,27 +244,30 @@ const SweepPanel = {
     const r = pn.result;
     if (!pn.cv || !r.runs) return;
     const f = pn.fit(pn.cv); if (!f) return;
-    const { ctx, W, H } = f, line = r.mode === 'step' && r.of === 'op', ink = pn.css('--ink-2'), ac = r.of === 'ac', xs = line ? r.runs.map((q) => q.value) : r.runs[0].xs, log = ac || !!r.step?.log && line;
+    const { ctx, W, H } = f, line = r.mode === 'step' && r.of === 'op', ink = pn.css('--ink-2'), ac = r.of === 'ac', xs = line ? r.runs.map((q) => q.value) : Sweep.axis(r), log = ac || !!r.step?.log && line;
     const plots = ac ? [{ x: 52, y: 8, w: W - 70, h: (H - 46) * 0.55 }, { x: 52, y: 26 + (H - 46) * 0.55, w: W - 70, h: (H - 46) * 0.45 }] : [{ x: 52, y: 8, w: W - this.right(r), h: H - 30 }];
     // All the curves take a while: they are drawn once, and what follows the pointer over them.
     const sig = `${W}x${H}:${pn.css('--scope-grid')}`;
     if (!pn.bg || pn.bgOf !== r || pn.bgSig !== sig) {
       ctx.font = `500 10.5px ${FONT}`;
-      const list = (kind, key) => (line ? r.probes.map((p, k) => ({ p, color: p.color, y: r.runs.map((q) => q.ys[k][0]) })) : r.mode === 'mc' ? r.probes.flatMap((p, k) => { const [a, b, c] = hexToRgb(p.color); return [...r.runs.slice(1).map((q) => ({ p, color: `rgba(${a}, ${b}, ${c}, ${clamp(12 / r.runs.length, 0.06, 0.5)})`, y: q[key][k] })), { p, color: p.color, y: r.runs[0][key][k] }]; }) : r.probes.flatMap((p, k) => r.runs.map((q, i) => ({ p, color: this.colour(r, k, i), y: q[key][k] })))).filter((s) => s.p.kind === kind);
+      const list = (kind, key) => (line ? r.probes.map((p, k) => ({ p, color: p.color, y: r.runs.map((q) => q.ys[k][0]) })) : r.mode === 'mc' ? r.probes.flatMap((p, k) => { const [a, b, c] = hexToRgb(p.color); return [...r.runs.slice(1).map((q) => ({ p, color: `rgba(${a}, ${b}, ${c}, ${clamp(12 / r.runs.length, 0.06, 0.5)})`, x: q.xs, y: q[key][k] })), { p, color: p.color, x: r.runs[0].xs, y: r.runs[0][key][k] }]; }) : r.probes.flatMap((p, k) => r.runs.map((q, i) => ({ p, color: this.colour(r, k, i), x: q.xs, y: q[key][k] })))).filter((s) => s.p.kind === kind);
       const base = { xs, log, grid: pn.css('--scope-grid'), ink };
       if (ac) { plotXY(ctx, plots[0], { ...base, xUnit: 'Hz', left: list('v', 'ys'), leftUnit: 'dB', noXLabels: true, dbAxis: true }); plotXY(ctx, plots[1], { ...base, xUnit: 'Hz', left: list('v', 'y2'), leftUnit: '°', phaseAxis: true }); }
       else plotXY(ctx, plots[0], { ...base, xUnit: line ? r.step.unit : r.of === 'dc' ? r.src.unit : 's', left: list('v', 'ys'), leftUnit: this.unit(pn, r.probes.find((p) => p.kind === 'v')), right: list('i', 'ys'), rightUnit: 'A' });
       pn.bg = document.createElement('canvas'); pn.bg.width = pn.cv.width; pn.bg.height = pn.cv.height; pn.bg.getContext('2d').drawImage(pn.cv, 0, 0); pn.bgOf = r; pn.bgSig = sig;
     } else { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(pn.bg, 0, 0); ctx.restore(); }
-    const L = (v) => (log ? Math.log10(v) : v), R = plots[0], X = (i) => R.x + ((L(xs[i]) - L(xs[0])) / (L(xs[xs.length - 1]) - L(xs[0]) || 1)) * R.w, bar = (i, dash) => { ctx.save(); ctx.strokeStyle = ink; ctx.globalAlpha = dash ? 0.9 : 0.5; ctx.setLineDash(dash ? [4, 3] : []); ctx.beginPath(); ctx.moveTo(X(i), R.y); ctx.lineTo(X(i), R.y + R.h); ctx.stroke(); ctx.restore(); };
+    const L = (v) => (log ? Math.log10(v) : v), R = plots[0], X = (i) => R.x + ((L(xs[i]) - L(xs[0])) / (L(xs[xs.length - 1]) - L(xs[0]) || 1)) * R.w, bar = (i, dash) => { ctx.save(); ctx.strokeStyle = ink; ctx.globalAlpha = dash ? 0.9 : 0.5; ctx.setLineDash(dash ? [4, 3] : []); for (const q of plots) { ctx.beginPath(); ctx.moveTo(X(i), q.y); ctx.lineTo(X(i), q.y + q.h); ctx.stroke(); } ctx.restore(); };
     if (r.mode === 'mc' && (pn.cfg.mcFig || 'at') === 'at') bar(this.mark(pn), true);
     if (pn.hoverAt === null) return;
-    const i = this.indexAt(r, (pn.hoverAt * W - R.x) / R.w), xu = ac ? 'Hz' : line ? r.step.unit : r.of === 'dc' ? r.src.unit : 's', val = (p, v) => (ac ? `${v.toFixed(2)} dB` : this.said(v, this.unit(pn, p))), lines = [[fmtSI(xs[i], xu, 4), pn.css('--tip-ink')]];
+    const i = this.indexAt(r, (pn.hoverAt * W - R.x) / R.w), xu = ac ? 'Hz' : line ? r.step.unit : r.of === 'dc' ? r.src.unit : 's', val = (p, v) => (ac ? `${v.toFixed(2)} dB` : this.said(v, this.unit(pn, p))), deg = (v) => `${v.toFixed(1)}°`, lines = [[fmtSI(xs[i], xu, 4), pn.css('--tip-ink')]];
     bar(i, false);
     r.probes.forEach((p, k) => {
       if (line) lines.push([`${p.label}: ${val(p, r.runs[i].ys[k][0])}`, p.color]);
-      else if (r.mode === 'mc') { const s = Sweep.stats(r.runs.slice(1).map((q) => q.ys[k][i])); if (s) lines.push([`${p.label}: ${val(p, r.runs[0].ys[k][i])}  (${val(p, s.min)} … ${val(p, s.max)})`, p.color]); }
-      else r.runs.slice(0, 24).forEach((q, j) => lines.push([`${r.probes.length > 1 ? p.label + ', ' : ''}${q.label}: ${val(p, q.ys[k][i])}`, this.colour(r, k, j)]));
+      else if (r.mode === 'mc') {
+        const of = (key, say) => { const s = Sweep.stats(r.runs.slice(1).map((q) => Sweep.look(r, q, q[key][k], i))); return s && `${say(Sweep.look(r, r.runs[0], r.runs[0][key][k], i))}  (${say(s.min)} … ${say(s.max)})`; }, a = of('ys', (v) => val(p, v)), b = ac && of('y2', deg);
+        if (a) lines.push([`${p.label}: ${a}`, p.color]); if (a && b) lines.push([`${p.label}: ${b}`, p.color]);
+      }
+      else r.runs.slice(0, 24).forEach((q, j) => lines.push([`${r.probes.length > 1 ? p.label + ', ' : ''}${q.label}: ${val(p, Sweep.look(r, q, q.ys[k], i))}${ac ? `, ${deg(Sweep.look(r, q, q.y2[k], i))}` : ''}`, this.colour(r, k, j)]));
     });
     const most = Math.floor((H - 24) / 15), cut = lines.length > most ? [...lines.slice(0, most - 1), ['…', ink]] : lines;
     ctx.font = `500 11px ${FONT}`;
@@ -262,7 +279,7 @@ const SweepPanel = {
   unit: (pn, p) => (!p ? 'V' : p.kind !== 'v' ? 'A' : pn.app.scope.isSignal(p) ? '' : 'V'),
   said: (v, unit) => (unit === '' ? fmtNum(v, 4) : fmtSI(v, unit, 4)),
   /** The point the figure is taken at: the last, until one is chosen (of an AC sweep, the middle). */
-  mark(pn) { const n = pn.result.runs[0].xs.length - 1, m = pn.cfg.mark; return Math.round(n * (m == null ? (pn.result.of === 'ac' ? 0.5 : 1) : clamp(+m || 0, 0, 1))); },
+  mark(pn) { const r = pn.result, m = pn.cfg.mark; return r.of === 'ac' ? this.indexAt(r, m == null ? 0.5 : +m || 0) : Math.round((r.runs[0].xs.length - 1) * (m == null ? 1 : clamp(+m || 0, 0, 1))); },
   /** How a figure of the circuits spreads: a histogram, its numbers, and how many are within limits. */
   statistics(pn) {
     const r = pn.result, cfg = pn.cfg, host = pn.stat, op = r.of === 'op', one = r.probes.length === 1;
@@ -270,7 +287,7 @@ const SweepPanel = {
     const g = pn.group(host, 'Spread'), k = Math.max(0, r.probes.findIndex((p) => p.id + p.kind === cfg.mcProbe)), p = r.probes[k], figs = Sweep.FIGURES.filter((f) => !f.of || f.of.includes(r.of)), fig = op ? 'at' : figs.some((f) => f.v === cfg.mcFig) ? cfg.mcFig : 'at';
     if (!one) pn.row(g, 'Probe', pn.dd(r.probes.map((q) => ({ v: q.id + q.kind, label: q.label })), p.id + p.kind, (v) => { cfg.mcProbe = v; pn.app.saveSettings(); this.statistics(pn); }));
     if (!op) pn.row(g, 'Of each curve', pn.dd(figs, fig, (v) => { cfg.mcFig = v; pn.app.saveSettings(); this.statistics(pn); pn.plotDirty = true; }));
-    const at = this.mark(pn), xs = r.runs[0].xs, unit = fig === 'f3' ? 'Hz' : r.of === 'ac' ? 'dB' : this.unit(pn, p), show = (v) => (unit === 'dB' ? `${v.toFixed(3)} dB` : this.said(v, unit)), all = r.runs.map((q) => Sweep.figure(fig, q.xs, q.ys[k], at)), v = all.slice(1), s = Sweep.stats(v), val = (t) => Object.assign(document.createElement('b'), { className: 'an-val', textContent: t });
+    const at = this.mark(pn), xs = r.runs[0].xs, unit = fig === 'f3' ? 'Hz' : r.of === 'ac' ? 'dB' : this.unit(pn, p), show = (v) => (unit === 'dB' ? `${v.toFixed(3)} dB` : this.said(v, unit)), all = r.runs.map((q) => (fig === 'at' ? Sweep.look(r, q, q.ys[k], at) : Sweep.figure(fig, q.xs, q.ys[k]))), v = all.slice(1), s = Sweep.stats(v), val = (t) => Object.assign(document.createElement('b'), { className: 'an-val', textContent: t });
     if (!op && fig === 'at') pn.row(g, 'The mark is at', val(fmtSI(xs[at], r.of === 'ac' ? 'Hz' : r.of === 'dc' ? r.src.unit : 's', 4)));
     if (!s) { pn.note(g, 'No curve has this figure.'); return; }
     const cv = pn.screen(g, 170); cv.classList.add('an-hist');
@@ -295,7 +312,7 @@ const SweepPanel = {
   csv(r) {
     if (!r.runs) return null;
     if (r.of === 'op') return [[r.mode === 'step' ? `${r.step.part} ${r.step.label}` : 'Circuit', ...r.probes.map((p) => p.label)], ...r.runs.map((q) => [r.mode === 'step' ? q.value : q.label, ...q.ys.map((y) => y[0])])];
-    const head = r.of === 'ac' ? 'Frequency (Hz)' : r.of === 'dc' ? r.src.label : 'Time (s)', cols = r.runs.flatMap((q) => r.probes.flatMap((p, k) => (r.of === 'ac' ? [[`${p.label} (dB) ${q.label}`, q.ys[k]], [`${p.label} (°) ${q.label}`, q.y2[k]]] : [[`${p.label} ${q.label}`, q.ys[k]]])));
-    return [[head, ...cols.map((c) => c[0])], ...r.runs[0].xs.map((x, i) => [x, ...cols.map((c) => c[1][i])])];
+    const head = r.of === 'ac' ? 'Frequency (Hz)' : r.of === 'dc' ? r.src.label : 'Time (s)', xs = Sweep.axis(r), all = (q, y) => xs.map((_, i) => Sweep.look(r, q, y, i)), cols = r.runs.flatMap((q) => r.probes.flatMap((p, k) => (r.of === 'ac' ? [[`${p.label} (dB) ${q.label}`, all(q, q.ys[k])], [`${p.label} (°) ${q.label}`, all(q, q.y2[k])]] : [[`${p.label} ${q.label}`, q.ys[k]]])));
+    return [[head, ...cols.map((c) => c[0])], ...xs.map((x, i) => [x, ...cols.map((c) => c[1][i])])];
   },
 };

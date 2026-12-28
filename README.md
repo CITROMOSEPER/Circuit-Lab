@@ -64,7 +64,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   puts a corner down too (Settings). With a finger, a drag on the board selects (two fingers move it), a long
   press opens the menu (or stops putting parts down), and a tap with another finger resting toggles selection.
 - **Analyses** (the play button's menu): time domain, DC operating point and AC phasors (voltages, currents and
-  their arrows on the circuit itself, and for phasors each part's complex impedance), DC sweep and AC sweep (Bode plot, small-signal around the operating
+  their arrows on the circuit itself, and for phasors each part's complex impedance), DC sweep and AC sweep (Bode plot, also in straight lines as drawn by hand, small-signal around the operating
   point), plotting the oscilloscope's probes, which can be wires too. **Parameter sweep**: any of them again for each value of a
   part, as a family of curves. **Monte Carlo**: again for many circuits whose parts are as far off as their tolerances let them be, with
   a histogram, the average and spread, and how many are within your limits.
@@ -122,7 +122,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   real and reactive power.
 - **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
   light, temperature, soil moisture, accelerometer, Bluetooth module, and a Wi-Fi module (ESP-01 with AT commands) that puts an Arduino on the app's network. What a sensor senses is set in the side panel.
-- **Examples**: 157 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
+- **Examples**: 158 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).

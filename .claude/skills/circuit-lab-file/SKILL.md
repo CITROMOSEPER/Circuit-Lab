@@ -14,7 +14,7 @@ schematic, compiles the programs, simulates the circuit, and gives the file, pic
 
 1. Work out what the user wants, and design the circuit: real values, current-limiting resistors, pull-ups, decoupling where it
    matters. Ask only if the answer changes the circuit; otherwise choose and say what you chose.
-2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 157 working circuits to
+2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 158 working circuits to
    start from; `references/plc.md` PLC programs; `references/blocks.md` the boards' blocks. Search these files rather than reading them whole.
 3. Write the recipe (`recipe.json`) in a working folder, with the programs as files beside it.
 4. `python <this skill>/scripts/make.py recipe.json -o "<where the user wants it>/Name.crctlb"`
@@ -102,6 +102,8 @@ be written `"10k"`. `of`: the nets or parts to look at (`"OUT"`, `"R1 i"`).
 
 - `op`: voltages and currents at rest. `ac`: gain and phase (a Bode plot), the −3 dB frequencies, and the values `at` some; every `ac` source counts as 1 V. `dc`: what
   comes of a source going from one value to another.
+- `"lines": true` in `ac`, or in `loop` with `bode`, draws the Bode plot in straight lines as by hand, over the real curve, and lists the corners with how far the curve is
+  off there (3 dB at a single pole). In the app it is the switch **Straight-line approximation**.
 - `phasor`: amplitude (peak) and angle of everything at one frequency, impedances, real and reactive power. `diagram` chooses the arrows (the report lists what
   there is), `"chain": true` puts the voltages tip to tail.
 - `loop`: for feedback, of signal blocks or op-amps. `after` is the block whose output the loop is cut at (best the controller), `step` the source that jumps,

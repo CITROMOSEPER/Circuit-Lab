@@ -7,7 +7,7 @@ const EXAMPLE_ORDER = {
   'Op-amps': ['Inverting amplifier', 'Integrator', 'Schmitt trigger', 'Gain and bandwidth', 'Slew rate'],
   Oscillators: ['555 oscillator', 'Astable multivibrator', 'Relaxation oscillator', 'Wien bridge oscillator'],
   Filters: ['Sallen–Key low-pass', 'Twin-T notch'],
-  'Simulation types': ['Two tones beating', 'Bias point', 'Phasors of a series circuit', 'Zener curve', 'Band-pass curve', 'Damping, step by step', 'Two hundred filters'],
+  'Simulation types': ['Two tones beating', 'Bias point', 'Phasors of a series circuit', 'Zener curve', 'Band-pass curve', 'Damping, step by step', 'Two hundred filters', 'Margins of a loop'],
   'Lab exercises: insulators': ['Insulation resistance', 'Surface resistance', 'Permittivity and loss factor', 'Ceramic capacitors by frequency'],
   Logic: ['Half adder', 'Full adder', 'SR latch from NAND gates', 'Counter with display', 'Delay timers', 'Staircase light'],
   Arduino: ['Blink', 'Button and LED', 'Dimmer', 'Servo and knob', 'Rainbow', 'Distance meter', 'Motion alarm', 'Weather station', 'Wi-Fi thermometer'],
@@ -53,6 +53,11 @@ const EXAMPLE_ORDER = {
     const b = builder(), q = loop(b, ['sigstep', { t: 0.2 }], ['siggain', { k: 3 }], [['sigtf', { num: '1', den: '1, 3, 3, 1' }]]); note(b, 0, -5, 'Gain margin: 8 / 3, or 8.5 dB. At a gain of 8 it swings for ever, above that it grows.');
     return b.done({ ...SLOW }, { timeDiv: 1, traces: [{ id: q.P[0], kind: 'v' }] });
   }, { analysis: { mode: 'ctl', ctlView: 'bode' } });
+  add('Simulation types', 'Margins of a loop', 'Loop analysis: the Bode plot of a loop with three lags, in straight lines as drawn by hand, and how far it is from swinging', () => {
+    const b = builder(), q = loop(b, ['sigstep', { t: 0.2 }], ['siggain', { k: 20 }], [['siglag', { k: 1, T: 1 }], ['siglag', { k: 1, T: 0.1 }], ['siglag', { k: 1, T: 0.01 }]]);
+    note(b, 0, -6, 'The gain is 20 (26 dB) up to 1 rad/s. There, at 10 and at 100 rad/s the line bends by 20 dB a decade, where the real curve is 3 dB lower.\nIt can take 15.7 dB more gain: at a gain of 122 it swings for ever.');
+    return b.done({ ...SLOW }, { timeDiv: 0.5, traces: [{ id: q.S, kind: 'v' }, { id: q.P[2], kind: 'v' }] });
+  }, { analysis: { mode: 'ctl', ctlView: 'bode', bodeLines: true } });
   add(G, 'Root locus', 'Where the poles go as the gain grows: at first quicker, then swinging, in the end unstable', () => {
     const b = builder(); loop(b, ['sigstep', {}], ['siggain', { k: 2 }], [['sigtf', { num: '1, 3', den: '1, 7, 14, 8, 0' }]]); return b.done({ ...SLOW });
   }, { analysis: { mode: 'ctl', ctlView: 'loc' } });

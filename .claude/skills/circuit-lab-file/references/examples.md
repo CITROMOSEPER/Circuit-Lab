@@ -399,6 +399,19 @@ C1 capacitor 1=N2 2=GND c=100n
 ```
 settings: dt 0.000005, rate 0.003
 
+### Margins of a loop (Simulation types)
+Loop analysis: the Bode plot of a loop with three lags, in straight lines as drawn by hand, and how far it is from swinging
+```
+S1 sigstep Out=N1 t=200m
+A1 sigsum In1=N1 In2=N2 Out=N3
+G1 siggain In=N3 Out=N4 k=20
+P1 siglag In=N4 Out=N5 T=1
+P2 siglag In=N5 Out=N6 T=100m
+P3 siglag In=N6 Out=N2 T=10m
+Y1 sigmeter In=N2
+```
+settings: dt 0.001, rate 1
+
 ### Insulation resistance (Lab exercises: insulators)
 500 V on glass and on polyester for ten minutes. Read the currents after 1 and 10 minutes: their ratio is the polarization index.
 ```

@@ -537,7 +537,7 @@ def('encmotor', {
     const h = S.dt, tr = S.trap && !st.fresh, d = (a, b, da) => (tr ? (2 * (a - b)) / h - da : (a - b) / h); Object.assign(st, { di: d(i, st.i, st.di), dw: d(w, st.w, st.dw), i, w, th, fresh: false });
   },
   watch: () => [(el, S) => S.I(el.vrow), (el, S) => (el.n[3] > 0 ? S.V(el.n[3]) : S.I(el.vrow + 1))],
-  measure: (el) => ({ v: el.st?.w || 0, i: el.ti?.[0] || 0 }), readout(el, S) { const m = this.measure(el, S), w = m.v; return [['Voltage', fmtSI(S.V(el.n[0]) - S.V(el.n[1]), 'V')], ['Current', fmtSI(m.i, 'A')], ['Speed', `${fmtNum(w)} rad/s`], ['Speed', `${Math.round((w * 30) / Math.PI)} rpm`], ['Angle', `${fmtNum(el.st?.th || 0)} rad`], ['Torque', fmtSI(+el.c.props.k * m.i, 'N·m')]]; },
+  measure: (el, S) => ({ v: (S.I ? (el.n[3] > 0 ? S.V(el.n[3]) : S.I(el.vrow + 1)) : el.st?.w) || 0, i: el.ti?.[0] || 0 }), readout(el, S) { const m = this.measure(el, S), w = m.v; return [['Voltage', fmtSI(S.V(el.n[0]) - S.V(el.n[1]), 'V')], ['Current', fmtSI(m.i, 'A')], ['Speed', `${fmtNum(w)} rad/s`], ['Speed', `${Math.round((w * 30) / Math.PI)} rpm`], ['Angle', `${fmtNum(el.st?.th || 0)} rad`], ['Torque', fmtSI(+el.c.props.k * m.i, 'N·m')]]; },
 });
 def('sigmeter', {
   ...mixed, name: 'Signal Display', prefix: 'Y', desc: 'Shows a signal’s number.', terms: [[-3, 0]], termNames: ['In'], box: [-3, -1, 2.6, 1], labelOff: [0, -1.45], props: [{ key: 'unit', label: 'Unit', type: 'text', def: '' }], sig: () => sigSet([0]), sigOut: () => sigSet([]), scopes: ['v'],

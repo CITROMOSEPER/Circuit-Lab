@@ -20,7 +20,8 @@
 // simulation is never disturbed. The AC sweep linearises the circuit once at its operating point
 // (Newton's Jacobian: every part as it stamps itself, reactive parts left out), then adds the
 // capacitors' jωC and the inductors' and transformers' 1/(jω)·L⁻¹ (their acStamp) at each frequency,
-// and solves the complex system as a real one of twice the size.
+// and solves the complex system as a real one of twice the size. The points a decade are the least there are: more are
+// put in wherever the curves bend (refine), so that a sharp resonance shows its whole height, and its −3 dB points are right.
 
 const ANALYSES = [
   { v: 'tran', label: 'Time domain', sub: 'Transient: the circuit running in time' },
@@ -38,6 +39,7 @@ const ANALYSIS_ICONS = {
 ANALYSIS_ICONS.phasor = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 12l5-5M13.6 6.8H17v3.4M12 12H7.5"/></svg>';
 const ANALOG = new Set(['Basics', 'Sources', 'Switches', 'Semiconductors', 'Outputs', 'Mixed-signal', 'Three-phase']);      // (parts whose currents are shown)
 const ON_BOARD = (mode) => mode === 'op' || mode === 'phasor';      // (its results are shown on the circuit)
+const ROUGH = 'In places the curves change faster than the sweep could follow: sweep a narrower range for exact values there.';
 const SWEEP_KEYS = { dc: 'v', rail: 'v', isrc: 'i', ac: 'offset', iac: 'offset' };
 const IS_CURRENT = (e) => e.type === 'isrc' || e.type === 'iac';
 
@@ -127,7 +129,7 @@ const Analysis = {
     const S = sim.S, n = sim.size, A = sim.A, b = sim.b, net = sim.net;
     const stampAll = (acx, only = null) => {
       A.fill(0); b.fill(0);
-      if (!only) for (let i = 0; i < sim.nodeRows; i++) A[i * n + i] = GMIN;
+      if (!only) for (let i = 0; i < sim.nodeRows; i++) A[i * n + i] = sim.leak[i];
       S.mode = 'ac'; S.acx = acx; S.iter = 1; S.x = sim.x; S.limited = false;
       for (const el of only ? [only] : net.elements) el.def.stamp?.(el, S);
       return Float64Array.from(b);
@@ -151,13 +153,24 @@ const Analysis = {
   /** Solve (A0 + jωC − j/ω·L)·x = er + j·ei, as a real system of twice the size: [real parts…, imaginary…], or null. */
   solveAt(n, A0, Cm, Lm, w, er, ei, X = []) {
     const N2 = 2 * n, M2 = new Float64Array(N2 * N2), rhs = new Float64Array(N2);
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      const ar = A0[i * n + j], ai = w * Cm[i * n + j] - Lm[i * n + j] / w;
-      M2[i * N2 + j] = ar; M2[i * N2 + j + n] = -ai; M2[(i + n) * N2 + j] = ai; M2[(i + n) * N2 + j + n] = ar;
-    }
-    for (const [i, j, re, im] of X) { M2[i * N2 + j] += re; M2[i * N2 + j + n] -= im; M2[(i + n) * N2 + j] += im; M2[(i + n) * N2 + j + n] += re; }
-    for (let i = 0; i < n; i++) { rhs[i] = er[i]; rhs[i + n] = ei[i]; }
-    return solve(M2, rhs, N2) ? rhs : null;
+    const fill = () => {
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        const ar = A0[i * n + j], ai = w * Cm[i * n + j] - Lm[i * n + j] / w;
+        M2[i * N2 + j] = ar; M2[i * N2 + j + n] = -ai; M2[(i + n) * N2 + j] = ai; M2[(i + n) * N2 + j + n] = ar;
+      }
+      for (const [i, j, re, im] of X) { M2[i * N2 + j] += re; M2[i * N2 + j + n] -= im; M2[(i + n) * N2 + j] += im; M2[(i + n) * N2 + j + n] += re; }
+      for (let i = 0; i < n; i++) { rhs[i] = er[i]; rhs[i + n] = ei[i]; }
+    };
+    fill();
+    if (solve(M2, rhs, N2)) return rhs;
+    // (where only its numbers are too small, as in a crystal at its resonance: with each unknown in a unit of its own)
+    M2.fill(0); fill();
+    const s = new Float64Array(N2);
+    for (let i = 0; i < n; i++) { let m = 0; for (let j = 0; j < N2; j++) m = Math.max(m, Math.abs(M2[i * N2 + j])); s[i] = s[i + n] = m > 0 ? 1 / Math.sqrt(m) : 1; }
+    for (let i = 0; i < N2; i++) { rhs[i] *= s[i]; for (let j = 0; j < N2; j++) M2[i * N2 + j] *= s[i] * s[j]; }
+    if (!solve(M2, rhs, N2)) return null;
+    for (let i = 0; i < N2; i++) rhs[i] *= s[i];
+    return rhs;
   },
 
   /* ---------- results shown on the circuit ----------
@@ -236,34 +249,112 @@ const Analysis = {
     sim.S.mode = 'dc'; sim.S.acx = 0;
     const f0 = Math.max(1e-3, num(cfg.f0, 10)), f1 = Math.max(f0 * 1.001, num(cfg.f1, 1e6)), ppd = clamp(Math.round(num(cfg.ppd, 20)), 2, 200);
     const N = Math.min(4000, Math.max(2, Math.round(Math.log10(f1 / f0) * ppd) + 1));
-    const freqs = [], mags = probes.map(() => []), phs = probes.map(() => []);
     const none = new Float64Array(n);
     const els = new Map(net.elements.map((e) => [e.id, e]));
-    for (let q = 0; q < N; q++) {
-      const f = f0 * Math.pow(f1 / f0, q / (N - 1)), w = 2 * Math.PI * f;
-      freqs.push(f);
-      const rhs = this.solveAt(n, A0, Cm, Lm, w, ex, none, at(w));
-      if (!rhs) { probes.forEach((_, k) => { mags[k].push(NaN); phs[k].push(NaN); }); continue; }
+    /* A probe's voltage in a solution. */
+    const reading = (p, S) => {
+      if (p.id.startsWith('w:')) { const e = net.edges.find((x) => 'w:' + x.scope + x.w.id === p.id); return e ? S.V(e.a.node) : NaN; }
+      const el = els.get(p.id);
+      try { return el?.def.measure ? el.def.measure(el, S).v : NaN; } catch { return NaN; }
+    };
+    /* One frequency (u: its natural logarithm): the gain and the phase of each probe there. */
+    const point = (u, f = Math.exp(u)) => {
+      const w = 2 * Math.PI * f, mag = [], ph = [], rhs = this.solveAt(n, A0, Cm, Lm, w, ex, none, at(w));
+      if (!rhs) { probes.forEach(() => { mag.push(NaN); ph.push(NaN); }); return { u, f, mag, ph }; }
       const Sr = { V: (k) => (k > 0 ? rhs[k - 1] : 0), I: (r) => rhs[r] }, Si = { V: (k) => (k > 0 ? rhs[n + k - 1] : 0), I: (r) => rhs[n + r] };
       probes.forEach((p, k) => {
-        let re = NaN, im = NaN;
-        if (p.id.startsWith('w:')) {
-          const e = net.edges.find((x) => 'w:' + x.scope + x.w.id === p.id);
-          if (e) { re = Sr.V(e.a.node); im = Si.V(e.a.node); }
-        } else {
-          const el = els.get(p.id);
-          if (el && el.def.measure) { try { re = el.def.measure(el, Sr).v; im = el.def.measure(el, Si).v; } catch { /* ignore */ } }
-        }
+        const re = reading(p, Sr), im = reading(p, Si);
         const a = Math.hypot(re, im), nil = !(a > 1e-10);          // (below −200 dB: nothing of the source gets there)
-        mags[k].push(nil ? NaN : 20 * Math.log10(a));
-        phs[k].push(nil ? NaN : (Math.atan2(im, re) * 180) / Math.PI);
+        mag.push(nil ? NaN : 20 * Math.log10(a));
+        ph.push(nil ? NaN : (Math.atan2(im, re) * 180) / Math.PI);
       });
-    }
+      return { u, f, mag, ph };
+    };
+    const grid = [];
+    for (let q = 0; q < N; q++) { const f = f0 * Math.pow(f1 / f0, q / (N - 1)); grid.push(point(Math.log(f), f)); }
+    const most = clamp(Math.round(3e9 / ((2 * n) ** 3 / 3 + 1e4)), 200, cfg.most || 2000);       // (of a big circuit, each point takes long)
+    const { pts, rough } = this.refine(grid, point, this.resonances(sim, f1), most);
+    const freqs = pts.map((p) => p.f), mags = probes.map((_, k) => pts.map((p) => p.mag[k])), phs = probes.map((_, k) => pts.map((p) => p.ph[k]));
     // phase: unwrapped along the frequencies
     for (const ph of phs) for (let i = 1; i < ph.length; i++) { if (!Number.isFinite(ph[i]) || !Number.isFinite(ph[i - 1])) continue; while (ph[i] - ph[i - 1] > 180) ph[i] -= 360; while (ph[i] - ph[i - 1] < -180) ph[i] += 360; }
     const skipped = this.probes(app).length - probes.length;
+    const lines = cfg.lines ? this.straight(sim, ex, probes.map((p) => (S) => reading(p, S)), freqs, mags, phs) : null;
     const silent = probes.filter((p, k) => mags[k].every((v) => !Number.isFinite(v))).map((p) => p.label);
-    return { freqs, series: probes.map((p, k) => ({ ...p, mag: mags[k], ph: phs[k] })), skipped, silent };
+    return { freqs, series: probes.map((p, k) => ({ ...p, mag: mags[k], ph: phs[k], ...(lines && { lines: lines[k] }) })), skipped, silent, rough };
+  },
+  /** The straight lines of the Bode plot (BodeLines, js/control.js) of each probe, or null for one that has none. read: what each reads from a solution. */
+  straight(sim, ex, read, freqs, mags, phs) {
+    let E = null, full = null;
+    try { E = Control.equations(sim); full = E; if (E.rough) E = Control.equations(sim, true); } catch { return read.map(() => null); }
+    const n = E.n, b = new Array(E.size).fill(0); ex.forEach((v, i) => { b[i] = v; });
+    return read.map((get, k) => {
+      try {
+        // (what it reads is a sum of the unknowns: how much of each)
+        const see = (j) => get({ V: (q) => (q > 0 && q - 1 === j ? 1 : 0), I: (r) => (r === j ? 1 : 0) }), none = see(-1), c = new Array(E.size).fill(0); for (let j = 0; j < n; j++) c[j] = see(j) - none;
+        return BodeLines.make({ M: E.M, N: E.N, b, c, d: 0 }, freqs.map((f) => 2 * Math.PI * f), mags[k], phs[k], full.rough);
+      } catch (e) { console.error(e); return null; }
+    });
+  },
+  /** Where the circuit rings by itself, from its poles (js/control.js): [{ u: the logarithm of the frequency, d: half the width of the resonance, in it }]. */
+  resonances(sim, f1) {
+    try {
+      const E = Control.equations(sim);
+      return this.ringing(Control.modes(E.M, E.N, 2 * Math.PI * f1) || []).map((q) => ({ ...q, u: q.u - Math.log(2 * Math.PI) }));
+    } catch { return []; }                                         // (they only help to find what falls between two points)
+  },
+  /** The same of any poles or zeros, the logarithm being of the angular frequency. */
+  ringing: (z) => z.filter(([re, im]) => im > 0 && Math.abs(re) < im).map(([re, im]) => ({ u: Math.log(Math.hypot(re, im)), d: Math.max(Math.abs(re) / im, 1e-7) })),
+  /** Points put in between those of a sweep, until straight lines between them are within 0.01 dB and 0.2° of the curves; and at each peak
+      and dip, its very top. pts: [{ u, f, mag, ph }], by frequency; point(u) works one out. rough: `most` points more were not enough.
+      floor(top): below this many dB, of a curve that reaches `top`, nothing is looked at closer. */
+  refine(pts, point, res, most, floor = (top) => top - 120) {
+    const DB = 0.01, DEG = 0.2, FINE = 1e-7, turn = (d) => d - 360 * Math.round(d / 360), K = pts[0].mag.map((_, k) => k);
+    let left = most, rough = false;
+    const merge = (more) => { left -= more.length; pts = [...pts, ...more].sort((a, b) => a.u - b.u).filter((p, i, all) => !i || p.u > all[i - 1].u); };
+    // A resonance narrower than the sweep's steps can hide between two of them: those that are heard at a probe get points of their own.
+    const seeds = [], last = pts.length - 1;
+    for (const { u, d } of res) {
+      if (seeds.length > most / 2) { rough = true; break; }
+      const own = [u - d, u, u + d].filter((v) => v > pts[0].u && v < pts[last].u).map((v) => point(v));
+      const heard = own.some((p) => {
+        let j = 1; while (j < last && pts[j].u < p.u) j++;
+        const a = pts[j - 1], b = pts[j], t = (p.u - a.u) / (b.u - a.u);
+        return K.some((k) => Math.abs(a.mag[k] + (b.mag[k] - a.mag[k]) * t - p.mag[k]) > DB || Math.abs(turn(a.ph[k] + turn(b.ph[k] - a.ph[k]) * t - p.ph[k])) > DEG);
+      });
+      if (heard) seeds.push(...own);
+    }
+    if (seeds.length) merge(seeds);
+    // Halving the steps where the curves bend: a line over a step h is off by h²/8 times how fast the slope changes.
+    for (let pass = 0; pass < 60; pass++) {
+      const top = K.map((k) => pts.reduce((m, p) => (p.mag[k] > m ? p.mag[k] : m), -Infinity)), bend = pts.map(() => 0);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const a = pts[i - 1], p = pts[i], b = pts[i + 1], h1 = p.u - a.u, h2 = b.u - p.u;
+        for (const k of K) {
+          if (!(Math.max(a.mag[k], p.mag[k], b.mag[k]) > floor(top[k]))) continue;                 // (the bottom of a perfect notch has no end)
+          const m = Math.abs((b.mag[k] - p.mag[k]) / h2 - (p.mag[k] - a.mag[k]) / h1) / DB, q = Math.abs(turn(b.ph[k] - p.ph[k]) / h2 - turn(p.ph[k] - a.ph[k]) / h1) / DEG, c = (2 * Math.max(m, q)) / (h1 + h2);
+          if (c > bend[i]) bend[i] = c;
+        }
+      }
+      let cut = [];
+      for (let i = 0; i < pts.length - 1; i++) { const h = pts[i + 1].u - pts[i].u, e = (h * h * Math.max(bend[i], bend[i + 1])) / 8; if (e > 1 && h > FINE) cut.push([e, (pts[i].u + pts[i + 1].u) / 2]); }
+      if (!cut.length) break;
+      if (cut.length > left) { rough = true; cut = cut.sort((a, b) => b[0] - a[0]).slice(0, Math.max(0, left)); }
+      if (cut.length) merge(cut.map(([, u]) => point(u)));
+      if (rough) break;
+    }
+    // The top of each peak, and the bottom of each dip: where a parabola through the three points there has it.
+    for (let go = 0; go < 2; go++) {
+      const more = new Set();
+      for (const k of K) for (let i = 1; i < pts.length - 1; i++) {
+        const [a, p, b] = [pts[i - 1], pts[i], pts[i + 1]], s1 = (p.mag[k] - a.mag[k]) / (p.u - a.u), s2 = (b.mag[k] - p.mag[k]) / (b.u - p.u);
+        if (!(s1 * s2 < 0) || Math.max(Math.abs(p.mag[k] - a.mag[k]), Math.abs(b.mag[k] - p.mag[k])) < 1e-5) continue;
+        const u = (a.u + p.u) / 2 + (((p.u + b.u) / 2 - (a.u + p.u) / 2) * s1) / (s1 - s2);
+        if (u > a.u && u < b.u && Math.abs(u - p.u) > 1e-9) more.add(u);
+      }
+      if (!more.size || more.size > 200) break;
+      merge([...more].map((u) => point(u)));
+    }
+    return { pts, rough };
   },
 };
 
@@ -454,6 +545,8 @@ class AnalysisPanel extends InstrPanel {
   closing() { this.job = null; }                              // (circuits still being worked out are given up)
   get cfg() { return this.app.analysisCfg(); }
   get mode() { return this.cfg.mode; }
+  /** A switch. */
+  toggle(on, label, fn) { const t = document.createElement('button'); t.type = 'button'; t.className = 'switch'; t.setAttribute('role', 'switch'); t.setAttribute('aria-label', label); t.setAttribute('aria-checked', String(on)); t.onclick = () => fn(!on); return t; }
   setCfg(k, v, rerun = true) { this.cfg[k] = v; this.app.saveSettings(); this.build(); if (rerun) this.run(); }
   update() {
     const m = ANALYSES.find((a) => a.v === this.mode) || ANALYSES[0];
@@ -497,6 +590,7 @@ class AnalysisPanel extends InstrPanel {
       this.row(g, 'From', this.number(num(cfg.acF0, 10), 'Hz', (v) => this.setCfg('acF0', v), { min: 1e-3 }));
       this.row(g, 'To', this.number(num(cfg.acF1, 1e6), 'Hz', (v) => this.setCfg('acF1', v), { min: 1e-3 }));
       this.row(g, 'Points a decade', this.dd([5, 10, 20, 50, 100].map((v) => ({ v, label: String(v) })), num(cfg.acPpd, 20), (v) => this.setCfg('acPpd', v)));
+      this.row(g, 'Straight-line approximation', this.toggle(!!cfg.bodeLines, 'Straight-line approximation', (on) => this.setCfg('bodeLines', on)));
       this.note(g, 'Small-signal, around the operating point. Every function generator and waveform-generator output is a 1 V source, so each curve is the gain from it.');
     }
     this.out = document.createElement('div');
@@ -510,7 +604,7 @@ class AnalysisPanel extends InstrPanel {
     this.job = null;
     const t0 = performance.now();
     let res;
-    try { res = this.mode === 'op' ? Analysis.op(this.app) : this.mode === 'phasor' ? this.phasors() : this.mode === 'dc' ? Analysis.dc(this.app, { src: this.cfg.dcSrc, start: this.cfg.dcStart, stop: this.cfg.dcStop, n: this.cfg.dcN }) : this.mode === 'ac' ? Analysis.ac(this.app, { f0: this.cfg.acF0, f1: this.cfg.acF1, ppd: this.cfg.acPpd }) : null; }
+    try { res = this.mode === 'op' ? Analysis.op(this.app) : this.mode === 'phasor' ? this.phasors() : this.mode === 'dc' ? Analysis.dc(this.app, { src: this.cfg.dcSrc, start: this.cfg.dcStart, stop: this.cfg.dcStop, n: this.cfg.dcN }) : this.mode === 'ac' ? Analysis.ac(this.app, { f0: this.cfg.acF0, f1: this.cfg.acF1, ppd: this.cfg.acPpd, lines: this.cfg.bodeLines }) : null; }
     catch (e) { console.error(e); res = { error: `The analysis failed: ${e.message || e}` }; }
     if (res) { res.ms = performance.now() - t0; res.mode = this.mode; }
     this.result = res;
@@ -572,6 +666,8 @@ class AnalysisPanel extends InstrPanel {
     out.appendChild(keys);
     if (r.skipped) this.note(out, `${r.skipped} current probe${r.skipped > 1 ? 's are' : ' is'} left out: the AC sweep plots voltages.`);
     if (r.silent && r.silent.length) this.note(out, `No AC signal reaches ${r.silent.join(', ')}.`);
+    if (r.series.some((s) => s.lines !== undefined)) BodeLines.table(this, out, r.series, (w) => fmtSI(w / (2 * Math.PI), 'Hz', 4));
+    if (r.rough) this.note(out, ROUGH);
     if (r.bad) this.note(out, `${r.bad} point${r.bad > 1 ? 's' : ''} didn’t settle fully.`);
     this.plotDirty = true;
   }
@@ -589,8 +685,9 @@ class AnalysisPanel extends InstrPanel {
       plotXY(ctx, { x: 52, y: 8, w: W - 104, h: H - 30 }, { xs: r.xs, xUnit: r.src.unit, left: vs, leftUnit: vs.every((s) => this.app.scope.isSignal(s)) ? '' : 'V', right: is, rightUnit: 'A', grid, ink: ink2, hover: this.hoverAt, tip: this.css('--tip'), tipInk: this.css('--tip-ink'), xLabel: r.src.label });
     } else {
       const top = { x: 52, y: 8, w: W - 70, h: (H - 46) * 0.55 }, bot = { x: 52, y: top.y + top.h + 18, w: W - 70, h: (H - 46) * 0.45 };
-      plotXY(ctx, top, { xs: r.freqs, log: true, xUnit: 'Hz', left: r.series.map((s) => ({ ...s, y: s.mag })), leftUnit: 'dB', grid, ink: ink2, hover: this.hoverAt, tip: this.css('--tip'), tipInk: this.css('--tip-ink'), noXLabels: true, dbAxis: true });
-      plotXY(ctx, bot, { xs: r.freqs, log: true, xUnit: 'Hz', left: r.series.map((s) => ({ ...s, y: s.ph })), leftUnit: '°', grid, ink: ink2, hover: this.hoverAt, tip: this.css('--tip'), tipInk: this.css('--tip-ink'), phaseAxis: true, quietTip: true });
+      const per = 2 * Math.PI, over = (k) => r.series.some((s) => s.lines) && BodeLines.marks(r.series, k, per, ink2);
+      plotXY(ctx, top, { xs: r.freqs, log: true, xUnit: 'Hz', left: BodeLines.series(r.series, 'mag', per), over: over('mag'), leftUnit: 'dB', grid, ink: ink2, hover: this.hoverAt, tip: this.css('--tip'), tipInk: this.css('--tip-ink'), noXLabels: true, dbAxis: true });
+      plotXY(ctx, bot, { xs: r.freqs, log: true, xUnit: 'Hz', left: BodeLines.series(r.series, 'ph', per), over: over('ph'), leftUnit: '°', grid, ink: ink2, hover: this.hoverAt, tip: this.css('--tip'), tipInk: this.css('--tip-ink'), phaseAxis: true, quietTip: true });
     }
   }
   async copyCsv() {
@@ -619,7 +716,7 @@ function plotXY(ctx, R, o) {
     let lo = Infinity, hi = -Infinity;
     for (const s of list) for (const v of s.y) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     if (!Number.isFinite(lo)) return null;
-    if (phase) { const step = 45; lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step; if (hi - lo < 90) { lo -= 45; hi += 45; } return [lo, hi, step]; }
+    if (phase) { let step = 45; while (hi - lo > 16 * step) step *= 2; lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step; if (hi - lo < 90) { lo -= 45; hi += 45; } return [lo, hi, step]; }
     if (db) { const step = hi - lo > 120 ? 40 : hi - lo > 60 ? 20 : 10; lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step; if (hi === lo) { lo -= step; hi += step; } return [lo, hi, step]; }
     if (hi - lo < 1e-12) { const m = Math.abs(hi) || 1; lo -= m * 0.5; hi += m * 0.5; }
     const step = niceStep((hi - lo) / 5); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
@@ -665,16 +762,18 @@ function plotXY(ctx, R, o) {
   ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
   const draw = (list, r, dashed) => {
     for (const s of list) {
-      ctx.strokeStyle = s.color; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.setLineDash(dashed ? [6, 4] : []);
+      ctx.strokeStyle = s.color; ctx.lineWidth = 1.8; ctx.globalAlpha = s.faint ? 0.4 : 1; ctx.lineJoin = 'round'; ctx.setLineDash(dashed ? [6, 4] : []);
       ctx.beginPath();
       let pen = false;
-      for (let i = 0; i < n; i++) { const v = s.y[i]; if (!Number.isFinite(v)) { pen = false; continue; } const px = X(xs[i]), py = Y(r, v); if (pen) ctx.lineTo(px, py); else { ctx.moveTo(px, py); pen = true; } }
+      const at = s.x || xs;                                         // (a curve may have points of its own)
+      for (let i = 0; i < at.length; i++) { const v = s.y[i]; if (!Number.isFinite(v)) { pen = false; continue; } const px = X(at[i]), py = Y(r, v); if (pen) ctx.lineTo(px, py); else { ctx.moveTo(px, py); pen = true; } }
       ctx.stroke();
     }
-    ctx.setLineDash([]);
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
   };
   if (L) draw(o.left, L, false);
   if (Rr) draw(o.right, Rr, true);
+  if (o.over && L) o.over(ctx, X, (v) => Y(L, v), R);
   ctx.restore();
   // where the pointer is
   if (o.hover != null) {
@@ -685,7 +784,8 @@ function plotXY(ctx, R, o) {
     ctx.save(); ctx.strokeStyle = o.ink; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.moveTo(bx + 0.5, R.y); ctx.lineTo(bx + 0.5, R.y + R.h); ctx.stroke(); ctx.restore();
     if (!o.quietTip) {
       const lines = [[fmtSI(xs[best], o.xUnit, 4), o.ink]];
-      for (const s of o.left || []) lines.push([`${s.label}: ${o.leftUnit === 'dB' ? `${s.y[best].toFixed(2)} dB${s.ph ? `, ${s.ph[best].toFixed(1)}°` : ''}` : fmtSI(s.y[best], o.leftUnit, 4)}`, s.color]);
+      for (const s of o.left || []) if (!s.quiet) lines.push([`${s.label}: ${o.leftUnit === 'dB' ? `${s.y[best].toFixed(2)} dB${s.ph ? `, ${s.ph[best].toFixed(1)}°` : ''}` : fmtSI(s.y[best], o.leftUnit, 4)}`, s.color]);
+      for (const s of o.left || []) if (s.more) lines.push([s.more(xs[best]), s.color]);
       for (const s of o.right || []) lines.push([`${s.label}: ${fmtSI(s.y[best], o.rightUnit, 4)}`, s.color]);
       ctx.font = `500 11px ${FONT}`;
       const w = Math.max(...lines.map((l) => ctx.measureText(l[0]).width)) + 14, tx = bx + w + 12 > R.x + R.w ? bx - w - 8 : bx + 8;

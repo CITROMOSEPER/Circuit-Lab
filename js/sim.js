@@ -3,7 +3,7 @@
 // (Newton-Raphson for non-linear parts, trapezoidal / backward-Euler integration, in steps as small as the waves need).
 
 
-const GMIN = 1e-9;
+const GMIN = 1e-9;                 // from every node to ground, so that none floats (but see leaksOf)
 
 /* ------------------------------------------------------------------ */
 /* Netlist                                                             */
@@ -438,6 +438,30 @@ const waveOf = (el) => (el.type === 'clock' ? { wave: 'pulse', amp: 1, f: +el.c.
 /* Simulator                                                           */
 /* ------------------------------------------------------------------ */
 
+/* What leaks from each node to ground: GMIN, so that a node nothing holds has a voltage too. In a sharp resonance that is a loss of its own (a
+   crystal has femtofarads behind its coil). So the nodes at a coil that are held anyway go without: those with a way to ground through coils, resistors
+   and voltage sources, and with something besides the coil to say what they are at (a capacitor, or ground itself through resistors) however
+   small the step. Of a piece with coils that hangs in the air, one node keeps its leak: the one with the largest capacitor. */
+const HOLDS = new Set(['resistor', 'dc', 'ac', 'rail', 'soundfile', 'ammeter']);
+function leaksOf(net, m) {
+  const leak = new Float64Array(m).fill(GMIN), coils = net.elements.filter((el) => el.type === 'inductor');
+  if (!coils.length) return leak;
+  const near = range(m + 1, (i) => i), far = near.slice(), top = (p, i) => { while (p[i] !== i) i = p[i] = p[p[i]]; return i; }, join = (p, a, b) => { p[top(p, a)] = top(p, b); };
+  const farads = new Float64Array(m + 1), at = (el, k) => Math.max(0, el.n[k] || 0);
+  for (const el of net.elements) {
+    if (HOLDS.has(el.type)) { join(near, at(el, 0), at(el, 1)); join(far, at(el, 0), at(el, 1)); }
+    else if (el.type === 'inductor') join(far, at(el, 0), at(el, 1));
+    else if (el.type === 'capacitor' && at(el, 0) !== at(el, 1)) for (const k of [0, 1]) farads[at(el, k)] += +el.c.props.c || 0;
+  }
+  const coil = new Set(coils.flatMap((el) => [top(near, at(el, 0)), top(near, at(el, 1))])), firm = new Set([top(near, 0)]), keep = new Map();
+  for (let i = 1; i <= m; i++) {
+    if (farads[i] > 0) firm.add(top(near, i));
+    const f = top(far, i); if (f !== top(far, 0) && !(farads[keep.get(f)] >= farads[i])) keep.set(f, i);
+  }
+  for (let i = 1; i <= m; i++) { const g = top(near, i); if (coil.has(g) && firm.has(g) && keep.get(top(far, i)) !== i) leak[i - 1] = 0; }
+  return leak;
+}
+
 class Simulator {
   constructor() {
     this.dt = 5e-6;
@@ -520,7 +544,7 @@ class Simulator {
     this.fine = AFTER_JUMP; this.took = 1; this.easy = false;
     this.findDrivers();
 
-    this.nodeRows = nodeRows;
+    this.nodeRows = nodeRows; this.leak = leaksOf(net, nodeRows);
     this.nonlinear = nonlinear;
     if (rows !== this.size) {
       this.size = rows;
@@ -937,7 +961,7 @@ class Simulator {
       if (iter === 0) {
         // The linear parts put in the same in every pass of a step: once.
         A.fill(0); b.fill(0);
-        for (let i = 0; i < this.nodeRows; i++) A[i * n + i] = GMIN;
+        for (let i = 0; i < this.nodeRows; i++) A[i * n + i] = this.leak[i];
         for (const el of this.stampers) el.def.stamp(el, S);
         // Logic inputs hold a net nobody drives at the threshold (through 10 MΩ): it reads as undefined.
         for (const nd of net.biasNodes || []) { S.G(nd, 0, 1e-7); S.Isrc(0, nd, LOGIC_TH * 1e-7); }
