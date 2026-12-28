@@ -1376,7 +1376,7 @@ class Editor {
           ctx.save();
           ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.translate(px, py); ctx.rotate(ang);
-          ctx.font = `${o.weight || 500} ${(o.size || 0.8) * unit}px ${FONT}`;
+          ctx.font = `${o.weight || 500} ${(o.size || 0.8) * unit}px ${o.mono ? 'ui-monospace, Consolas, monospace' : FONT}`;
           ctx.fillStyle = o.color || g.fg;
           ctx.textAlign = align; ctx.textBaseline = 'middle';
           ctx.fillText(str, 0, 0);

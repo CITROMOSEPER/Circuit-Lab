@@ -297,7 +297,7 @@ def main():
         print('warning:', w)
     for ref, p in (r.get('programs') or {}).items():
         if p:
-            print(f'--- {ref}: ' + (f'{p["rungs"]} rungs, {p["states"]} states' if 'rungs' in p else 'compiled' if p.get('compiled') else 'not compiled') + (f'\n{p["log"]}' if p.get('log') else ''))
+            print(f'--- {ref}: ' + (f'{p["ladderLines"]} ladder lines, {p["blocks"]} blocks, {p["states"]} states' if 'ladderLines' in p else 'compiled' if p.get('compiled') else 'not compiled') + (f'\n{p["log"]}' if p.get('log') else ''))
             for k in ('sketch', 'verilog'):
                 if p.get(k):
                     print(f'its {k} (made by the app):\n{p[k]}')

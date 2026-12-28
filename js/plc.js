@@ -3,19 +3,23 @@
 // (js/plcedit.js draws and edits both); it is worked through from the top once every scan (10 ms), as in a real one: read the inputs, work out
 // the program, set the outputs. A program is data only (JSON in the part's `prog`): expressions in it are read by a parser of our own, never run as code.
 //
-//   { tags: { Start: 'I0.0', … }, rungs: [{ note, s: [item…], o: [output…] }], steps: [{ n, name, x, y, first, acts: [text…] }], trans: [{ from, to, when }] }
+//   { tags: { Start: 'I0.0', … }, ld: a ladder sheet (js/plcfn.js), fbd: a sheet of function blocks (js/fbd.js),
+//     steps: [{ n, name, x, y, first, acts: [text…] }], trans: [{ from, to, when }] }
+// All three may be used side by side, with the same bits. Instead of ld, the ladder may be given as rungs, which is shorter to write; they are made into a sheet:
+//   rungs: [{ note, s: [item…], o: [output…] }]
 //   item     { c: 'no' | 'nc' | 'p' | 'n', a }    a contact: closed when its bit is 1, 0, just rose, just fell
 //            { c: 'cmp', e }                       a comparison: MW0 >= 5
 //            { c: 'ton' | 'tof' | 'tp', a: 'T0', pt: '2s' }      { c: 'ctu' | 'ctd', a: 'C0', pv: 5, r: 'I0.1' }
 //            { or: [[item…], [item…]] }            branches side by side
 //   output   { q: '=' | '/' | 'S' | 'R', a }       { q: 'calc', e: 'MW0 := MW0 + 1' }
-// Addresses: I0.0–I3.7, Q0.0–Q3.7 (as many as the PLC has), M0.0–M15.7 (bits), MW0–MW63 (numbers), AI0–AI7, AQ0–AQ7 (volts), T0–T31 (T0, T0.ET), C0–C31 (C0, C0.CV), X1 (a step is on), X1.T.
+// Addresses: I0.0–I3.7, Q0.0–Q3.7 (as many as the PLC has), M0.0–M15.7 (bits), MW0–MW63 (numbers), AI0–AI7, AQ0–AQ7 (volts), T0–T31 (T0, T0.ET), C0–C31 (C0, C0.CV), X1 (a step is on), X1.T;
+// comparators A0–A15 and V0–V7, clocks H1–H8, the fast counter K1 (K1, K1.CV), the keys Z1–Z4, summer time W1, texts TX0–TX15 (only coils).
 
 /* ---------- addresses ---------- */
 const PLC_MAX = { rungs: 200, steps: 60, trans: 200, tags: 200, items: 40 };
-const PLC_ADDR = /^(?:([IQ][0-3])\.([0-7])|M(1[0-5]|\d)\.([0-7])|MW(6[0-3]|[1-5]?\d)|AI([0-7])|AQ([0-7])|T([12]\d|3[01]|\d)(\.ET|\.Q)?|C([12]\d|3[01]|\d)(\.CV|\.Q)?|X([1-9]\d?)(\.T)?)$/;
+const PLC_ADDR = /^(?:([IQ][0-3])\.([0-7])|M(1[0-5]|\d)\.([0-7])|MW(6[0-3]|[1-5]?\d)|AI([0-7])|AQ([0-7])|T([12]\d|3[01]|\d)(\.ET|\.Q)?|C([12]\d|3[01]|\d)(\.CV|\.Q)?|X([1-9]\d?)(\.T)?|(A)(1[0-5]|\d)|(V)([0-7])|(K)(1)(\.CV)?|(H)([1-8])|(Z)([1-4])|(W)(1)|(TX)(1[0-5]|\d))$/;
 /* Which addresses a program uses (while plcReady reads it). What could be a name before there were more analog pins still can. */
-let plcSeen = null; const PLC_NAMES = /^(AI[2-7]|AQ[1-7])$/i;
+let plcSeen = null; const PLC_NAMES = /^(AI[2-7]|AQ[1-7]|A(1[0-5]|\d)|V[0-7]|K1|H[1-8]|Z[1-4]|W1|TX(1[0-5]|\d))$/i;
 /** An address or a tag → { kind, i, bit, num (is it a number?), text }, or null. */
 function plcAddr(s, tags = {}) {
   let t = String(s ?? '').trim().replace(/^%/, ''); const own = Object.keys(tags).find((k) => k.toLowerCase() === t.toLowerCase()); if (own) t = tags[own];
@@ -25,20 +29,24 @@ function plcAddrOf(m, text) {
   if (m[1]) return { kind: m[1][0], i: +m[1][1] * 8 + +m[2], text, num: false }; if (m[3]) return { kind: 'M', i: +m[3] * 8 + +m[4], text, num: false }; if (m[5]) return { kind: 'W', i: +m[5], text, num: true };
   if (m[6]) return { kind: 'AI', i: +m[6], text, num: true }; if (m[7]) return { kind: 'AQ', i: +m[7], text, num: true };
   if (m[8]) return { kind: 'T', i: +m[8], text, et: m[9] === '.ET', num: m[9] === '.ET' }; if (m[10]) return { kind: 'C', i: +m[10], text, cv: m[11] === '.CV', num: m[11] === '.CV' };
-  return { kind: 'X', i: +m[12], text, t: !!m[13], num: !!m[13] };
+  if (m[12]) return { kind: 'X', i: +m[12], text, t: !!m[13], num: !!m[13] };
+  for (const k of [14, 16, 18, 21, 23, 25, 27]) if (m[k]) return { kind: m[k], i: +m[k + 1], text, cv: k === 18 && !!m[20], num: k === 18 && !!m[20] };
+  return null;
 }
 /** What is kept while it runs. */
-const plcMemory = () => ({ I: new Uint8Array(32), Q: new Uint8Array(32), M: new Uint8Array(128), W: new Float64Array(64), AI: new Array(8).fill(0), AQ: new Array(8).fill(0), T: [], C: [], X: 0, xt: 0, was: new Map(), t: 0, dt: 0.01, on: new Map(), first: true });
+const plcMemory = () => ({ I: new Uint8Array(32), Q: new Uint8Array(32), M: new Uint8Array(128), W: new Float64Array(64), AI: new Array(8).fill(0), AQ: new Array(8).fill(0), T: [], C: [], X: 0, xt: 0, was: new Map(), t: 0, dt: 0.01, first: true, K: { d: 0, f: 0 }, H: [], Z: [0, 0, 0, 0], tx: [], lcd: { show: [], text: null }, light: 0, clk: 0, fast: 1, sum: 0, P: null, f: new Map(), force: new Map() });
 function plcGet(m, a) {
   switch (a.kind) {
-    case 'I': case 'Q': case 'M': return m[a.kind][a.i]; case 'W': return m.W[a.i]; case 'AI': return m.AI[a.i]; case 'AQ': return m.AQ[a.i];
+    case 'I': case 'Q': case 'M': return m[a.kind][a.i]; case 'W': return a.text[0] === 'W' ? m.sum : m.W[a.i]; case 'AI': return m.AI[a.i]; case 'AQ': return m.AQ[a.i];
     case 'T': { const t = m.T[a.i]; return a.et ? t?.et || 0 : t?.q ? 1 : 0; } case 'C': { const c = m.C[a.i]; return a.cv ? c?.cv || 0 : c?.q ? 1 : 0; }
-    case 'X': return a.t ? (m.X === a.i ? m.xt : 0) : m.X === a.i ? 1 : 0;
+    case 'X': return a.t ? (m.X === a.i ? m.xt : 0) : m.X === a.i ? 1 : 0; case 'K': return a.cv ? m.K.cv || 0 : m.K.q ? 1 : 0; case 'Z': return m.Z[a.i - 1];
+    case 'A': case 'V': { const f = m.P?.ld.fn[a.text]; if (!f) return 0; const v = (q) => (q.a ? plcGet(m, q.a) : q.n), x = v(f.x) + (f.xo || 0), y = v(f.y) + (f.yo || 0); return (f.op === '~' ? y >= x - f.h - 1e-9 && y <= x + f.h + 1e-9 : plcTest(x, f.op, y)) ? 1 : 0; }
+    case 'H': { const f = m.P?.ld.fn[a.text]; return f ? plcEvents((m.H[a.i] ||= {}), f, m.clk) : 0; }
   }
   return 0;
 }
-function plcSet(m, a, v) { if (a.kind === 'Q' || a.kind === 'M') m[a.kind][a.i] = v ? 1 : 0; else if (a.kind === 'W') m.W[a.i] = Number.isFinite(+v) ? clamp(+v, -1e12, 1e12) : 0; else if (a.kind === 'AQ') m.AQ[a.i] = clamp(+v || 0, 0, 10); else if (a.kind === 'C') { (m.C[a.i] ||= { cv: 0, q: 0, was: 0 }).cv = a.cv ? +v || 0 : v ? m.C[a.i].cv : 0; } }
-const plcMay = (a) => a && ['Q', 'M', 'W', 'AQ'].includes(a.kind);
+function plcSet(m, a, v) { if (a.kind === 'Q' || a.kind === 'M') m[a.kind][a.i] = v ? 1 : 0; else if (a.kind === 'W' && a.num) m.W[a.i] = Number.isFinite(+v) ? clamp(+v, -1e12, 1e12) : 0; else if (a.kind === 'AQ') m.AQ[a.i] = clamp(+v || 0, 0, 10); else if (a.kind === 'C') { (m.C[a.i] ||= { cv: 0, q: 0, was: 0 }).cv = a.cv ? +v || 0 : v ? m.C[a.i].cv : 0; } }
+const plcMay = (a) => a && ['Q', 'M', 'W', 'AQ'].includes(a.kind) && a.text !== 'W1';
 /** "2s", "500ms", "1.5" (seconds) → seconds, or null. */
 function plcTime(s) { const m = String(s ?? '').trim().replace(/^(t|time)#/i, '').match(/^(\d+(?:\.\d+)?)\s*(ms|s|m|min|h)?$/i); return m ? +m[1] * { ms: 1e-3, s: 1, m: 60, min: 60, h: 3600 }[(m[2] || 's').toLowerCase()] : null; }
 
@@ -71,41 +79,29 @@ function plcProgram(text) {
   const row = (r, deep = 0) => arr(r, PLC_MAX.items).map((i) => item(i, deep)).filter(Boolean), tags = {};
   for (const [k, v] of Object.entries(d.tags && typeof d.tags === 'object' ? d.tags : {}).slice(0, PLC_MAX.tags)) if (/^[A-Za-z_\u00C0-\uFFEF][\w\u00C0-\uFFEF]*$/.test(k) && k.length <= 30 && (!plcAddr(k) || PLC_NAMES.test(k)) && plcAddr(v)) tags[k] = plcAddr(v).text;
   const steps = arr(d.steps, PLC_MAX.steps).filter((s) => s && typeof s === 'object').map((s, i) => ({ n: clamp(Math.round(num(s.n, i + 1)), 1, 99), name: str(s.name, 40), x: clamp(num(s.x), -5000, 5000), y: clamp(num(s.y), -5000, 5000), ...(s.first ? { first: true } : {}), acts: arr(s.acts, 12).map((a) => str(a, 120)) })), ids = new Set(steps.map((s) => s.n));
-  return { tags, rungs: arr(d.rungs, PLC_MAX.rungs).filter((r) => r && typeof r === 'object').map((r) => ({ ...(r.note ? { note: str(r.note, 200) } : {}), s: row(r.s), o: arr(r.o, 8).filter((o) => o && typeof o === 'object').map((o) => (o.q === 'calc' ? { q: 'calc', e: str(o.e, 200) } : { q: ['=', '/', 'S', 'R'].includes(o.q) ? o.q : '=', a: str(o.a) })) })), steps, trans: arr(d.trans, PLC_MAX.trans).filter((t) => t && ids.has(+t.from) && ids.has(+t.to)).map((t) => ({ from: +t.from, to: +t.to, when: str(t.when, 200) })) };
+  const rungs = arr(d.rungs, PLC_MAX.rungs).filter((r) => r && typeof r === 'object').map((r) => ({ ...(r.note ? { note: str(r.note, 200) } : {}), s: row(r.s), o: arr(r.o, 8).filter((o) => o && typeof o === 'object').map((o) => (o.q === 'calc' ? { q: 'calc', e: str(o.e, 200) } : { q: ['=', '/', 'S', 'R'].includes(o.q) ? o.q : '=', a: str(o.a) })) }));
+  return { tags, ld: d.ld && typeof d.ld === 'object' ? ldRead(d.ld) : rungs.length ? ldFromRungs(rungs, tags) : { lines: [], fn: {} }, fbd: fbdRead(d.fbd), steps, trans: arr(d.trans, PLC_MAX.trans).filter((t) => t && ids.has(+t.from) && ids.has(+t.to)).map((t) => ({ from: +t.from, to: +t.to, when: str(t.when, 200) })) };
 }
 /** One action of a step: { on: address (while the step is on) } | { set, v } | { calc } | { error }. */
 function plcAction(t, tags) { const s = String(t).trim(); if (/:=/.test(s)) { const c = plcExpr(s, tags, true); return c.error ? c : { calc: c }; } const m = s.match(/^([SR])\s+(\S+)$/i), a = plcAddr(m ? m[2] : s, tags); return !a || a.num || !plcMay(a) ? { error: `“${s.slice(0, 20)}” is no output or memory bit` } : m ? { set: a, v: m[1].toUpperCase() === 'S' ? 1 : 0 } : { on: a }; }
 const plcCache = new Map();
 /** A program ready to run: every address and expression read; what is wrong with it in errors: [{ where, msg }]. */
 function plcReady(text) {
-  let P = plcCache.get(text); if (P) return P; const d = plcProgram(text), errors = [], T = d.tags; let path = ''; const err = (msg) => { errors.push({ where: path, msg }); };
-  plcSeen = [];
-  const bit = (a) => { const q = plcAddr(a, T); if (!q) err(a ? `there is no “${a}”` : 'an address is missing'); else if (q.num) err(`“${a}” is a number, not a bit`); return q && !q.num ? q : null; };
-  const row = (r, at) => r.map((i, k) => { path = `${at}.${k}`; const p = path; if (i.or) return { or: i.or.map((b, j) => row(b, `${p}.${j}`)), p }; if (i.c === 'cmp') { const e = plcExpr(i.e, T); if (e.error) err(e.error); return { c: 'cmp', e: e.error ? { n: 0 } : e, p }; } if (PLC_BOX[i.c]) { const a = plcAddr(i.a, T), timer = i.c[0] === 't'; if (!a || a.kind !== (timer ? 'T' : 'C')) { err(timer ? 'a timer is T0 to T31' : 'a counter is C0 to C31'); return { c: 'none', p }; } const pt = timer ? plcTime(i.pt) : +i.pv; if (pt === null) err(`“${i.pt}” is no time: write 2s or 500ms`); const r0 = !timer && i.r ? bit(i.r) : null; return { c: i.c, i: a.i, pt: pt ?? 1, r: r0, p }; } return { c: i.c, a: bit(i.a), p }; });
-  const rungs = d.rungs.map((r, k) => ({ s: row(r.s, `r${k}`), o: r.o.map((o, j) => { path = `r${k}.o${j}`; if (o.q === 'calc') { const c = plcExpr(o.e, T, true); if (c.error) err(c.error); return c.error ? null : { calc: c }; } const a = bit(o.a); if (a && !plcMay(a) && !(a.kind === 'C' && o.q === 'R')) { err(`“${o.a}” can’t be set by the program`); return null; } return a && { q: o.q, a }; }) }));
+  let P = plcCache.get(text); if (P) return P; const d = plcProgram(text), errors = [], T = d.tags; let path = ''; const err = (msg) => { errors.push({ where: path, msg }); }, at = (where, msg) => { errors.push({ where, msg }); };
+  plcSeen = []; const ld = ldReady(d.ld, T, at);
   const steps = new Map(), held = new Map(); for (const s of d.steps) { path = `x${s.n}`; const acts = s.acts.filter((a) => a.trim()).map((a) => { const q = plcAction(a, T); if (q.error) err(q.error); if (q.on) held.set(q.on.text, q.on); return q; }); steps.set(s.n, { acts, out: [] }); }
   d.trans.forEach((t, k) => { path = `t${k}`; const e = plcExpr(t.when, T); if (e.error) err(e.error); steps.get(t.from)?.out.push({ to: t.to, e: e.error ? { n: 0 } : e }); });
-  P = { rungs, steps, first: d.steps.find((s) => s.first)?.n || d.steps[0]?.n || 0, held: [...held.values()], errors, used: plcSeen, d }; plcSeen = null; if (plcCache.size > 60) plcCache.delete(plcCache.keys().next().value); plcCache.set(text, P); return P;
+  const fbd = fbdReady(d.fbd, T, at); P = { ld, fbd, steps, first: d.steps.find((s) => s.first)?.n || d.steps[0]?.n || 0, held: [...held.values()], errors, used: plcSeen, d, fast: ld.fast || fbd.fast, any: ld.lines.length + steps.size + fbd.list.length > 0 }; plcSeen = null; if (plcCache.size > 60) plcCache.delete(plcCache.keys().next().value); plcCache.set(text, P); return P;
 }
-/** One scan of a program. m.on: what carries power (by place in the program), for the window. */
+/** One scan of a program: its states, its ladder, its blocks, one after the other. */
 function plcScan(P, m, dt) {
-  m.dt = dt; m.t += dt; m.on.clear(); const edge = (key, v) => { const was = m.was.get(key); m.was.set(key, v); return was === undefined ? v : was; };
+  m.dt = dt; m.t += dt; m.P = P; m.light = 0; m.lcd = { show: [], text: null };
   if (P.steps.size) {
     if (!P.steps.has(m.X)) { m.X = P.first; m.xt = 0; m.enter = true; } else m.xt += dt;
     if (!m.enter) for (const t of P.steps.get(m.X).out) if (plcCalc(m, t.e)) { m.X = t.to; m.xt = 0; m.enter = true; break; }
     for (const a of P.held) plcSet(m, a, 0); for (const a of P.steps.get(m.X)?.acts || []) { if (a.on) plcSet(m, a.on, 1); else if (m.enter && a.set) plcSet(m, a.set, a.v); else if (m.enter && a.calc) plcSet(m, a.calc.to, plcCalc(m, a.calc.e)); } m.enter = false;
   } else m.X = 0;
-  const run = (row, p) => { for (const i of row) { if (i.or) { let q = 0; if (p) m.on.set(i.p + '<', 1); for (const b of i.or) if (run(b, p)) q = 1; p = q; if (p) m.on.set(i.p, 1); } else { const inn = p; switch (i.c) {
-    case 'no': p = p && i.a && plcGet(m, i.a) ? 1 : 0; break; case 'nc': p = p && i.a && !plcGet(m, i.a) ? 1 : 0; break;
-    case 'p': { const v = i.a ? plcGet(m, i.a) : 0, w = edge(i.p, v); p = p && v && !w ? 1 : 0; break; } case 'n': { const v = i.a ? plcGet(m, i.a) : 0, w = edge(i.p, v); p = p && !v && w ? 1 : 0; break; }
-    case 'cmp': p = p && plcCalc(m, i.e) ? 1 : 0; break;
-    case 'ton': { const t = (m.T[i.i] ||= { et: 0, q: 0, was: 0 }); t.et = inn ? Math.min(i.pt, t.was ? t.et + dt : 0) : 0; t.was = inn; t.pt = i.pt; p = t.q = inn && t.et >= i.pt - 1e-9 ? 1 : 0; break; }
-    case 'tof': { const t = (m.T[i.i] ||= { et: 0, q: 0, was: 0 }); if (inn) { t.q = 1; t.et = 0; } else if (t.q) { t.et = t.was ? 0 : t.et + dt; if (t.et >= i.pt - 1e-9) { t.q = 0; t.et = i.pt; } } t.was = inn; t.pt = i.pt; p = t.q; break; }
-    case 'tp': { const t = (m.T[i.i] ||= { et: 0, q: 0, was: 0 }); if (t.q) { t.et += dt; if (t.et >= i.pt - 1e-9) { t.q = 0; t.et = i.pt; } } else if (inn && !t.was) { t.q = 1; t.et = 0; } else if (!inn) t.et = 0; t.was = inn; t.pt = i.pt; p = t.q; break; }
-    case 'ctu': case 'ctd': { const up = i.c === 'ctu', c = (m.C[i.i] ||= { cv: up ? 0 : i.pt, q: 0, was: 1 }); if (inn && !c.was) c.cv += up ? 1 : -1; c.was = inn; if (i.r && plcGet(m, i.r)) c.cv = up ? 0 : i.pt; c.pv = i.pt; p = c.q = (up ? c.cv >= i.pt : c.cv <= 0) ? 1 : 0; break; }
-    default: p = 0; } if (inn) m.on.set(i.p + '<', 1); if (p) m.on.set(i.p, 1); } } return p; };
-  P.rungs.forEach((r, k) => { const p = run(r.s, 1); if (p) m.on.set('r' + k, 1); for (const o of r.o) { if (!o) continue; if (o.calc) { if (p) plcSet(m, o.calc.to, plcCalc(m, o.calc.e)); } else if (o.q === '=') plcSet(m, o.a, p); else if (o.q === '/') plcSet(m, o.a, !p); else if (p) plcSet(m, o.a, o.q === 'S' ? 1 : 0); } });
-  m.first = false;
+  ldScan(P.ld, m, dt); fbdScan(P.fbd, m, dt); m.first = false;
 }
 
 /* ---------- the controller ---------- */
@@ -115,19 +111,23 @@ const PLC_G = 1, PLC_RIN = 4700, PLC_RELAY = 20, plcBits = (l, i) => `${l}${i >>
 const plcRelays = (p) => { const n = ci(p.dq ?? 8, 0, 32), s = String(p.relay ?? '').trim(); if (/^all$/i.test(s)) return range(n, () => true); const L = new Set((s.toUpperCase().match(/[0-3]\.[0-7]/g) || [])); return range(n, (i) => L.has(plcBits('', i))); };
 const plcShapes = new Map();
 function plcPins(c) {
-  const p = c.props, di = ci(p.di ?? 8, 0, 32), dq = ci(p.dq ?? 8, 0, 32), ai = ci(p.ai ?? 2, 0, 8), aq = ci(p.aq ?? 1, 0, 8), relay = plcRelays(p), key = [di, ai, aq, relay.map(Number).join('')].join(); let s = plcShapes.get(key); if (s) return s;
+  const p = c.props, di = ci(p.di ?? 8, 0, 32), dq = ci(p.dq ?? 8, 0, 32), ai = ci(p.ai ?? 2, 0, 8), aq = ci(p.aq ?? 1, 0, 8), relay = plcRelays(p), key = [di, ai, aq, !!p.panel, relay.map(Number).join('')].join(); let s = plcShapes.get(key); if (s) return s;
   const top = ['+24V', 'M', ...range(di, (i) => plcBits('I', i)), ...range(ai, (i) => 'AI' + i)], low = [...range(dq, (i) => (relay[i] ? [plcBits('Q', i), plcBits('L', i)] : [plcBits('Q', i)])).flat(), ...range(aq, (i) => 'AQ' + i), 'M'], names = [...top, ...low];
-  const at = [...top.map((_, i) => [-11 + 2 * i, -6]), ...low.map((_, i) => [-9 + 2 * i, 6])], k = Object.fromEntries(names.map((n, j) => [n, j]).reverse()), right = Math.max(-11 + 2 * top.length, -9 + 2 * low.length, -1);
+  const at = [...top.map((_, i) => [-11 + 2 * i, -6]), ...low.map((_, i) => [-9 + 2 * i, 6])], k = Object.fromEntries(names.map((n, j) => [n, j]).reverse()), right = Math.max(-11 + 2 * top.length, -9 + 2 * low.length, p.panel ? 5 : -1);
   s = { names, at, k, right, relay, I: range(di, (i) => k[plcBits('I', i)]), Q: range(dq, (i) => k[plcBits('Q', i)]), L: range(dq, (i) => (relay[i] ? k[plcBits('L', i)] : -1)), AI: range(ai, (i) => k['AI' + i]), AQ: range(aq, (i) => k['AQ' + i]) }; if (plcShapes.size > 200) plcShapes.clear(); plcShapes.set(key, s); return s;
 }
 /** What of a program the PLC has no pin for: its address, or ''. */
 const plcBeyond = (c, P) => { const s = plcPins(c); return P.used.find((a) => (a.kind === 'I' || a.kind === 'Q' || a.kind === 'AI' || a.kind === 'AQ') && a.i >= s[a.kind].length)?.text || ''; };
+/* The keys on its front: the first one's place, and which one is at q. */
+const PLC_KEYS = -4, plcKey = (c, q) => { const k = Math.round(q[0] - PLC_KEYS); return c.props.panel && k >= 0 && k < 4 && Math.hypot(q[0] - PLC_KEYS - k, q[1] + 0.25) < 0.45 ? k + 1 : 0; };
 const PLC_AT = plcPins({ props: {} }).at, PLC_PINS = plcPins({ props: {} }).names;
 def('plc', {
   name: 'PLC', cat: 'Automation', prefix: 'PLC', plc: true, open: (app, c) => app.openPlc(c), terms: PLC_AT, termNames: PLC_PINS, termsOf: (c) => plcPins(c).at, termNameOf: (c, k) => plcPins(c).names[k], box: (c) => [-13, -6, plcPins(c).right, 6], labelOff: [0, -6.5], joins: (c) => [[1, plcPins(c).names.length - 1]], earth: [1],
-  desc: 'A programmable controller at 24 V. Choose how many digital and analog (0 to 10 V) inputs and outputs it has, and which outputs are relay contacts. Double-tap it to write its program as ladder rungs or states.',
+  desc: 'A programmable controller at 24 V. Choose how many digital and analog (0 to 10 V) inputs and outputs it has, and which outputs are relay contacts. Double-tap it to write its program: as a ladder, as function blocks, or as states. It has a screen, four keys and a clock.',
   props: [{ key: 'prog', hidden: true, label: 'prog', type: 'text' }, { key: 'di', label: 'Digital inputs', def: 8, min: 0, max: 32, int: true, pins: true }, { key: 'dq', label: 'Digital outputs', def: 8, min: 0, max: 32, int: true, pins: true }, { key: 'ai', label: 'Analog inputs', def: 2, min: 0, max: 8, int: true, pins: true }, { key: 'aq', label: 'Analog outputs', def: 1, min: 0, max: 8, int: true, pins: true },
-    { key: 'relay', label: 'Relay outputs', type: 'text', def: '', own: true, pins: true }, { key: 'scan', label: 'Scan time', unit: 's', def: 0.01, min: 1e-4, max: 1 }], label: () => '',
+    { key: 'relay', label: 'Relay outputs', type: 'text', def: '', own: true, pins: true }, { key: 'scan', label: 'Scan time', unit: 's', def: 0.01, min: 1e-4, max: 1 },
+    { key: 'panel', label: 'Screen and keys', type: 'bool', def: true, old: false }, { key: 'clock', label: 'Clock at the start', type: 'text', def: '' }, { key: 'fast', label: 'Clock speed', unit: '×', def: 1, min: 0, max: 1e5 }, { key: 'dst', label: 'Summer time', type: 'select', options: ['off', 'EU', 'US'], names: { off: 'Off', EU: 'Europe', US: 'USA' }, def: 'off' }], label: () => '',
+  grabs: (c, q) => plcKey(c, q) > 0, interact(c, phase, q) { if (phase === 'down') { const k = plcKey(c, q); if (!k) return false; c._z = k; return true; } if (phase === 'up' && c._z) { c._z = 0; return true; } return false; },
   draw(g, c, el) {
     const f = g.fg, m = el?.st?.m, s = plcPins(c), r = s.right - 0.5, W = r + 12.5; g.roundRect(-12.5, -5, W, 10, 0.5, f, g.bg); g.roundRect(-12.5, -5, W, 2, 0.4, f, g.bg); g.roundRect(-12.5, 3, W, 2, 0.4, f, g.bg);
     s.at.forEach(([x, y], k) => { const d = y < 0 ? 1 : -1; g.line(x, y, x, y + d, g.tc(k)); g.circle(x, y + d * 1.45, 0.17, f, g.bg); g.text(s.names[k], x, y + d * 2.35, { size: 0.55, weight: 600, color: f, rotate: true }); });
@@ -135,18 +135,23 @@ def('plc', {
     s.I.forEach((k, i) => led(s.at[k][0], -1.75, m?.I[i], '48,209,88'));
     s.Q.forEach((k, i) => { const x = s.at[k][0], on = m?.Q[i]; if (!s.relay[i]) { led(x, 1.75, on, '255,159,10'); return; }       // (a relay: its contact, between Q and L)
       led(x + 1, 1.2, on, '255,159,10'); g.line(x, 3, x, 2.3, f); g.line(x, 2.3, x + 0.45, 2.3, f); g.line(x + 2, 3, x + 2, 2.3, f); g.line(x + 2, 2.3, x + 1.55, 2.3, f); g.circle(x + 0.45, 2.3, 0.1, f, f); g.circle(x + 1.55, 2.3, 0.1, f, f); g.line(x + 0.45, 2.3, x + 1.55, on ? 2.3 : 1.8, f, 1.3); });
-    const P = c.props.prog ? plcReady(c.props.prog) : null, any = P && (P.rungs.length || P.steps.size), tx = r - 2.9; g.text('PLC', tx, -0.35, { size: 1.15, weight: 700, color: g.muted, rotate: true }); if (P && (P.errors.length || plcBeyond(c, P))) g.text('⚠', tx + 2, -0.35, { size: 0.8, color: '#ff9f0a' });
+    const P = c.props.prog ? plcReady(c.props.prog) : null, any = P?.any, tx = r - 2.9; g.text('PLC', tx, -0.35, { size: 1.15, weight: 700, color: g.muted, rotate: true }); if (P && (P.errors.length || plcBeyond(c, P))) g.text('⚠', tx + 2, -0.35, { size: 0.8, color: '#ff9f0a' });
     g.text(!any ? 'no program' : P.steps.size && m?.X ? P.d.steps.find((q) => q.n === m.X)?.name || `X${m.X}` : 'RUN', tx, 0.75, { size: 0.55, color: any ? '#30b553' : g.muted, rotate: true });
+    if (!c.props.panel) return;      // (the screen: dark green on light, and lit while the program says so; the keys Z1 to Z4)
+    const lit = m?.light && !g.print; g.roundRect(-12, -1.45, 7.2, 2.4, 0.15, f, g.print ? '#fff' : lit ? '#b8e06a' : '#8fa37a'); const rows = m ? plcScreen(m, any ? P : null, s) : []; rows.forEach((t, i) => { if (t.trim()) g.text(t.replace(/ /g, '\u00a0'), -11.8, -1.1 + 0.57 * i, { size: 0.6, weight: 600, align: 'left', color: '#16210b', mono: true, rotate: true }); });
+    for (let i = 0; i < 4; i++) { const on = c._z === i + 1, x = PLC_KEYS + i; g.circle(x, -0.25, 0.38, f, on && !g.print ? '#ff9f0a' : g.bg); g.text(String(i + 1), x, -0.25, { size: 0.45, weight: 700, color: on ? '#fff' : f, rotate: true }); }
   },
   paths: (c) => plcPins(c).at.map(([x, y], k) => ({ pts: [[x, y], [x, y + (y < 0 ? 1 : -1)]], k })),
   mayRest: (k, el) => { const n = plcPins(el.c).names[k]; return n !== '+24V' && n !== 'M'; }, loneV(el, k) { const s = plcPins(el.c), m = el.st.m, q = s.Q.indexOf(k), a = s.AQ.indexOf(k); return q >= 0 ? (m.Q[q] && !s.relay[q] ? 24 : 0) : a >= 0 ? m.AQ[a] : 0; }, reactive: false,
-  init(el) { el.st.m = plcMemory(); el.st.tick = clamp(+el.c.props.scan || 0.01, 1e-4, 1); }, connect(el) { el.idle = el.pts.map((p) => !!p.lone); },
+  init(el) { el.st.m = plcMemory(); el.st.m.t0 = plcClock(el.c.props.clock); el.st.tick = clamp(+el.c.props.scan || 0.01, 1e-4, 1); }, connect(el) { el.idle = el.pts.map((p) => !!p.lone); },
   next: (el) => el.st.tick,
   fire(el, t) {
     const st = el.st, m = st.m, s = plcPins(el.c), T = clamp(+el.c.props.scan || 0.01, 1e-4, 1), V = (k) => (el.idle[k] || !el.simV ? 0 : el.simV(el.n[k])); st.tick = (Math.round(t / T) + 1) * T;
     s.I.forEach((k, i) => { const v = V(k); m.I[i] = v > 11 ? 1 : v < 5 ? 0 : m.I[i]; }); s.AI.forEach((k, i) => { m.AI[i] = Math.round(clamp(V(k), 0, 11) * 2764.8) / 2764.8; });
     for (let i = s.I.length; i < 32; i++) m.I[i] = 0; for (let i = s.AI.length; i < 8; i++) m.AI[i] = 0;
-    if (el.c.props.prog) plcScan(plcReady(el.c.props.prog), m, T); else { m.Q.fill(0); m.AQ.fill(0); }
+    for (const [a, v] of m.force) if (a[0] === 'I') m.I[+a[1] * 8 + +a[3]] = v; else if (a.startsWith('AI')) m.AI[+a[2]] = v;
+    const p = el.c.props; m.fast = Number.isFinite(+p.fast) ? +p.fast : 1; m.clk = m.t0 + t * 1000 * m.fast; m.sum = plcSummer(m.clk, p.dst); for (let i = 0; i < 4; i++) m.Z[i] = el.c._z === i + 1 ? 1 : 0;
+    if (p.prog) plcScan(plcReady(p.prog), m, T); else { m.Q.fill(0); m.AQ.fill(0); m.first = false; }
   },
   stamp(el, S) {
     const n = el.n, m = el.st.m, s = plcPins(el.c); S.G(n[0], 0, 20); S.Isrc(0, n[0], 480);                 // (its own 24 V supply, behind 50 mΩ)
@@ -165,6 +170,8 @@ def('plc', {
       if (!el.idle[k]) { own += ti[k] = m.Q[i] ? (S.V(n[k]) - 24) * PLC_G : 1e-7 * S.V(n[k]); if (ti[k] < -0.5) over = true; }
     });
     for (const k of s.AI) if (!el.idle[k]) own += ti[k] = 1e-5 * S.V(n[k]); s.AQ.forEach((k, i) => { if (!el.idle[k]) own += ti[k] = 0.02 * (S.V(n[k]) - m.AQ[i]); }); ti[1] = -own; el.st.hot = over || ti[0] < -2;
+    // (the fast counter sees every step of the simulation, not only the scans: up at the first input, down at the second)
+    if (S.mode === 'tran' && el.c.props.prog && plcReady(el.c.props.prog).fast) for (let i = 0; i < 2 && i < s.I.length; i++) { const k = s.I[i], v = el.idle[k] ? 0 : S.V(n[k]), w = (m.K.was ||= [0, 0]), on = v > 11 ? 1 : v < 5 ? 0 : w[i]; if (on && !w[i]) { m.K.d += i ? -1 : 1; m.K.f += i ? -1 : 1; } w[i] = on; }
   },
   over: (el) => el.st.hot, scopes: [], measure: () => ({ v: 0, i: 0 }),
   readout(el) {
@@ -186,17 +193,18 @@ def('plc', {
 /* ---------- machines ---------- */
 /* Their signals are 24 V (or 5 V or 3.3 V, for a microcontroller), against the circuit's ground; each has its own power. d.io(values) says what pins one
    has: ins, outs (names; a name with ~ is an analog output, 0 to 10 V), its half width w and its box [top, bottom], and links: { in, out }, the places of
-   the pins IN and OUT by which machines pass on what they carry (d.link: 'water' or 'boxes'). d: start(), go(st, u, dt, p, c, el) → the outputs' values,
+   the pins IN and OUT (or only one of them) by which machines pass on what they carry (d.link: 'water' or 'boxes'), and say: { name: [line, line] }, names written in two lines. d: start(), go(st, u, dt, p, c, el) → the outputs' values,
    draw. A signal's name is written beside its terminal. Without at (a place for each pin) they are in a column at each side.
    Water is a voltage, FLOW for each litre a second, whatever the signals' level; several OUTs on one IN add up, one OUT on several INs is shared out. A
-   box is a pulse, 0.6 of the level for a red one, 0.8 for a black and all of it for a silver one; between conveyors it is handed over as it is, so none gets lost. */
-const M_IN = 2200, FLOW = 0.1, M_LEVEL = (p) => ([5, 3.3].includes(+p.level) ? +p.level : 24), mShapes = new Map();
+   box is a pulse, 0.6 of the level for a red one, 0.8 for a black and all of it for a silver one, 0.04 less when it is upside down and 0.08 less when it is
+   drilled (boxLevel); between machines it is handed over as it is, so none gets lost. */
+const M_IN = 2200, FLOW = 0.1, M_LEVEL = (p) => ([5, 3.3].includes(+p.level) ? +p.level : 24), mShapes = new Map(), mKnown = new WeakMap();
 const many = (name, n) => (n === 1 ? [name] : range(n, (i) => name + (i + 1)));
 function mShape(type, d, c) {
-  const o = d.io(c.props), key = type + JSON.stringify(o); let s = mShapes.get(key); if (s) return s;
-  const W = o.w, L = o.ins.length, H = o.outs.length, y0 = -Math.floor(Math.max(L, H) / 2) * 2 + (o.shift || 0), side = o.at || [...o.ins.map((_, i) => [-W - 1, y0 + 2 * i]), ...o.outs.map((_, i) => [W + 1, y0 + 2 * i])], links = o.links ? [o.links.in, o.links.out] : [];
-  const B = [-W, o.box[0], W, o.box[1]], ys = [...side, ...links].map((q) => q[1]); s = { ...o, L, H, side: L + H, in: links.length ? L + H : -1, out: links.length ? L + H + 1 : -1, terms: [...side, ...links], names: [...o.ins, ...o.outs.map((n) => n.replace('~', '')), ...(links.length ? ['IN', 'OUT'] : [])], B, box: [-W - 1, Math.min(B[1], ...ys), W + 1, Math.max(B[3], ...ys)] };
-  s.dir = s.terms.map(([x, y]) => (x === -W - 1 ? [1, 0] : x === W + 1 ? [-1, 0] : y < 0 ? [0, 1] : [0, -1])); if (mShapes.size > 300) mShapes.clear(); mShapes.set(key, s); return s;
+  const o = d.io(c.props); let s = mKnown.get(o); if (s) return s; const key = type + JSON.stringify(o); s = mShapes.get(key); if (s) return s;     // (d.io may give the same object each time)
+  const W = o.w, L = o.ins.length, H = o.outs.length, y0 = -Math.floor(Math.max(L, H) / 2) * 2 + (o.shift || 0), side = o.at || [...o.ins.map((_, i) => [-W - 1, y0 + 2 * i]), ...o.outs.map((_, i) => [W + 1, y0 + 2 * i])], ways = ['in', 'out'].filter((w) => o.links?.[w]), links = ways.map((w) => o.links[w]), way = (w) => (ways.includes(w) ? L + H + ways.indexOf(w) : -1);
+  const B = [-W, o.box[0], W, o.box[1]], ys = [...side, ...links].map((q) => q[1]); s = { ...o, L, H, side: L + H, in: way('in'), out: way('out'), terms: [...side, ...links], names: [...o.ins, ...o.outs.map((n) => n.replace('~', '')), ...ways.map((w) => w.toUpperCase())], B, box: [-W - 1, Math.min(B[1], ...ys), W + 1, Math.max(B[3], ...ys)] };
+  s.dir = s.terms.map(([x, y]) => (x === -W - 1 ? [1, 0] : x === W + 1 ? [-1, 0] : y < 0 ? [0, 1] : [0, -1])); if (mShapes.size > 300) mShapes.clear(); mShapes.set(key, s); mKnown.set(o, s); return s;
 }
 function machine(type, d) {
   const S0 = (c) => mShape(type, d, c), topOf = (p) => (d.top ? d.top(p) : M_LEVEL(p) === 24 ? 10 : M_LEVEL(p)), props = [{ key: 'level', label: 'Signals', type: 'select', options: ['24', '5', '3.3'], names: { 24: '24 V (PLC)', 5: '5 V (microcontroller)', 3.3: '3.3 V (Pico, ESP32)' }, def: '24' }, ...(d.props || [])], usual = { type, props: Object.fromEntries(props.map((p) => [p.key, p.def])) }, at0 = S0(usual);
@@ -204,10 +212,11 @@ function machine(type, d) {
     name: d.name, cat: 'Automation', prefix: d.prefix || 'MC', desc: d.desc, terms: at0.terms, termNames: at0.names, termsOf: (c) => S0(c).terms, termNameOf: (c, k) => S0(c).names[k], pinKey: (n) => String(n).replace(/^(PUMP|PUSH|EYE|METAL|WALK)1$/, '$1').replace(/^END$/, 'EYEOUT').replace(/^CAR$/, 'CAR2'), box: (c) => S0(c).box, labelOff: (c) => [0, S0(c).box[1] - 0.5], machine: true, link: d.link, tells: d.tells, label: () => '',
     props, ...(d.more || {}), noBias: true,
     draw(g, c, el) {
-      const f = g.fg, { terms, names, dir, B, side, over } = S0(c), W = B[2], st = el?.st; terms.forEach(([x, y], k) => g.line(x, y, x + dir[k][0], y + dir[k][1], g.tc(k))); g.roundRect(-W, B[1], 2 * W, B[3] - B[1], 0.5, f, g.bg);
+      const f = g.fg, { terms, names, dir, B, side, over, say, in: a } = S0(c), W = B[2], st = el?.st; terms.forEach(([x, y], k) => g.line(x, y, x + dir[k][0], y + dir[k][1], g.tc(k))); g.roundRect(-W, B[1], 2 * W, B[3] - B[1], 0.5, f, g.bg);
       terms.forEach(([x, y], k) => {
-        const [dx, dy] = dir[k], on = k >= side ? (k === side ? st?.got : st?.send) > 0 : st?.lit?.[k];
-        if (dx) g.text(names[k], x + dx * 1.35, y, { size: 0.5, weight: 600, align: dx > 0 ? 'left' : 'right', color: on ? '#ff9500' : g.muted, rotate: true }); else g.text(names[k], x + (over ? 0 : 0.45), y + dy * (over ? 1.6 : 1.5), { size: 0.5, weight: 600, align: over ? 'center' : 'left', color: on ? (over ? '#ff9500' : '#0a84ff') : g.muted, rotate: true });
+        const [dx, dy] = dir[k], on = k >= side ? (k === a ? st?.got : st?.send) > 0 : st?.lit?.[k], two = say?.[names[k]];
+        if (dy && two) two.forEach((q, i) => g.text(q, x, y + dy * (1.6 + 0.62 * (dy > 0 ? i : two.length - 1 - i)), { size: 0.5, weight: 600, color: on ? '#ff9500' : g.muted, rotate: true }));
+        else if (dx) g.text(two?.join(' ') || names[k], x + dx * 1.35, y, { size: 0.5, weight: 600, align: dx > 0 ? 'left' : 'right', color: on ? '#ff9500' : g.muted, rotate: true }); else g.text(names[k], x + (over ? 0 : 0.45), y + dy * (over ? 1.6 : 1.5), { size: 0.5, weight: 600, align: over ? 'center' : 'left', color: on ? (over ? '#ff9500' : '#0a84ff') : g.muted, rotate: true });
       });
       d.draw(g, c, st?.out ? st : d.start(c.props), c.props, S0(c));
     },
@@ -215,14 +224,14 @@ function machine(type, d) {
     loneV(el, k) { const s = S0(el.c); return k < s.L || k === s.in ? 0 : k === s.out ? el.st.send || 0 : el.st.out?.[k - s.L] || 0; },
     /** Which machines its OUT leads to, and how what comes in at its IN is shared. */
     connect(el, net) {
-      el.idle = el.pts.map((p) => !!p.lone); el.to = []; el.ring = undefined; el.fed = 0; el.share = 1; el.self = el.odd = false; const s = S0(el.c); if (s.in < 0) return;
+      el.idle = el.pts.map((p) => !!p.lone); el.to = []; el.ring = undefined; el.fed = 0; el.share = 1; el.self = el.odd = false; const s = S0(el.c); if (s.in < 0 && s.out < 0) return;
       const nodeOf = (e, way) => { if (!e.def.machine || !e.def.link) return -1; const q = e.def.shapeOf(e.c), k = q[way]; return k < 0 || e.pts[k].lone || !(e.n[k] > 0) ? -1 : e.n[k]; }, a = nodeOf(el, 'in'), b = nodeOf(el, 'out'); let ins = 0;
       for (const e of net.elements) {
         if (!e.def.link) continue; const i = nodeOf(e, 'in'), o = nodeOf(e, 'out'), same = e.def.link === d.link; if (a > 0 && o === a) { if (same) el.fed++; else el.odd = true; } if (a > 0 && i === a && same) ins++; if (b > 0 && i === b) { if (same) el.to.push(e); else el.odd = true; }
       }
       el.self = a > 0 && a === b; if (el.fed) el.share = el.fed / ins;
     },
-    inspect(app, host, c) { if (!isNew(c.props)) app.actions(host, [['rotate', 'Renew this part', () => { reshapePart(app.circuit, c, () => { d.renew?.(c.props); c.props.rev = 2; }); app.commit(); app.refreshInspector(true); }, 'wide']]); d.inspect?.(app, host, c); },
+    inspect(app, host, c) { if (props.includes(REV) && !isNew(c.props)) app.actions(host, [['rotate', 'Renew this part', () => { reshapePart(app.circuit, c, () => { d.renew?.(c.props); c.props.rev = 2; }); app.commit(); app.refreshInspector(true); }, 'wide']]); d.inspect?.(app, host, c); },
     shapeOf: S0, topOf, wrong: (c, el) => (el?.self ? d.selfText : el?.odd ? 'its IN or OUT is joined to a machine that carries something else' : ''),
     init(el) { const s = S0(el.c); Object.assign(el.st, d.start(el.c.props), { out: s.outs.map(() => 0), lit: [], u: s.ins.map(() => 0), send: 0, got: 0, come: [] }); },
     stamp(el, S) {
@@ -274,7 +283,24 @@ machine('m_tank', {
 /* The conveyor, along x: 2 grid steps are 10 cm. A pusher's sensors look at the place in front of it. Its boxes are red (0: only light barriers see them),
    black (1: only metal sensors do) or silver (2: both). Before rev 2 there was one pusher, and an END that sees any box; its boxes are red and silver. */
 const pushersOf = (p) => (isNew(p) ? ci(p.pushers ?? 3, 0, 6) : 1), beltHalf = (p) => 9.2 + 4 * (Math.max(1, pushersOf(p)) - 1), pushAt = (p) => { const n = pushersOf(p); return range(n, (i) => 8 * i - 4 * (n - 1)); };
-const BOXES = [['#ff453a', 0.6], ['#2c2c2e', 0.8], ['#c3c9d1', 1]], bySight = (b) => b.k !== 1, byField = (b) => b.k !== 0, inBin = (st, i) => (st.bin[i] || []).reduce((a, b) => a + b, 0), countOf = (l) => `${l?.[0] || 0} red, ${l?.[1] || 0} black, ${l?.[2] || 0} silver`;
+/* What a box is, in one number k: its colour (k % 3), 3 more when it is upside down and 6 more when it is drilled (the MPS stations, js/mps.js, do and mind that;
+   a conveyor only carries it on). */
+const BOXES = [['#ff453a', 0.6], ['#2c2c2e', 0.8], ['#c3c9d1', 1]], colourOf = (k) => k % 3, isDown = (k) => k % 6 > 2, isDrilled = (k) => k > 5, boxLevel = (k) => BOXES[k % 3][1] - (isDown(k) ? 0.04 : 0) - (isDrilled(k) ? 0.08 : 0);
+/** Which box a pulse of this height means (a part of the signals' level). One that is none of theirs, made by hand, is a plain box of the nearest colour. */
+const boxFor = (q) => { const k = range(12, (i) => i).find((i) => Math.abs(boxLevel(i) - q) < 0.015); return k ?? (q > 0.9 ? 2 : q > 0.7 ? 1 : 0); };
+/** The pulses at a machine's IN, as boxes that wait to come in (st.come). */
+function boxesIn(st, el, level, dt) { if (el.fed) return; const hi = st.got > 0.4 * level; if (hi && !st.high) { st.high = 1e-9; st.peak = 0; } if (st.high) { st.peak = Math.max(st.peak, st.got); st.high += dt; if (!hi) { st.come.push(boxFor(st.peak / level)); st.high = 0; } } }
+/** A box leaves by OUT: a pulse, and handed to the next machine. */
+function boxOut(st, el, k) { if (st.pulse.length < 200) st.pulse.push(boxLevel(k)); if (el.to.length) { const q = el.to[(st.turn = ((st.turn || 0) + 1) % el.to.length)].st; if ((q.come ||= []).length < 500) q.come.push(k); } }
+/** The pulses at OUT: 0.1 s a box, and 0.05 s between two. */
+function boxPulse(st, level, dt) { if (st.pulse.length) { st.pt += dt; st.send = st.pt < 0.1 ? st.pulse[0] * level : 0; if (st.pt >= 0.15) { st.pulse.shift(); st.pt = 0; } } else st.send = 0; }
+/** A box from the side, open at its top: its middle, its size, and up: 1, or −1 upside down (between them: turning over). A drilled one has a hole in its bottom. */
+function drawBox(g, x, y, w, h, k, up = 1, line = null) {
+  const c = colourOf(k), f = line || g.fg, a = 0.23 * w, X = w / 2, Y = (h / 2) * up, d = Y - 0.38 * h * up, fill = g.print ? ['#fff', '#555', '#ccc'][c] : BOXES[c][0]; if (Math.abs(up) < 0.06) { g.line(x - X, y, x + X, y, f, 1.5); return; }
+  g.poly([[-X, -Y], [a - X, -Y], [a - X, d], [X - a, d], [X - a, -Y], [X, -Y], [X, Y], [-X, Y]].map(([p, q]) => [x + p, y + q]), f, true, fill); if (isDrilled(k)) { g.shape((q) => q.rect(x - 0.08 * w, y + Math.min(d, Y), 0.16 * w, Math.abs(Y - d)), f, g.bg); }
+  if (c === 2) { const s = 0.09 * w; g.line(x - X + 0.1 * w, y + Y * 0.5, x - X + 0.1 * w + s, y + Y * 0.05, '#fff', 1.3); }
+}
+const bySight = (b) => b.k % 3 !== 1, byField = (b) => b.k % 3 !== 0, inBin = (st, i) => (st.bin[i] || []).reduce((a, b) => a + b, 0), countOf = (l) => `${l?.[0] || 0} red, ${l?.[1] || 0} black, ${l?.[2] || 0} silver`;
 /** What is on the belt when it has become longer or shorter: at the same place from its start; what lies beyond its end, or before a pusher that is gone, goes. */
 function beltFit(st, p) {
   const E = beltHalf(p), n = pushersOf(p); if (st.E !== undefined && (st.E !== E || st.n !== n)) { const d = st.E - E; st.box = st.box.filter((b) => { b.x += d; return b.off === undefined && b.x <= E + 1.4; }); for (const l of [st.arm, st.bin, st.eye, st.met]) if (l.length > n) l.length = n; } st.E = E; st.n = n;
@@ -299,14 +325,13 @@ machine('m_belt', {
     const room = () => !st.box.some((b) => b.x < 1.8 - E && b.off === undefined), rnd = () => { st.k++; return Math.abs(Math.sin(st.k * 127.1 + 3.7) * 43758.5453) % 1; }, put = (k) => st.box.push({ x: -0.4 - E, y: 0, k });
     const kind = () => { const r = rnd(); if (!now) return r < p.share ? 2 : 0; const w = [p.red, p.black, p.silver].map((v) => Math.max(0, +v || 0)), q = r * (w[0] + w[1] + w[2]); return q < w[0] || !(w[1] + w[2]) ? 0 : q < w[0] + w[1] ? 1 : 2; };
     st.wired = now && el.idle[mBelt.in(c)] === false;
-    if (st.wired) { if (!el.fed) { const hi = st.got > 0.4 * level; if (hi && !st.high) { st.high = 1e-9; st.peak = 0; } if (st.high) { st.peak = Math.max(st.peak, st.got); st.high += dt; if (!hi) { const q = st.peak / level; st.come.push(q > 0.9 ? 2 : q > 0.7 ? 1 : 0); st.high = 0; } } } if (st.come.length && room()) put(st.come.shift()); }
+    if (st.wired) { boxesIn(st, el, level, dt); if (st.come.length && room()) put(st.come.shift()); }
     // (a ring of conveyors gets its first boxes from itself: nothing else would bring any)
     if (!st.wired || (st.k < 3 && ringOf(el))) { st.next -= dt; if (st.next <= 0 && room()) { put(kind()); st.next = Math.max(0.2, +p.every); } }
     for (let i = 0; i < n; i++) st.arm[i] = clamp((st.arm[i] || 0) + (u[1 + i] ? 6 : -6) * dt, 0, 1);
     for (const b of st.box) { if (b.off === undefined) { b.x += V * dt; const i = at.findIndex((x, j) => Math.abs(b.x - x) < 1 && st.arm[j] > 0.35); if (i >= 0) b.off = i; } if (b.off !== undefined) b.y = Math.min(3.4, Math.max(b.y, (st.arm[b.off] || 0) * 2.4) + ((st.arm[b.off] || 0) > 0.9 || b.y > 2 ? 5 * dt : 0)); }
-    st.box = st.box.filter((b) => { if (b.y >= 3.4) { (st.bin[b.off] ||= [0, 0, 0])[b.k]++; return false; } if (b.x > E + 1.4) { st.gone[b.k]++; if (now) { if (st.pulse.length < 200) st.pulse.push(BOXES[b.k][1]); if (el.to.length) { const q = el.to[(st.turn = ((st.turn || 0) + 1) % el.to.length)].st; if ((q.come ||= []).length < 500) q.come.push(b.k); } } return false; } return true; });
-    // (what goes out: 0.1 s a box, and 0.05 s between two)
-    if (st.pulse.length) { st.pt += dt; st.send = st.pt < 0.1 ? st.pulse[0] * level : 0; if (st.pt >= 0.15) { st.pulse.shift(); st.pt = 0; } } else st.send = 0;
+    st.box = st.box.filter((b) => { if (b.y >= 3.4) { (st.bin[b.off] ||= [0, 0, 0])[colourOf(b.k)]++; return false; } if (b.x > E + 1.4) { st.gone[colourOf(b.k)]++; if (now) boxOut(st, el, b.k); return false; } return true; });
+    boxPulse(st, level, dt);
     const see = (x) => { const b = st.box.find((q) => q.off === undefined && Math.abs(q.x - x) < 0.9); return [!!b && bySight(b), !!b && byField(b)]; }; at.forEach((x, i) => { [st.eye[i], st.met[i]] = see(x); }); st.on = u[0];
     if (!now) { st.end = st.box.some((b) => b.off === undefined && b.x > E - 0.6); return [st.eye[0], st.met[0], st.end]; }
     st.e2 = [...see((at[0] ?? 0) - 6.5), ...see((at[n - 1] ?? 0) + 6.5)]; return [st.e2[0], st.e2[1], ...at.flatMap((_, i) => [st.eye[i], st.met[i]]), st.e2[2], st.e2[3], ...at.flatMap((_, i) => { const m = inBin(st, i); return [m >= Math.max(1, p['at' + (i + 1)] ?? 5) ? 1 : 0, m / Math.max(1, p['full' + (i + 1)] ?? 10)]; })];
@@ -315,7 +340,7 @@ machine('m_belt', {
   draw(g, c, st, p, s) {
     beltFit(st, p); const f = g.fg, now = isNew(p), E = beltHalf(p), at = pushAt(p), n = at.length, red = '255,69,58', blue = '10,132,255', sum = (l) => (l || []).reduce((a, b) => a + b, 0); g.roundRect(-E - 1, 0.4, 2 * E + 2, 1.5, 0.75, f, g.bg); const N = Math.round((2 * E + 0.4) / 1.88) + 1; for (let i = 0; i < N; i++) { const x = -E - 0.2 + (i * (2 * E + 0.4)) / (N - 1), a = st.x * 1.4; g.circle(x, 1.15, 0.5, f, g.bg); g.line(x, 1.15, x + 0.42 * Math.cos(a), 1.15 + 0.42 * Math.sin(a), f, 0.7); }
     at.forEach((x, i) => { if (now) { const m = inBin(st, i), h = 2.4 * Math.min(1, m / Math.max(1, p['full' + (i + 1)] ?? 10)), y = s.B[3] - 1.1; if (h) g.shape((q) => q.rect(x - 1.6, 5 - h, 3.2, h), 'transparent', g.print ? '#ddd' : 'rgba(142,142,147,0.35)'); mLead(g, m >= Math.max(1, p['at' + (i + 1)] ?? 5), [x - 1.6, 4.4], [x - 2, 4.4], [x - 2, y]); mLead(g, m > 0, [x + 1.6, 4.4], [x + 2, 4.4], [x + 2, y]); } g.poly([[x - 1.6, 2.6], [x - 1.6, 5], [x + 1.6, 5], [x + 1.6, 2.6]], f); g.text(`${sum(st.bin[i])}`, x, 4.3, { size: 0.7, weight: 600, color: g.muted, rotate: true }); if (now) g.text(String(p['name' + (i + 1)] || '').slice(0, 12), x, 5.8, { size: 0.65, weight: 600, color: f, rotate: true }); }); g.text(`${sum(st.gone)}`, E + 0.2, 2.9, { size: 0.6, color: g.muted, rotate: true });
-    for (const b of st.box) { g.roundRect(b.x - 0.8, -1.25 + b.y, 1.6, 1.6, 0.12, f, g.print ? ['#fff', '#555', '#ccc'][b.k] : BOXES[b.k][0]); if (b.k === 2) { g.line(b.x - 0.5, -0.4 + b.y, b.x, -0.95 + b.y, '#fff', 1.4); g.line(b.x - 0.35, -0.05 + b.y, b.x + 0.5, -0.95 + b.y, '#fff', 0.8); } }
+    for (const b of st.box) drawBox(g, b.x, b.y - 0.45, 1.6, 1.6, b.k, isDown(b.k) ? -1 : 1);
     /* A sensor: its housing, which lights up, and what it looks with (a beam of light down to the belt; a magnetic field). Its pin is above it. */
     const sensor = (x, name, on, rgb, tx) => {
       const col = on ? `rgb(${rgb})` : g.muted; if (now) g.line(x, -5, x, -3.75, col, on ? 1.6 : 1); if (on && !g.print) g.glow(x, -3.2, 1.9, rgb, 0.55); g.roundRect(x - 1.1, -3.75, 2.2, 1.1, 0.2, f, on ? (g.print ? '#ccc' : `rgb(${rgb})`) : g.bg); g.text(name, x, -3.2, { size: 0.52, weight: 700, color: on && !g.print ? '#fff' : f, rotate: true });

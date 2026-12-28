@@ -116,11 +116,18 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
 ## PLC
 
 - A program is data only (`plcProgram` reads it, only known things of the right kind and size): expressions are read by `plcExpr`, never run
-  as code. What an older program does must not change. Its form is described at the top of `js/plc.js`, in `js/nova.js` (Nova writes programs) and in the
-  skill's `SKILL.md`: change them together.
+  as code. What an older program does must not change. Its form is described at the top of `js/plc.js`, `js/plcfn.js` (the ladder) and `js/fbd.js` (the blocks), in `js/nova.js` (Nova writes programs) and in the
+  skill's `SKILL.md`: change them together. Both languages follow Zelio Soft 2 (its guide is in `docs/datasheets/`).
+- The ladder is a sheet of lines. Rungs, as programs had before and as they are still written by hand, are turned into one when they are read (`ldFromRungs`), and must do exactly the same: after a change there, or in
+  `plcTimer`, run random rungs on the last release's engine (`git show`, or `dist/` in a frame) and on this one, and compare every bit, timer and counter after each scan.
+- The MPS examples, and some of the others, have one plan each (a chart of states with rungs beside it, `js/labexamples.js`), which `js/steps.js` writes as a ladder (`asLadder`), as blocks (`asBlocks`), and as the chart with blocks beside it (`asChart`). After a change to a plan or to
+  `js/steps.js`, run both and compare what the machines did.
+- A new function block is one entry in `js/fbd.js`: its pins, settings and `run`. Its description is translated; its name and pins are not. What it keeps goes into its state `s`, by the block's id.
 - How many pins a PLC has, and which outputs are relays, is in its values: `plcPins(c)` says what is where.
 - Machines are made with `machine()`: their signals are 24 V, or 5 or 3.3 V for a microcontroller. Their pins depend on their values (`io`); what they carry goes from OUT to
   another one's IN: water as a voltage (0.1 V for each L/s), boxes handed over directly, with a pulse to be seen. None may get lost.
+- A box is one number k (`js/plc.js`: `colourOf`, `isDown`, `isDrilled`; its pulse is `boxLevel`), carried by the conveyor and by the MPS stations of `js/mps.js` alike. Plain ones keep the pulses they always had (0.6, 0.8, 1). A
+  station’s mistakes go through `fault`, parts that fall through `lose`: none may vanish otherwise. After a change, run “The whole MPS line” for a few minutes: every part has to be in the order it was dispensed, and nothing at fault.
 - Examples are listed in the order of `EXAMPLE_ORDER` (`js/labexamples.js`), as the parts are: a new one gets its place there.
 
 ## Values and pins that came later

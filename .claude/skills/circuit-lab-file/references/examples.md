@@ -527,130 +527,6 @@ V2 rail +=VCC2 v=12
 ```
 settings: dt 0.001, rate 0.96
 
-### Adder from gates (FPGA as a schematic, schematic)
-Double-tap the board to go inside. BTN0 + BTN1 on the lights, in binary.
-```
-F1 fpga GND=N1 GND=N1
-```
-settings: dt 0.0001, rate 1
-
-### Adder from sheets (FPGA as a schematic, schematic)
-A full adder is a sheet, used twice: open one. LED1–0 + LED3–2, the sum on LED6–4.
-```
-F1 fpga GND=N1 GND=N1
-```
-settings: dt 0.0001, rate 1
-
-### Running light (FPGA as a schematic, schematic)
-A counter and a decoder: one light after another. Hold BTN0 and it runs the other way.
-```
-F1 fpga GND=N1 GND=N1
-```
-settings: dt 0.0001, rate 1
-
-### Counting digit (FPGA as a schematic, schematic)
-A slow clock, a counter to 9 and a decoder. BTN0 sets it to 0.
-```
-F1 fpga GND=GND GND=GND IO16=N1 IO17=N2 IO18=N3 IO19=N4 IO20=N5 IO21=N6 IO22=N7
-DS1 seg7 a=N8 b=N9 c=N10 d=N11 e=N12 f=N13 g=N14 CC=GND
-R1 resistor 1=N1 2=N8 r=68
-R2 resistor 1=N2 2=N9 r=68
-R3 resistor 1=N3 2=N10 r=68
-R4 resistor 1=N4 2=N11 r=68
-R5 resistor 1=N5 2=N12 r=68
-R6 resistor 1=N6 2=N13 r=68
-R7 resistor 1=N7 2=N14 r=68
-```
-settings: dt 0.0001, rate 1
-
-### Two lights fading (FPGA as a schematic, schematic)
-PWM drawn: a fast counter compared with a slow one. As LED0 grows brighter, LED7 fades.
-```
-F1 fpga GND=N1 GND=N1
-```
-settings: dt 0.0001, rate 1
-
-### Electronic dice (FPGA as a schematic, schematic)
-While BTN0 is held it counts ten thousand times a second; let go, and it shows 1 to 6.
-```
-F1 fpga GND=GND GND=GND IO16=N1 IO17=N2 IO18=N3 IO19=N4 IO20=N5 IO21=N6 IO22=N7
-DS1 seg7 a=N8 b=N9 c=N10 d=N11 e=N12 f=N13 g=N14 CC=GND
-R1 resistor 1=N1 2=N8 r=68
-R2 resistor 1=N2 2=N9 r=68
-R3 resistor 1=N3 2=N10 r=68
-R4 resistor 1=N4 2=N11 r=68
-R5 resistor 1=N5 2=N12 r=68
-R6 resistor 1=N6 2=N13 r=68
-R7 resistor 1=N7 2=N14 r=68
-```
-settings: dt 0.0001, rate 1
-
-### Binary counter (FPGA, code)
-A 26-bit counter at 12 MHz, its top bits on the lights. Hold BTN0 to stop it, BTN1 to count down.
-```
-F1 fpga GND=GND GND=GND IO16=N1
-R1 resistor 1=N1 2=N2 r=220
-D1 led A=N2 K=GND color=green
-```
-settings: dt 0.0001, rate 1
-
-### Breathing light (FPGA, code)
-PWM made of a counter and a comparator: no processor, no program.
-```
-F1 fpga GND=GND GND=GND IO16=N1
-R1 resistor 1=N1 2=N2 r=100
-D1 led A=N2 K=GND color=blue vf=2.8
-```
-settings: dt 0.0001, rate 0.2
-
-### Traffic light (FPGA, code)
-A state machine. The button asks for green; pins.pcf says which port is which pin.
-```
-F1 fpga GND=GND IO0=N1 GND=GND IO16=N2 IO19=N3 IO22=N4
-R1 resistor 1=N2 2=N5 r=220
-D1 led A=N5 K=GND
-R2 resistor 1=N3 2=N6 r=220
-D2 led A=N6 K=GND color=yellow
-R3 resistor 1=N4 2=N7 r=220
-D3 led A=N7 K=GND color=green
-S1 button 1=GND 2=N1
-```
-settings: dt 0.0001, rate 1
-
-### Stopwatch (FPGA, code)
-BTN0 starts and stops it, BTN1 sets it to 0. Three files, each a module.
-```
-F1 fpga GND=GND GND=GND IO16=N1 IO17=N2 IO18=N3 IO19=N4 IO20=N5 IO21=N6 IO22=N7 IO24=N8 IO25=N9 IO26=N10 IO27=N11 IO28=N12 IO29=N13 IO30=N14 IO31=N15
-DS1 seg7 a=N16 b=N17 c=N18 d=N19 e=N20 f=N21 g=N22 dp=N23 CC=GND
-R1 resistor 1=N8 2=N16 r=68
-R2 resistor 1=N9 2=N17 r=68
-R3 resistor 1=N10 2=N18 r=68
-R4 resistor 1=N11 2=N19 r=68
-R5 resistor 1=N12 2=N20 r=68
-R6 resistor 1=N13 2=N21 r=68
-R7 resistor 1=N14 2=N22 r=68
-R8 resistor 1=N15 2=N23 r=68
-DS2 seg7 a=N24 b=N25 c=N26 d=N27 e=N28 f=N29 g=N30 CC=GND
-R9 resistor 1=N1 2=N24 r=68
-R10 resistor 1=N2 2=N25 r=68
-R11 resistor 1=N3 2=N26 r=68
-R12 resistor 1=N4 2=N27 r=68
-R13 resistor 1=N5 2=N28 r=68
-R14 resistor 1=N6 2=N29 r=68
-R15 resistor 1=N7 2=N30 r=68
-```
-settings: dt 0.0001, rate 1
-
-### Parking sensor (FPGA, code)
-It times the echo in clock cycles: 696 are 1 cm. Set the distance on the sensor.
-```
-F1 fpga 5V=5V GND=GND GND=GND IO16=N1 IO20=N2
-US1 ultrasonic VCC=5V TRIG=N1 ECHO=N3 GND=GND dist=42
-R1 resistor 1=N3 2=N2 r=1k
-R2 resistor 1=N2 2=GND r=2k
-```
-settings: dt 0.0001, rate 1
-
 ### Blink (Arduino, code)
 The first program of every Arduino. Double-tap the board to change it.
 ```
@@ -1177,6 +1053,130 @@ OLED1 oled GND=GND VCC=3V3 SCL=SCL SDA=SDA
 ```
 settings: dt 0.0001, rate 1
 
+### Adder from gates (FPGA as a schematic, schematic)
+Double-tap the board to go inside. BTN0 + BTN1 on the lights, in binary.
+```
+F1 fpga GND=N1 GND=N1
+```
+settings: dt 0.0001, rate 1
+
+### Adder from sheets (FPGA as a schematic, schematic)
+A full adder is a sheet, used twice: open one. LED1–0 + LED3–2, the sum on LED6–4.
+```
+F1 fpga GND=N1 GND=N1
+```
+settings: dt 0.0001, rate 1
+
+### Running light (FPGA as a schematic, schematic)
+A counter and a decoder: one light after another. Hold BTN0 and it runs the other way.
+```
+F1 fpga GND=N1 GND=N1
+```
+settings: dt 0.0001, rate 1
+
+### Counting digit (FPGA as a schematic, schematic)
+A slow clock, a counter to 9 and a decoder. BTN0 sets it to 0.
+```
+F1 fpga GND=GND GND=GND IO16=N1 IO17=N2 IO18=N3 IO19=N4 IO20=N5 IO21=N6 IO22=N7
+DS1 seg7 a=N8 b=N9 c=N10 d=N11 e=N12 f=N13 g=N14 CC=GND
+R1 resistor 1=N1 2=N8 r=68
+R2 resistor 1=N2 2=N9 r=68
+R3 resistor 1=N3 2=N10 r=68
+R4 resistor 1=N4 2=N11 r=68
+R5 resistor 1=N5 2=N12 r=68
+R6 resistor 1=N6 2=N13 r=68
+R7 resistor 1=N7 2=N14 r=68
+```
+settings: dt 0.0001, rate 1
+
+### Two lights fading (FPGA as a schematic, schematic)
+PWM drawn: a fast counter compared with a slow one. As LED0 grows brighter, LED7 fades.
+```
+F1 fpga GND=N1 GND=N1
+```
+settings: dt 0.0001, rate 1
+
+### Electronic dice (FPGA as a schematic, schematic)
+While BTN0 is held it counts ten thousand times a second; let go, and it shows 1 to 6.
+```
+F1 fpga GND=GND GND=GND IO16=N1 IO17=N2 IO18=N3 IO19=N4 IO20=N5 IO21=N6 IO22=N7
+DS1 seg7 a=N8 b=N9 c=N10 d=N11 e=N12 f=N13 g=N14 CC=GND
+R1 resistor 1=N1 2=N8 r=68
+R2 resistor 1=N2 2=N9 r=68
+R3 resistor 1=N3 2=N10 r=68
+R4 resistor 1=N4 2=N11 r=68
+R5 resistor 1=N5 2=N12 r=68
+R6 resistor 1=N6 2=N13 r=68
+R7 resistor 1=N7 2=N14 r=68
+```
+settings: dt 0.0001, rate 1
+
+### Binary counter (FPGA, code)
+A 26-bit counter at 12 MHz, its top bits on the lights. Hold BTN0 to stop it, BTN1 to count down.
+```
+F1 fpga GND=GND GND=GND IO16=N1
+R1 resistor 1=N1 2=N2 r=220
+D1 led A=N2 K=GND color=green
+```
+settings: dt 0.0001, rate 1
+
+### Breathing light (FPGA, code)
+PWM made of a counter and a comparator: no processor, no program.
+```
+F1 fpga GND=GND GND=GND IO16=N1
+R1 resistor 1=N1 2=N2 r=100
+D1 led A=N2 K=GND color=blue vf=2.8
+```
+settings: dt 0.0001, rate 0.2
+
+### Traffic light (FPGA, code)
+A state machine. The button asks for green; pins.pcf says which port is which pin.
+```
+F1 fpga GND=GND IO0=N1 GND=GND IO16=N2 IO19=N3 IO22=N4
+R1 resistor 1=N2 2=N5 r=220
+D1 led A=N5 K=GND
+R2 resistor 1=N3 2=N6 r=220
+D2 led A=N6 K=GND color=yellow
+R3 resistor 1=N4 2=N7 r=220
+D3 led A=N7 K=GND color=green
+S1 button 1=GND 2=N1
+```
+settings: dt 0.0001, rate 1
+
+### Stopwatch (FPGA, code)
+BTN0 starts and stops it, BTN1 sets it to 0. Three files, each a module.
+```
+F1 fpga GND=GND GND=GND IO16=N1 IO17=N2 IO18=N3 IO19=N4 IO20=N5 IO21=N6 IO22=N7 IO24=N8 IO25=N9 IO26=N10 IO27=N11 IO28=N12 IO29=N13 IO30=N14 IO31=N15
+DS1 seg7 a=N16 b=N17 c=N18 d=N19 e=N20 f=N21 g=N22 dp=N23 CC=GND
+R1 resistor 1=N8 2=N16 r=68
+R2 resistor 1=N9 2=N17 r=68
+R3 resistor 1=N10 2=N18 r=68
+R4 resistor 1=N11 2=N19 r=68
+R5 resistor 1=N12 2=N20 r=68
+R6 resistor 1=N13 2=N21 r=68
+R7 resistor 1=N14 2=N22 r=68
+R8 resistor 1=N15 2=N23 r=68
+DS2 seg7 a=N24 b=N25 c=N26 d=N27 e=N28 f=N29 g=N30 CC=GND
+R9 resistor 1=N1 2=N24 r=68
+R10 resistor 1=N2 2=N25 r=68
+R11 resistor 1=N3 2=N26 r=68
+R12 resistor 1=N4 2=N27 r=68
+R13 resistor 1=N5 2=N28 r=68
+R14 resistor 1=N6 2=N29 r=68
+R15 resistor 1=N7 2=N30 r=68
+```
+settings: dt 0.0001, rate 1
+
+### Parking sensor (FPGA, code)
+It times the echo in clock cycles: 696 are 1 cm. Set the distance on the sensor.
+```
+F1 fpga 5V=5V GND=GND GND=GND IO16=N1 IO20=N2
+US1 ultrasonic VCC=5V TRIG=N1 ECHO=N3 GND=GND dist=42
+R1 resistor 1=N3 2=N2 r=1k
+R2 resistor 1=N2 2=GND r=2k
+```
+settings: dt 0.0001, rate 1
+
 ### Spectrum of a noisy signal (Signals and control)
 Two sines hidden in noise: hard to see in time, two clear lines in the spectrum
 ```
@@ -1336,6 +1336,15 @@ VM1 voltmeter +=N5 -=N2
 ```
 settings: dt 0.001, rate 1
 
+### Opening hours (PLC and automation)
+A ladder with a clock, a counter and a text on the screen. The light follows the opening hours, or the key Z1 on the PLC; the button counts visitors. Five minutes pass in a second
+```
+PLC1 plc +24V=N1 M=N2 I0.0=N3 Q0.0=N4 M=N2 clock=2026-12-2807:30 fast=300
+S1 button 1=N1 2=N3
+LA1 lamp 1=N4 2=N2 v=24 p=7
+```
+settings: dt 0.001, rate 1
+
 ### Keep a tank filled (PLC and automation)
 Water is always taken from the tank. The pump starts at the low float and stops at the high one
 ```
@@ -1404,6 +1413,322 @@ PLC1 plc M=N1 I0.0=Car I0.1=Walk Q0.0=R1 Q0.1=Y1 Q0.2=G1 Q0.3=R2 Q0.4=Y2 Q0.5=G2
 TL1 m_cross R1=R1 Y1=Y1 G1=G1 R2=R2 Y2=Y2 G2=G2 PR1=PR1 PG1=PG1 PR2=PR2 PG2=PG2 CAR2=Car WALK1=Walk
 ```
 settings: dt 0.001, rate 1
+
+### Start and stop, in FBD (PLC in FBD)
+The same with function blocks: SET/RESET remembers which button came last. The lamp comes on a second later, and the screen says so
+```
+PLC1 plc +24V=N1 M=N2 I0.0=N3 I0.1=N4 Q0.0=N5 M=N2
+S1 button 1=N1 2=N3
+S2 button 1=N1 2=N4
+LA1 lamp 1=N5 2=N2 v=24
+```
+settings: dt 0.001, rate 1
+
+### Stairway light, in FBD (PLC in FBD)
+The same as “Stairway light”, programmed with function blocks
+```
+PLC1 plc +24V=N1 M=N2 I0.0=N3 Q0.0=N4 AQ0=N5 M=N2
+S1 button 1=N1 2=N3
+LA1 lamp 1=N4 2=N2 v=24 p=7
+VM1 voltmeter +=N5 -=N2
+```
+settings: dt 0.001, rate 1
+
+### Keep a tank filled, in FBD (PLC in FBD)
+The same as “Keep a tank filled”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=Low I0.1=High Q0.0=Pump M=N1
+TK1 m_tank PUMP=Pump LOW=Low HIGH=High use=5 v0=35
+```
+settings: dt 0.001, rate 1
+
+### Tank level in volts, in FBD (PLC in FBD)
+The same as “Tank level in volts”, programmed with function blocks
+```
+PLC1 plc +24V=N1 M=N2 I0.0=N3 I0.1=N4 AI0=Level Q0.0=Pump Q0.1=Valve AQ0=Setpoint M=N2
+S1 button 1=N1 2=N3
+S2 button 1=N1 2=N4
+TK1 m_tank PUMP=Pump VALVE=Valve LEVEL=Level v0=10
+```
+settings: dt 0.001, rate 1
+
+### Greenhouse window (PLC in FBD)
+Function blocks with numbers and the time of day: by day the window opens when it is warm, at noon already above 10 °C, at night never. Turn the knob for the temperature. A day takes 48 seconds
+```
+PLC1 plc M=GND AI0=N1 Q0.0=N2 M=GND clock=2026-12-2805:00 fast=1.8k
+V1 rail +=VCC v=10
+RV1 pot 1=VCC 2=GND W=N1
+LA1 lamp 1=N2 2=GND v=24
+```
+settings: dt 0.001, rate 1
+
+### A tank in steps (PLC in FBD)
+A chart of steps among the function blocks, as Zelio’s SFC: fill, let it settle for three seconds, empty, and again. Press Start once
+```
+PLC1 plc +24V=N1 M=N2 I0.0=Low I0.1=High I0.2=N3 Q0.0=Pump Q0.1=Valve M=N2
+S1 button 1=N1 2=N3
+TK1 m_tank PUMP=Pump VALVE=Valve LOW=Low HIGH=High v0=10
+```
+settings: dt 0.001, rate 1
+
+### Five boxes at a time, in FBD (PLC in FBD)
+The same as “Five boxes at a time”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=End Q0.0=Belt Q0.7=N2 M=N1
+CV1 m_belt BELT=Belt EYEOUT=End pushers=0 every=1.5 black=0 silver=0
+LA1 lamp 1=N2 2=N1 v=24
+```
+settings: dt 0.001, rate 1
+
+### Red, black and silver boxes, in FBD (PLC in FBD)
+The same as “Red, black and silver boxes”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=Eye1 I0.1=Metal1 I0.2=Eye2 I0.3=Metal2 I0.4=Eye3 I0.5=Metal3 Q0.0=Belt Q0.1=Push1 Q0.2=Push2 Q0.3=Push3 M=N1
+CV1 m_belt BELT=Belt PUSH1=Push1 PUSH2=Push2 PUSH3=Push3 EYE1=Eye1 METAL1=Metal1 EYE2=Eye2 METAL2=Metal2 EYE3=Eye3 METAL3=Metal3
+```
+settings: dt 0.001, rate 1
+
+### Traffic lights, in FBD (PLC in FBD)
+The same as “Traffic lights”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=Car I0.1=Walk Q0.0=R1 Q0.1=Y1 Q0.2=G1 Q0.3=R2 Q0.4=Y2 Q0.5=G2 Q0.6=PR1 Q0.7=PG1 Q1.0=PR2 Q1.1=PG2 M=N1 dq=10
+TL1 m_cross R1=R1 Y1=Y1 G1=G1 R2=R2 Y2=Y2 G2=G2 PR1=PR1 PG1=PG1 PR2=PR2 PG2=PG2 CAR2=Car WALK1=Walk
+```
+settings: dt 0.001, rate 1
+
+### Water in batches (PLC in states and FBD)
+The chart says what comes after what: fill, settle, empty. The blocks beside it switch the plant on, compare the level, and count the batches. Three batches, then it stops: Start begins again
+```
+PLC1 plc +24V=N1 M=GND I0.0=N2 I0.1=N3 AI0=Level Q0.0=Pump Q0.1=Valve Q0.2=Lamp M=GND
+S1 button 1=N1 2=N2
+S2 button 1=N1 2=N3
+TK1 m_tank PUMP=Pump VALVE=Valve LEVEL=Level fill=20 drain=20 v0=10
+LA1 lamp 1=Lamp 2=GND v=24
+```
+settings: dt 0.001, rate 1
+
+### Five boxes at a time, in states and FBD (PLC in states and FBD)
+The same as “Five boxes at a time”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc M=N1 I0.0=End Q0.0=Belt Q0.7=N2 M=N1
+CV1 m_belt BELT=Belt EYEOUT=End pushers=0 every=1.5 black=0 silver=0
+LA1 lamp 1=N2 2=N1 v=24
+```
+settings: dt 0.001, rate 1
+
+### Traffic lights, in states and FBD (PLC in states and FBD)
+The same as “Traffic lights”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc M=N1 I0.0=Car I0.1=Walk Q0.0=R1 Q0.1=Y1 Q0.2=G1 Q0.3=R2 Q0.4=Y2 Q0.5=G2 Q0.6=PR1 Q0.7=PG1 Q1.0=PR2 Q1.1=PG2 M=N1 dq=10
+TL1 m_cross R1=R1 Y1=Y1 G1=G1 R2=R2 Y2=Y2 G2=G2 PR1=PR1 PG1=PG1 PR2=PR2 PG2=PG2 CAR2=Car WALK1=Walk
+```
+settings: dt 0.001, rate 1
+
+### Lift for three floors, in states and FBD (PLC in states and FBD)
+The same as “Lift for three floors”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc M=N1 I0.0=F1 I0.1=F2 I0.2=F3 I0.3=B1 I0.4=B2 I0.5=B3 I0.6=Closed I0.7=Opened Q0.0=Up Q0.1=Down Q0.2=Open Q0.3=Close M=N1
+LF1 m_lift UP=Up DOWN=Down OPEN=Open CLOSE=Close F1=F1 F2=F2 F3=F3 B1=B1 B2=B2 B3=B3 CLOSED=Closed OPENED=Opened
+```
+settings: dt 0.001, rate 1
+
+### MPS I: dispenser, in states and FBD (PLC in states and FBD)
+The same as “MPS I: dispenser”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc M=N1 I0.0=NoParts I0.1=PusherIn I0.2=PusherOut I0.3=AtPickup I0.4=AtNext I0.5=Sucked Q0.0=Push Q0.1=ToPickup Q0.2=ToNext Q0.3=Vacuum Q0.4=BlowOff M=N1 ai=0 aq=0
+MPS1 mps1 PUSHEROUT=Push ARMIN=ToPickup ARMOUT=ToNext VACUUM=Vacuum BLOWOFF=BlowOff NOPARTS=NoParts PUSHERATIN=PusherIn PUSHERATOUT=PusherOut ARMATIN=AtPickup ARMATOUT=AtNext VACUUMOK=Sucked
+```
+settings: dt 0.001, rate 1
+
+### MPS II: turnover, in states and FBD (PLC in states and FBD)
+The same as “MPS II: turnover”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc M=N1 I0.0=AtLeft I0.1=AtRight I0.2=Closed I0.3=Open I0.4=Up I0.5=Down I0.6=Part I0.7=RightWayUp I1.0=AtPickup I1.1=AtNext I1.2=Sucked Q0.0=TurnLeft Q0.1=TurnRight Q0.2=Grip Q0.3=LiftUp Q0.4=LiftDown Q0.5=ToPickup Q0.6=ToNext Q0.7=Vacuum Q1.0=BlowOff M=N1 di=11 dq=9 ai=0 aq=0
+MPS1 mps2 TURNLEFT=TurnLeft TURNRIGHT=TurnRight GRIP=Grip LIFTUP=LiftUp LIFTDOWN=LiftDown ARMIN=ToPickup ARMOUT=ToNext VACUUMIN=Vacuum VACUUMOUT=BlowOff ATLEFT=AtLeft ATRIGHT=AtRight CLOSED=Closed OPEN=Open UP=Up DOWN=Down PART=Part RIGHTWAYUP=RightWayUp ARMATIN=AtPickup ARMATOUT=AtNext VACUUMOK=Sucked
+```
+settings: dt 0.001, rate 1
+
+### MPS III: drilling, in states and FBD (PLC in states and FBD)
+The same as “MPS III: drilling”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc M=N1 I0.0=InPosition I0.1=PartAt1 I0.2=PartAt3 I0.3=HoleOnTop I0.4=Up I0.5=Down Q0.0=Turn Q0.1=Eject Q0.2=Test Q0.3=Clamp Q0.4=Lower Q0.5=Raise Q0.6=Drill M=N1 ai=0 aq=0
+MPS1 mps3 TURNTABLE=Turn EJECT=Eject TESTDOWN=Test CLAMP=Clamp DRILLLOWER=Lower DRILLRAISE=Raise DRILLON=Drill TABLEINPOSITION=InPosition PARTAT1=PartAt1 PARTAT3=PartAt3 HOLEONTOP=HoleOnTop UP=Up DOWN=Down
+```
+settings: dt 0.001, rate 1
+
+### MPS IV: handling, in states and FBD (PLC in states and FBD)
+The same as “MPS IV: handling”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc +24V=24V M=N1 I0.0=AtPickup I0.1=AtSlide I0.2=AtNext I0.3=Up I0.4=Down I0.5=Laser I0.6=Metal I0.7=RightWayUp I1.0=Hole I1.1=Part I1.2=Red I1.3=Black I1.4=Silver I1.5=UpsideDown I1.6=NoHole Q0.0=ToPickup Q0.1=ToNext Q0.2=OpenIt Q0.3=Lower M=N1 di=15 ai=0 aq=0
+MPS1 mps4 TOPICKUP=ToPickup TOOUT=ToNext GRIPPEROPEN=OpenIt GRIPPERDOWN=Lower ATPICKUP=AtPickup ATUP=Up ATDOWN=Down LASER=Laser METAL=Metal ATSLIDE=AtSlide ATOUT=AtNext HOLE=Hole PART=Part RIGHTWAYUP=RightWayUp
+S1 switch 1=24V 2=Red
+S2 switch 1=24V 2=Black closed=true
+S3 switch 1=24V 2=Silver
+S4 switch 1=24V 2=UpsideDown
+S5 switch 1=24V 2=NoHole
+```
+settings: dt 0.001, rate 1
+
+### MPS V: sorting, in states and FBD (PLC in states and FBD)
+The same as “MPS V: sorting”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc M=N1 I0.0=Part I0.1=Metal I0.2=NotBlack I0.3=Gate1In I0.4=Gate1Out I0.5=Gate2In I0.6=Gate2Out I0.7=Full Q0.0=StopBack Q0.1=Gate1 Q0.2=Gate2 Q0.3=Belt M=N1 ai=0 aq=0
+MPS1 mps5 STOPPERBACK=StopBack GATE1OUT=Gate1 GATE2OUT=Gate2 BELTON=Belt PART=Part METAL=Metal NOTBLACK=NotBlack GATE1ATIN=Gate1In GATE1ATOUT=Gate1Out GATE2ATIN=Gate2In GATE2ATOUT=Gate2Out SLIDEFULL=Full
+```
+settings: dt 0.001, rate 1
+
+### The whole MPS line, in states and FBD (PLC in states and FBD)
+The same as “The whole MPS line”: the order of things is a chart of states, the logic beside it function blocks
+```
+PLC1 plc M=N1 I0.0=1.NoParts I0.1=1.PusherIn I0.2=1.PusherOut I0.3=1.AtPickup I0.4=1.AtNext I0.5=1.Sucked I0.6=2.Ready Q0.0=1.Push Q0.1=1.ToPickup Q0.2=1.ToNext Q0.3=1.Vacuum Q0.4=1.BlowOff M=N1 ai=0 aq=0
+MPS1 mps1 PUSHEROUT=1.Push ARMIN=1.ToPickup ARMOUT=1.ToNext VACUUM=1.Vacuum BLOWOFF=1.BlowOff NOPARTS=1.NoParts PUSHERATIN=1.PusherIn PUSHERATOUT=1.PusherOut ARMATIN=1.AtPickup ARMATOUT=1.AtNext VACUUMOK=1.Sucked OUT=N2
+PLC2 plc M=N1 I0.0=2.AtLeft I0.1=2.AtRight I0.2=2.Closed I0.3=2.Open I0.4=2.Up I0.5=2.Down I0.6=2.Part I0.7=2.RightWayUp I1.0=2.AtPickup I1.1=2.AtNext I1.2=2.Sucked I1.3=3.Ready Q0.0=2.TurnLeft Q0.1=2.TurnRight Q0.2=2.Grip Q0.3=2.LiftUp Q0.4=2.LiftDown Q0.5=2.ToPickup Q0.6=2.ToNext Q0.7=2.Vacuum Q1.0=2.BlowOff Q1.1=2.Ready M=N1 di=12 dq=10 ai=0 aq=0
+MPS2 mps2 TURNLEFT=2.TurnLeft TURNRIGHT=2.TurnRight GRIP=2.Grip LIFTUP=2.LiftUp LIFTDOWN=2.LiftDown ARMIN=2.ToPickup ARMOUT=2.ToNext VACUUMIN=2.Vacuum VACUUMOUT=2.BlowOff ATLEFT=2.AtLeft ATRIGHT=2.AtRight CLOSED=2.Closed OPEN=2.Open UP=2.Up DOWN=2.Down PART=2.Part RIGHTWAYUP=2.RightWayUp ARMATIN=2.AtPickup ARMATOUT=2.AtNext VACUUMOK=2.Sucked IN=N2 OUT=N3
+PLC3 plc M=N1 I0.0=3.InPosition I0.1=3.PartAt1 I0.2=3.PartAt3 I0.3=3.HoleOnTop I0.4=3.Up I0.5=3.Down I0.6=4.Ready Q0.0=3.Turn Q0.1=3.Eject Q0.2=3.Test Q0.3=3.Clamp Q0.4=3.Lower Q0.5=3.Raise Q0.6=3.Drill Q0.7=3.Ready M=N1 ai=0 aq=0
+MPS3 mps3 TURNTABLE=3.Turn EJECT=3.Eject TESTDOWN=3.Test CLAMP=3.Clamp DRILLLOWER=3.Lower DRILLRAISE=3.Raise DRILLON=3.Drill TABLEINPOSITION=3.InPosition PARTAT1=3.PartAt1 PARTAT3=3.PartAt3 HOLEONTOP=3.HoleOnTop UP=3.Up DOWN=3.Down IN=N3 OUT=N4
+PLC4 plc +24V=4.24V M=N1 I0.0=4.AtPickup I0.1=4.AtSlide I0.2=4.AtNext I0.3=4.Up I0.4=4.Down I0.5=4.Laser I0.6=4.Metal I0.7=4.RightWayUp I1.0=4.Hole I1.1=4.Part I1.2=5.Ready I1.3=4.Red I1.4=4.Black I1.5=4.Silver I1.6=4.UpsideDown I1.7=4.NoHole Q0.0=4.ToPickup Q0.1=4.ToNext Q0.2=4.OpenIt Q0.3=4.Lower Q0.4=4.Ready M=N1 di=16 ai=0 aq=0
+MPS4 mps4 TOPICKUP=4.ToPickup TOOUT=4.ToNext GRIPPEROPEN=4.OpenIt GRIPPERDOWN=4.Lower ATPICKUP=4.AtPickup ATUP=4.Up ATDOWN=4.Down LASER=4.Laser METAL=4.Metal ATSLIDE=4.AtSlide ATOUT=4.AtNext HOLE=4.Hole PART=4.Part RIGHTWAYUP=4.RightWayUp IN=N4 OUT=N5
+S1 switch 1=4.24V 2=4.Red
+S2 switch 1=4.24V 2=4.Black closed=true
+S3 switch 1=4.24V 2=4.Silver
+S4 switch 1=4.24V 2=4.UpsideDown
+S5 switch 1=4.24V 2=4.NoHole
+PLC5 plc M=N1 I0.0=5.Part I0.1=5.Metal I0.2=5.NotBlack I0.3=5.Gate1In I0.4=5.Gate1Out I0.5=5.Gate2In I0.6=5.Gate2Out I0.7=5.Full Q0.0=5.StopBack Q0.1=5.Gate1 Q0.2=5.Gate2 Q0.3=5.Belt Q0.4=5.Ready M=N1 ai=0 aq=0
+MPS5 mps5 STOPPERBACK=5.StopBack GATE1OUT=5.Gate1 GATE2OUT=5.Gate2 BELTON=5.Belt PART=5.Part METAL=5.Metal NOTBLACK=5.NotBlack GATE1ATIN=5.Gate1In GATE1ATOUT=5.Gate1Out GATE2ATIN=5.Gate2In GATE2ATOUT=5.Gate2Out SLIDEFULL=5.Full IN=N5
+```
+settings: dt 0.002, rate 1
+
+### MPS I: dispenser (MPS stations)
+The first of five stations as in a school’s automation lab. A pusher takes parts out of a magazine, and an arm with a suction cup hands them on. Select the station to put parts into its magazine
+```
+PLC1 plc M=N1 I0.0=NoParts I0.1=PusherIn I0.2=PusherOut I0.3=AtPickup I0.4=AtNext I0.5=Sucked Q0.0=Push Q0.1=ToPickup Q0.2=ToNext Q0.3=Vacuum Q0.4=BlowOff M=N1 ai=0 aq=0
+MPS1 mps1 PUSHEROUT=Push ARMIN=ToPickup ARMOUT=ToNext VACUUM=Vacuum BLOWOFF=BlowOff NOPARTS=NoParts PUSHERATIN=PusherIn PUSHERATOUT=PusherOut ARMATIN=AtPickup ARMATOUT=AtNext VACUUMOK=Sucked
+```
+settings: dt 0.001, rate 1
+
+### MPS II: turnover (MPS stations)
+Some parts come in upside down. The gripper lifts those and turns them over, and the arm hands all of them on the right way up
+```
+PLC1 plc M=N1 I0.0=AtLeft I0.1=AtRight I0.2=Closed I0.3=Open I0.4=Up I0.5=Down I0.6=Part I0.7=RightWayUp I1.0=AtPickup I1.1=AtNext I1.2=Sucked Q0.0=TurnLeft Q0.1=TurnRight Q0.2=Grip Q0.3=LiftUp Q0.4=LiftDown Q0.5=ToPickup Q0.6=ToNext Q0.7=Vacuum Q1.0=BlowOff M=N1 di=11 dq=9 ai=0 aq=0
+MPS1 mps2 TURNLEFT=TurnLeft TURNRIGHT=TurnRight GRIP=Grip LIFTUP=LiftUp LIFTDOWN=LiftDown ARMIN=ToPickup ARMOUT=ToNext VACUUMIN=Vacuum VACUUMOUT=BlowOff ATLEFT=AtLeft ATRIGHT=AtRight CLOSED=Closed OPEN=Open UP=Up DOWN=Down PART=Part RIGHTWAYUP=RightWayUp ARMATIN=AtPickup ARMATOUT=AtNext VACUUMOK=Sucked
+```
+settings: dt 0.001, rate 1
+
+### MPS III: drilling (MPS stations)
+A rotary table with four places at work at the same time. The program remembers what the probe found, and drills only the parts whose hole is on top
+```
+PLC1 plc M=N1 I0.0=InPosition I0.1=PartAt1 I0.2=PartAt3 I0.3=HoleOnTop I0.4=Up I0.5=Down Q0.0=Turn Q0.1=Eject Q0.2=Test Q0.3=Clamp Q0.4=Lower Q0.5=Raise Q0.6=Drill M=N1 ai=0 aq=0
+MPS1 mps3 TURNTABLE=Turn EJECT=Eject TESTDOWN=Test CLAMP=Clamp DRILLLOWER=Lower DRILLRAISE=Raise DRILLON=Drill TABLEINPOSITION=InPosition PARTAT1=PartAt1 PARTAT3=PartAt3 HOLEONTOP=HoleOnTop UP=Up DOWN=Down
+```
+settings: dt 0.001, rate 1
+
+### MPS IV: handling (MPS stations)
+A gripper on an axis tells the parts apart by their colour, by which way up they lie and by their hole. Five switches choose which go onto the slide
+```
+PLC1 plc +24V=24V M=N1 I0.0=AtPickup I0.1=AtSlide I0.2=AtNext I0.3=Up I0.4=Down I0.5=Laser I0.6=Metal I0.7=RightWayUp I1.0=Hole I1.1=Part I1.2=Red I1.3=Black I1.4=Silver I1.5=UpsideDown I1.6=NoHole Q0.0=ToPickup Q0.1=ToNext Q0.2=OpenIt Q0.3=Lower M=N1 di=15 ai=0 aq=0
+MPS1 mps4 TOPICKUP=ToPickup TOOUT=ToNext GRIPPEROPEN=OpenIt GRIPPERDOWN=Lower ATPICKUP=AtPickup ATUP=Up ATDOWN=Down LASER=Laser METAL=Metal ATSLIDE=AtSlide ATOUT=AtNext HOLE=Hole PART=Part RIGHTWAYUP=RightWayUp
+S1 switch 1=24V 2=Red
+S2 switch 1=24V 2=Black closed=true
+S3 switch 1=24V 2=Silver
+S4 switch 1=24V 2=UpsideDown
+S5 switch 1=24V 2=NoHole
+```
+settings: dt 0.001, rate 1
+
+### MPS V: sorting (MPS stations)
+A stopper, two sensors and two gates: red, silver and black parts each onto their own slide. Tap a slide to empty it
+```
+PLC1 plc M=N1 I0.0=Part I0.1=Metal I0.2=NotBlack I0.3=Gate1In I0.4=Gate1Out I0.5=Gate2In I0.6=Gate2Out I0.7=Full Q0.0=StopBack Q0.1=Gate1 Q0.2=Gate2 Q0.3=Belt M=N1 ai=0 aq=0
+MPS1 mps5 STOPPERBACK=StopBack GATE1OUT=Gate1 GATE2OUT=Gate2 BELTON=Belt PART=Part METAL=Metal NOTBLACK=NotBlack GATE1ATIN=Gate1In GATE1ATOUT=Gate1Out GATE2ATIN=Gate2In GATE2ATOUT=Gate2Out SLIDEFULL=Full
+```
+settings: dt 0.001, rate 1
+
+### The whole MPS line (MPS stations)
+All five stations, each with a PLC of its own. The parts go from OUT to IN: dispensed, turned the right way up, drilled, the black ones taken out, and the rest sorted. Each tells the one before it when it is ready for the next part
+```
+PLC1 plc M=N1 I0.0=1.NoParts I0.1=1.PusherIn I0.2=1.PusherOut I0.3=1.AtPickup I0.4=1.AtNext I0.5=1.Sucked I0.6=2.Ready Q0.0=1.Push Q0.1=1.ToPickup Q0.2=1.ToNext Q0.3=1.Vacuum Q0.4=1.BlowOff M=N1 ai=0 aq=0
+MPS1 mps1 PUSHEROUT=1.Push ARMIN=1.ToPickup ARMOUT=1.ToNext VACUUM=1.Vacuum BLOWOFF=1.BlowOff NOPARTS=1.NoParts PUSHERATIN=1.PusherIn PUSHERATOUT=1.PusherOut ARMATIN=1.AtPickup ARMATOUT=1.AtNext VACUUMOK=1.Sucked OUT=N2
+PLC2 plc M=N1 I0.0=2.AtLeft I0.1=2.AtRight I0.2=2.Closed I0.3=2.Open I0.4=2.Up I0.5=2.Down I0.6=2.Part I0.7=2.RightWayUp I1.0=2.AtPickup I1.1=2.AtNext I1.2=2.Sucked I1.3=3.Ready Q0.0=2.TurnLeft Q0.1=2.TurnRight Q0.2=2.Grip Q0.3=2.LiftUp Q0.4=2.LiftDown Q0.5=2.ToPickup Q0.6=2.ToNext Q0.7=2.Vacuum Q1.0=2.BlowOff Q1.1=2.Ready M=N1 di=12 dq=10 ai=0 aq=0
+MPS2 mps2 TURNLEFT=2.TurnLeft TURNRIGHT=2.TurnRight GRIP=2.Grip LIFTUP=2.LiftUp LIFTDOWN=2.LiftDown ARMIN=2.ToPickup ARMOUT=2.ToNext VACUUMIN=2.Vacuum VACUUMOUT=2.BlowOff ATLEFT=2.AtLeft ATRIGHT=2.AtRight CLOSED=2.Closed OPEN=2.Open UP=2.Up DOWN=2.Down PART=2.Part RIGHTWAYUP=2.RightWayUp ARMATIN=2.AtPickup ARMATOUT=2.AtNext VACUUMOK=2.Sucked IN=N2 OUT=N3
+PLC3 plc M=N1 I0.0=3.InPosition I0.1=3.PartAt1 I0.2=3.PartAt3 I0.3=3.HoleOnTop I0.4=3.Up I0.5=3.Down I0.6=4.Ready Q0.0=3.Turn Q0.1=3.Eject Q0.2=3.Test Q0.3=3.Clamp Q0.4=3.Lower Q0.5=3.Raise Q0.6=3.Drill Q0.7=3.Ready M=N1 ai=0 aq=0
+MPS3 mps3 TURNTABLE=3.Turn EJECT=3.Eject TESTDOWN=3.Test CLAMP=3.Clamp DRILLLOWER=3.Lower DRILLRAISE=3.Raise DRILLON=3.Drill TABLEINPOSITION=3.InPosition PARTAT1=3.PartAt1 PARTAT3=3.PartAt3 HOLEONTOP=3.HoleOnTop UP=3.Up DOWN=3.Down IN=N3 OUT=N4
+PLC4 plc +24V=4.24V M=N1 I0.0=4.AtPickup I0.1=4.AtSlide I0.2=4.AtNext I0.3=4.Up I0.4=4.Down I0.5=4.Laser I0.6=4.Metal I0.7=4.RightWayUp I1.0=4.Hole I1.1=4.Part I1.2=5.Ready I1.3=4.Red I1.4=4.Black I1.5=4.Silver I1.6=4.UpsideDown I1.7=4.NoHole Q0.0=4.ToPickup Q0.1=4.ToNext Q0.2=4.OpenIt Q0.3=4.Lower Q0.4=4.Ready M=N1 di=16 ai=0 aq=0
+MPS4 mps4 TOPICKUP=4.ToPickup TOOUT=4.ToNext GRIPPEROPEN=4.OpenIt GRIPPERDOWN=4.Lower ATPICKUP=4.AtPickup ATUP=4.Up ATDOWN=4.Down LASER=4.Laser METAL=4.Metal ATSLIDE=4.AtSlide ATOUT=4.AtNext HOLE=4.Hole PART=4.Part RIGHTWAYUP=4.RightWayUp IN=N4 OUT=N5
+S1 switch 1=4.24V 2=4.Red
+S2 switch 1=4.24V 2=4.Black closed=true
+S3 switch 1=4.24V 2=4.Silver
+S4 switch 1=4.24V 2=4.UpsideDown
+S5 switch 1=4.24V 2=4.NoHole
+PLC5 plc M=N1 I0.0=5.Part I0.1=5.Metal I0.2=5.NotBlack I0.3=5.Gate1In I0.4=5.Gate1Out I0.5=5.Gate2In I0.6=5.Gate2Out I0.7=5.Full Q0.0=5.StopBack Q0.1=5.Gate1 Q0.2=5.Gate2 Q0.3=5.Belt Q0.4=5.Ready M=N1 ai=0 aq=0
+MPS5 mps5 STOPPERBACK=5.StopBack GATE1OUT=5.Gate1 GATE2OUT=5.Gate2 BELTON=5.Belt PART=5.Part METAL=5.Metal NOTBLACK=5.NotBlack GATE1ATIN=5.Gate1In GATE1ATOUT=5.Gate1Out GATE2ATIN=5.Gate2In GATE2ATOUT=5.Gate2Out SLIDEFULL=5.Full IN=N5
+```
+settings: dt 0.002, rate 1
+
+### MPS I: dispenser, in FBD (MPS stations in FBD)
+The same as “MPS I: dispenser”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=NoParts I0.1=PusherIn I0.2=PusherOut I0.3=AtPickup I0.4=AtNext I0.5=Sucked Q0.0=Push Q0.1=ToPickup Q0.2=ToNext Q0.3=Vacuum Q0.4=BlowOff M=N1 ai=0 aq=0
+MPS1 mps1 PUSHEROUT=Push ARMIN=ToPickup ARMOUT=ToNext VACUUM=Vacuum BLOWOFF=BlowOff NOPARTS=NoParts PUSHERATIN=PusherIn PUSHERATOUT=PusherOut ARMATIN=AtPickup ARMATOUT=AtNext VACUUMOK=Sucked
+```
+settings: dt 0.001, rate 1
+
+### MPS II: turnover, in FBD (MPS stations in FBD)
+The same as “MPS II: turnover”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=AtLeft I0.1=AtRight I0.2=Closed I0.3=Open I0.4=Up I0.5=Down I0.6=Part I0.7=RightWayUp I1.0=AtPickup I1.1=AtNext I1.2=Sucked Q0.0=TurnLeft Q0.1=TurnRight Q0.2=Grip Q0.3=LiftUp Q0.4=LiftDown Q0.5=ToPickup Q0.6=ToNext Q0.7=Vacuum Q1.0=BlowOff M=N1 di=11 dq=9 ai=0 aq=0
+MPS1 mps2 TURNLEFT=TurnLeft TURNRIGHT=TurnRight GRIP=Grip LIFTUP=LiftUp LIFTDOWN=LiftDown ARMIN=ToPickup ARMOUT=ToNext VACUUMIN=Vacuum VACUUMOUT=BlowOff ATLEFT=AtLeft ATRIGHT=AtRight CLOSED=Closed OPEN=Open UP=Up DOWN=Down PART=Part RIGHTWAYUP=RightWayUp ARMATIN=AtPickup ARMATOUT=AtNext VACUUMOK=Sucked
+```
+settings: dt 0.001, rate 1
+
+### MPS III: drilling, in FBD (MPS stations in FBD)
+The same as “MPS III: drilling”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=InPosition I0.1=PartAt1 I0.2=PartAt3 I0.3=HoleOnTop I0.4=Up I0.5=Down Q0.0=Turn Q0.1=Eject Q0.2=Test Q0.3=Clamp Q0.4=Lower Q0.5=Raise Q0.6=Drill M=N1 ai=0 aq=0
+MPS1 mps3 TURNTABLE=Turn EJECT=Eject TESTDOWN=Test CLAMP=Clamp DRILLLOWER=Lower DRILLRAISE=Raise DRILLON=Drill TABLEINPOSITION=InPosition PARTAT1=PartAt1 PARTAT3=PartAt3 HOLEONTOP=HoleOnTop UP=Up DOWN=Down
+```
+settings: dt 0.001, rate 1
+
+### MPS IV: handling, in FBD (MPS stations in FBD)
+The same as “MPS IV: handling”, programmed with function blocks
+```
+PLC1 plc +24V=24V M=N1 I0.0=AtPickup I0.1=AtSlide I0.2=AtNext I0.3=Up I0.4=Down I0.5=Laser I0.6=Metal I0.7=RightWayUp I1.0=Hole I1.1=Part I1.2=Red I1.3=Black I1.4=Silver I1.5=UpsideDown I1.6=NoHole Q0.0=ToPickup Q0.1=ToNext Q0.2=OpenIt Q0.3=Lower M=N1 di=15 ai=0 aq=0
+MPS1 mps4 TOPICKUP=ToPickup TOOUT=ToNext GRIPPEROPEN=OpenIt GRIPPERDOWN=Lower ATPICKUP=AtPickup ATUP=Up ATDOWN=Down LASER=Laser METAL=Metal ATSLIDE=AtSlide ATOUT=AtNext HOLE=Hole PART=Part RIGHTWAYUP=RightWayUp
+S1 switch 1=24V 2=Red
+S2 switch 1=24V 2=Black closed=true
+S3 switch 1=24V 2=Silver
+S4 switch 1=24V 2=UpsideDown
+S5 switch 1=24V 2=NoHole
+```
+settings: dt 0.001, rate 1
+
+### MPS V: sorting, in FBD (MPS stations in FBD)
+The same as “MPS V: sorting”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=Part I0.1=Metal I0.2=NotBlack I0.3=Gate1In I0.4=Gate1Out I0.5=Gate2In I0.6=Gate2Out I0.7=Full Q0.0=StopBack Q0.1=Gate1 Q0.2=Gate2 Q0.3=Belt M=N1 ai=0 aq=0
+MPS1 mps5 STOPPERBACK=StopBack GATE1OUT=Gate1 GATE2OUT=Gate2 BELTON=Belt PART=Part METAL=Metal NOTBLACK=NotBlack GATE1ATIN=Gate1In GATE1ATOUT=Gate1Out GATE2ATIN=Gate2In GATE2ATOUT=Gate2Out SLIDEFULL=Full
+```
+settings: dt 0.001, rate 1
+
+### The whole MPS line, in FBD (MPS stations in FBD)
+The same as “The whole MPS line”, programmed with function blocks
+```
+PLC1 plc M=N1 I0.0=1.NoParts I0.1=1.PusherIn I0.2=1.PusherOut I0.3=1.AtPickup I0.4=1.AtNext I0.5=1.Sucked I0.6=2.Ready Q0.0=1.Push Q0.1=1.ToPickup Q0.2=1.ToNext Q0.3=1.Vacuum Q0.4=1.BlowOff M=N1 ai=0 aq=0
+MPS1 mps1 PUSHEROUT=1.Push ARMIN=1.ToPickup ARMOUT=1.ToNext VACUUM=1.Vacuum BLOWOFF=1.BlowOff NOPARTS=1.NoParts PUSHERATIN=1.PusherIn PUSHERATOUT=1.PusherOut ARMATIN=1.AtPickup ARMATOUT=1.AtNext VACUUMOK=1.Sucked OUT=N2
+PLC2 plc M=N1 I0.0=2.AtLeft I0.1=2.AtRight I0.2=2.Closed I0.3=2.Open I0.4=2.Up I0.5=2.Down I0.6=2.Part I0.7=2.RightWayUp I1.0=2.AtPickup I1.1=2.AtNext I1.2=2.Sucked I1.3=3.Ready Q0.0=2.TurnLeft Q0.1=2.TurnRight Q0.2=2.Grip Q0.3=2.LiftUp Q0.4=2.LiftDown Q0.5=2.ToPickup Q0.6=2.ToNext Q0.7=2.Vacuum Q1.0=2.BlowOff Q1.1=2.Ready M=N1 di=12 dq=10 ai=0 aq=0
+MPS2 mps2 TURNLEFT=2.TurnLeft TURNRIGHT=2.TurnRight GRIP=2.Grip LIFTUP=2.LiftUp LIFTDOWN=2.LiftDown ARMIN=2.ToPickup ARMOUT=2.ToNext VACUUMIN=2.Vacuum VACUUMOUT=2.BlowOff ATLEFT=2.AtLeft ATRIGHT=2.AtRight CLOSED=2.Closed OPEN=2.Open UP=2.Up DOWN=2.Down PART=2.Part RIGHTWAYUP=2.RightWayUp ARMATIN=2.AtPickup ARMATOUT=2.AtNext VACUUMOK=2.Sucked IN=N2 OUT=N3
+PLC3 plc M=N1 I0.0=3.InPosition I0.1=3.PartAt1 I0.2=3.PartAt3 I0.3=3.HoleOnTop I0.4=3.Up I0.5=3.Down I0.6=4.Ready Q0.0=3.Turn Q0.1=3.Eject Q0.2=3.Test Q0.3=3.Clamp Q0.4=3.Lower Q0.5=3.Raise Q0.6=3.Drill Q0.7=3.Ready M=N1 ai=0 aq=0
+MPS3 mps3 TURNTABLE=3.Turn EJECT=3.Eject TESTDOWN=3.Test CLAMP=3.Clamp DRILLLOWER=3.Lower DRILLRAISE=3.Raise DRILLON=3.Drill TABLEINPOSITION=3.InPosition PARTAT1=3.PartAt1 PARTAT3=3.PartAt3 HOLEONTOP=3.HoleOnTop UP=3.Up DOWN=3.Down IN=N3 OUT=N4
+PLC4 plc +24V=4.24V M=N1 I0.0=4.AtPickup I0.1=4.AtSlide I0.2=4.AtNext I0.3=4.Up I0.4=4.Down I0.5=4.Laser I0.6=4.Metal I0.7=4.RightWayUp I1.0=4.Hole I1.1=4.Part I1.2=5.Ready I1.3=4.Red I1.4=4.Black I1.5=4.Silver I1.6=4.UpsideDown I1.7=4.NoHole Q0.0=4.ToPickup Q0.1=4.ToNext Q0.2=4.OpenIt Q0.3=4.Lower Q0.4=4.Ready M=N1 di=16 ai=0 aq=0
+MPS4 mps4 TOPICKUP=4.ToPickup TOOUT=4.ToNext GRIPPEROPEN=4.OpenIt GRIPPERDOWN=4.Lower ATPICKUP=4.AtPickup ATUP=4.Up ATDOWN=4.Down LASER=4.Laser METAL=4.Metal ATSLIDE=4.AtSlide ATOUT=4.AtNext HOLE=4.Hole PART=4.Part RIGHTWAYUP=4.RightWayUp IN=N4 OUT=N5
+S1 switch 1=4.24V 2=4.Red
+S2 switch 1=4.24V 2=4.Black closed=true
+S3 switch 1=4.24V 2=4.Silver
+S4 switch 1=4.24V 2=4.UpsideDown
+S5 switch 1=4.24V 2=4.NoHole
+PLC5 plc M=N1 I0.0=5.Part I0.1=5.Metal I0.2=5.NotBlack I0.3=5.Gate1In I0.4=5.Gate1Out I0.5=5.Gate2In I0.6=5.Gate2Out I0.7=5.Full Q0.0=5.StopBack Q0.1=5.Gate1 Q0.2=5.Gate2 Q0.3=5.Belt Q0.4=5.Ready M=N1 ai=0 aq=0
+MPS5 mps5 STOPPERBACK=5.StopBack GATE1OUT=5.Gate1 GATE2OUT=5.Gate2 BELTON=5.Belt PART=5.Part METAL=5.Metal NOTBLACK=5.NotBlack GATE1ATIN=5.Gate1In GATE1ATOUT=5.Gate1Out GATE2ATIN=5.Gate2In GATE2ATOUT=5.Gate2Out SLIDEFULL=5.Full IN=N5
+```
+settings: dt 0.002, rate 1
 
 ### Three phases (Three-phase power)
 Three voltages a third of a cycle apart, a load in star, and a power meter. The three currents add up to nothing: no current flows in the neutral

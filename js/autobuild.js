@@ -44,7 +44,7 @@ function pinIndex(c, name) {
 function pinOptional(c, k) {
   const d = TYPES[c.type], n = pinNames(c)[k];
   if (d.optTerms && k >= termsOf(c).length - d.optTerms) return true;
-  if (['Microcontrollers', 'Modules', 'Sensors', 'Automation'].includes(d.cat)) return true;
+  if (['Microcontrollers', 'Modules', 'Sensors', 'Automation', 'MPS stations'].includes(d.cat)) return true;
   if (d.sig) return (d.sigOut?.(c)?.has(k) ?? false) || c.type === 'sigsum' || c.type === 'encmotor' && k === 2;
   if (d.power3) return /N$/.test(n);
   if (['Instruments', 'Annotation'].includes(d.cat) && !['voltmeter', 'ammeter'].includes(c.type)) return true;

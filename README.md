@@ -112,16 +112,17 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   sums, gains, integrators, transfer functions, filters, PID with limits and anti-windup, delays, limiters, samplers and digital transfer
   functions, with converters to and from voltages and currents, and a motor with an encoder. **Loop analysis** cuts any loop, of blocks or of
   electronics, and shows its step response, Bode plot with margins, Nyquist curve, root locus and poles; the oscilloscope has a spectrum.
-- **PLC**: a controller with as many digital (24 V) and analog inputs and outputs as wanted, each digital output a transistor or a relay contact, programmed in **ladder** (contacts, coils, timers, counters, comparisons,
-  calculations) and as a **chart of states**, side by side, lit up where there is power while it runs. Machines to run with it: tanks
+- **PLC**: a controller with as many digital (24 V) and analog inputs and outputs as wanted, each digital output a transistor or a relay contact, programmed as in Zelio Soft 2: in **ladder** (a sheet of contacts and coils, with eleven kinds of timers, counters,
+  comparators, clocks and texts for its screen) and with over fifty **function blocks** (FBD: logic, time, counting, arithmetic, PID, steps as in SFC, macros), and as a **chart of states**, side by side, lit up where there is power while it runs. It has a screen, four keys and a clock. Machines to run with it: tanks
   that pour into each other, conveyors that sort red, black and silver boxes and pass them on, a lift with two to ten floors, and a crossing with lights for cars and people.
-  (Microcontrollers can run them too, at 5 V or 3.3 V.)
+  And the five **MPS stations** schools teach PLCs with: a dispenser, a turnover, a drilling, a handling and a sorting station, alone or joined into a line
+  that parts go down, each with its colour, which way up it lies, and whether it is drilled. (Microcontrollers can run them all too, at 5 V or 3.3 V.)
 - **Three-phase power**: source, synchronous generator with a governor, line, transformer (Dy11, Yy0, Yd11, Dd0), load in star or delta, induction
   motor from its nameplate, breaker that trips, faults, power meter, solar panel; and a **phasor diagram**, from the middle or tip to tail, with
   real and reactive power.
 - **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
   light, temperature, soil moisture, accelerometer, Bluetooth module, and a Wi-Fi module (ESP-01 with AT commands) that puts an Arduino on the app's network. What a sensor senses is set in the side panel.
-- **Examples**: 125 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
+- **Examples**: 157 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).
@@ -198,7 +199,9 @@ To use them:
 | `js/sweep.js` | Parameter sweep and Monte Carlo: the analyses run again and again, tolerances, statistics |
 | `js/control.js` | Loop analysis: a circuit as equations of state, its loop cut open, margins, Nyquist, root locus, poles and step response |
 | `js/signals.js` | Signals: the blocks, their one-way wires, and the converters to and from the circuit |
-| `js/plc.js`, `js/plcedit.js` | The PLC with its language and the machines it runs; its window, with ladder, states and names |
+| `js/plc.js`, `js/plcfn.js`, `js/fbd.js` | The PLC and the machines it runs; its ladder, timers, counters and clock; its function blocks |
+| `js/plcedit.js`, `js/fbdedit.js` | The PLC's window: ladder, states and names; the sheet of function blocks |
+| `js/mps.js`, `js/steps.js` | The five MPS stations; a planned sequence written as a ladder, or as function blocks (for the examples) |
 | `js/pininfo.js` | What each pin of a board, a PLC or a machine can do, shown on hover |
 | `js/power.js` | Three-phase power, the solar panel, and the phasor diagram |
 | `js/lang.js`, `js/lang-data.js` | The interface's languages: translates what the page shows, by its English text |

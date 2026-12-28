@@ -69,7 +69,7 @@
     return n[1] === 'I' ? [...tag, ['Analog in', '0–10 V, 100 kΩ']] : [...tag, ['Analog out', '0–10 V']];
   };
   for (const d of Object.values(TYPES)) if (d.machine && d.tells) d.pinInfo = (c, k, el) => {
-    const s = d.shapeOf(c), n = s.names[k], text = d.tells[n] || d.tells[n.replace(/\d+$/, '')], st = el?.st, V = M_LEVEL(c.props); if (k === s.in || k === s.out) return [say(text)];
+    const s = d.shapeOf(c), n = s.names[k], text = d.tells[n] || d.tells[n.replace(/\d+$/, '')] || d.tells[n.replace(/\d/, '')], st = el?.st, V = M_LEVEL(c.props); if (k === s.in || k === s.out) return [say(text), ...(d.link === 'boxes' ? [['Red, black, silver', '60, 80, 100 %'], ['Upside down', '− 4 %'], ['Drilled', '− 8 %']] : [])];
     const input = k < s.L, analog = !input && s.outs[k - s.L][0] === '~'; return [...(text ? [say(text)] : []), ...(analog ? [['Analog out', `0–${d.topOf(c.props)} V`]] : [[input ? 'Digital input' : 'Digital output', `${V} V`]]), ...(st && !analog ? [['Now', (input ? st.u?.[k] : st.lit?.[k]) ? 'on' : 'off']] : [])];
   };
 })();

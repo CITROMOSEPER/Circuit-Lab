@@ -1227,6 +1227,7 @@ const PART_ORDER = {
   'Signal processing': ['sigsum', 'siggain', 'sigmul', 'sigfn', 'sigint', 'sigder', 'sigfilter', 'sigdelay', 'sigswitch', 'sigsat', 'sigdead', 'sigquant', 'sigrate'],
   Control: ['sigpid', 'sigrelay', 'siglag', 'sigosc', 'sigtf', 'sigzoh', 'sigdtf', 'encmotor'],
   Automation: ['plc', 'm_tank', 'm_belt', 'm_lift', 'm_cross'],
+  'MPS stations': ['mps1', 'mps2', 'mps3', 'mps4', 'mps5'],
   'Three-phase': ['src3', 'sm3', 'line3', 'xfmr3', 'load3', 'im3', 'break3', 'fault3', 'meter3'],
 };
 CATEGORIES.splice(0, CATEGORIES.length, ...Object.keys(PART_ORDER), 'Annotation');

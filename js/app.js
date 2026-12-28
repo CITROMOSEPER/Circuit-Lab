@@ -1536,7 +1536,7 @@ class App {
     // Nova's panel, or a board's code: at the right, between what lies at the top and the bottom; the board makes room.
     const nv = this.codeOpen ? $('#code') : this.plcOpen ? $('#plc') : $('#nova'), side = this.codeOpen || this.plcOpen || this.novaOpen;
     if (side && nv) {
-      const w = this.codeOpen ? ($('#code').dataset.mode === 'blocks' ? clamp(innerWidth * 0.5, 300, 760) : clamp(innerWidth * 0.42, 300, 560)) : this.plcOpen ? clamp(innerWidth * 0.46, 300, 660) : Math.min(360, Math.max(260, innerWidth - 40)), narrow = innerWidth <= 640;
+      const w = this.codeOpen ? ($('#code').dataset.mode === 'blocks' ? clamp(innerWidth * 0.5, 300, 760) : clamp(innerWidth * 0.42, 300, 560)) : this.plcOpen ? clamp(innerWidth * 0.5, 300, 760) : Math.min(360, Math.max(260, innerWidth - 40)), narrow = innerWidth <= 640;
       nv.style.width = (narrow ? innerWidth - 16 : w) + 'px';
       nv.style.left = Math.round(narrow ? 8 : off.right - w) + 'px';
       nv.style.top = Math.round(off.top) + 'px';
@@ -3936,6 +3936,7 @@ Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(ImportMi
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(NetMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(CodeMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PlcMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(FbdMixin));
 if (typeof PartsMixin !== 'undefined') Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PartsMixin));
 window.app = new App();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {

@@ -958,10 +958,10 @@ A DC motor that gives its speed (rad/s) and its angle (rad) as signals, and take
 ## Automation
 
 ### `plc` PLC
-A programmable controller at 24 V. Choose how many digital and analog (0 to 10 V) inputs and outputs it has, and which outputs are relay contacts. Double-tap it to write its program as ladder rungs or states.
+A programmable controller at 24 V. Choose how many digital and analog (0 to 10 V) inputs and outputs it has, and which outputs are relay contacts. Double-tap it to write its program: as a ladder, as function blocks, or as states. It has a screen, four keys and a clock.
 - pins: +24V@-11,-6  M@-9,-6  I0.0@-7,-6  I0.1@-5,-6  I0.2@-3,-6  I0.3@-1,-6  I0.4@1,-6  I0.5@3,-6  I0.6@5,-6  I0.7@7,-6  AI0@9,-6  AI1@11,-6  Q0.0@-9,6  Q0.1@-7,6  Q0.2@-5,6  Q0.3@-3,6  Q0.4@-1,6  Q0.5@1,6  Q0.6@3,6  Q0.7@5,6  AQ0@7,6  M@9,6
 - box: -13 -6 13 6
-- values: `di` Digital inputs = 8; `dq` Digital outputs = 8; `ai` Analog inputs = 2; `aq` Analog outputs = 1; `relay` Relay outputs; `scan` Scan time [s] = 10m
+- values: `di` Digital inputs = 8; `dq` Digital outputs = 8; `ai` Analog inputs = 2; `aq` Analog outputs = 1; `relay` Relay outputs; `scan` Scan time [s] = 10m; `panel` Screen and keys = true; `clock` Clock at the start; `fast` Clock speed [×] = 1; `dst` Summer time: off / EU / US = off
 
 ### `m_tank` Tank
 A water tank with pumps that fill it and a valve that empties it, two float switches and a level sensor. It holds 100 litres. Joined from OUT to the next one’s IN, tanks pour into each other.
@@ -986,6 +986,38 @@ A crossing with two sets of traffic lights: 1 for the main road (across), 2 for 
 - pins: R1@-8,11  Y1@-6,11  G1@-4,11  R2@12,4  Y2@12,6  G2@12,8  PR1@-12,-6  PG1@-12,-4  PR2@12,-6  PG2@12,-4  CAR2@2,11  WALK1@-12,-8  WALK2@12,-8  CAR1@-10,11
 - box: -12 -10 12 11
 - values: `level` Signals: 24 / 5 / 3.3 = 24; `q1` Main road: a car every [s] = 1.6; `q2` Side road: a car every [s] = 5
+
+## MPS stations
+
+### `mps1` MPS I: dispenser
+The first of five stations. A pusher moves the lowest part out of the magazine, and an arm with a suction cup carries it to the next station. Put parts into the magazine with the buttons in the side panel.
+- pins: PUSHEROUT@-19,11  ARMIN@4,11  ARMOUT@7,11  VACUUM@13,11  BLOWOFF@16,11  NOPARTS@-22,-2  PUSHERATIN@-16,11  PUSHERATOUT@-13,11  ARMATIN@1,11  ARMATOUT@10,11  VACUUMOK@19,11  OUT@22,1
+- box: -22 -10 22 11
+- values: `level` Signals: 24 / 5 / 3.3 = 24
+
+### `mps2` MPS II: turnover
+Two sensors tell whether a part is there and whether it lies the right way up. If not, a gripper takes it, a lift raises it, and it is turned over by 180°. The arm then carries it to the next station.
+- pins: TURNLEFT@-19,-11  TURNRIGHT@-17,-11  GRIP@-10,-11  LIFTUP@-17,11  LIFTDOWN@-14,11  ARMIN@4,11  ARMOUT@7,11  VACUUMIN@13,11  VACUUMOUT@16,11  ATLEFT@-15,-11  ATRIGHT@-13,-11  CLOSED@-8,-11  OPEN@-6,-11  UP@-22,-3  DOWN@-22,1  PART@-6,11  RIGHTWAYUP@-4,11  ARMATIN@1,11  ARMATOUT@10,11  VACUUMOK@19,11  IN@-22,-7  OUT@22,1
+- box: -22 -11 22 11
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `every` A part every [s] = 2; `red` Share of red parts = 1; `black` Share of black parts = 1; `silver` Share of silver parts = 1; `flip` Upside down = 500m
+
+### `mps3` MPS III: drilling
+A rotary table takes each part, 60° at a time, from place to place: 1 it comes in, 2 a probe tests whether its hole is on top, 3 it is clamped and drilled, 4 it is pushed out. Testing, drilling and pushing out can run at the same time.
+- pins: TURNTABLE@-10,11  EJECT@-10,-11  TESTDOWN@1,-11  CLAMP@7,-11  DRILLLOWER@10,-11  DRILLRAISE@12,-11  DRILLON@15,-11  TABLEINPOSITION@-3,11  PARTAT1@-15,-11  PARTAT3@-7,-11  HOLEONTOP@4,-11  UP@22,-7  DOWN@22,-4  IN@-22,1  OUT@22,1
+- box: -22 -11 22 11
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `every` A part every [s] = 2; `red` Share of red parts = 1; `black` Share of black parts = 1; `silver` Share of silver parts = 1; `flip` Upside down = 200m
+
+### `mps4` MPS IV: handling
+A gripper on an axis takes the parts and puts them on the slide, or hands them to the next station: the program decides which. A laser and a metal sensor in the gripper tell their colour, two sensors below tell which way up they lie and whether a hole is drilled in them.
+- pins: TOPICKUP@-19,-11  TOOUT@-17,-11  GRIPPEROPEN@-10,-11  GRIPPERDOWN@-7,-11  ATPICKUP@-14,-11  ATUP@-5,-11  ATDOWN@-3,-11  LASER@-1,-11  METAL@1,-11  ATSLIDE@3,-11  ATOUT@15,-11  HOLE@-17,11  PART@-14,11  RIGHTWAYUP@-11,11  IN@-22,5  OUT@22,5
+- box: -22 -11 22 11
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `every` A part every [s] = 2; `red` Share of red parts = 1; `black` Share of black parts = 1; `silver` Share of silver parts = 1; `flip` Upside down = 250m; `drilled` Drilled = 600m
+
+### `mps5` MPS V: sorting
+A belt carries the parts to a stopper, where two sensors tell what they are. Then a gate leads each onto its slide; what no gate takes goes on to the last one. A light barrier across the slides sees when one is full. Tap a slide to empty it.
+- pins: STOPPERBACK@-8,-11  GATE1OUT@-3,-11  GATE2OUT@5,-11  BELTON@17,-11  PART@-17,-11  METAL@-13,-11  NOTBLACK@-11,-11  GATE1ATIN@-1,-11  GATE1ATOUT@1,-11  GATE2ATIN@7,-11  GATE2ATOUT@9,-11  SLIDEFULL@-5,11  IN@-22,-2
+- box: -22 -11 22 11
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `every` A part every [s] = 2; `red` Share of red parts = 1; `black` Share of black parts = 1; `silver` Share of silver parts = 1; `flip` Upside down = 0; `v` Belt speed [m/s] = 400m; `clear` A full slide is emptied after [s] = 3
 
 ## Three-phase
 

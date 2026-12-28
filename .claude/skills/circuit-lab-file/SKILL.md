@@ -198,7 +198,7 @@ plexers, arithmetic, registers, counters, memories, `const`, `splitter`, sheets,
 ] } } }
 ```
 
-**PLC** (`plc`; whole programs in `references/plc.md`): `{ "ladder": { "tags": …, "rungs": […], "steps": […], "trans": […] } }`. It has inputs I0.0–I0.7 (24 V; its own supply is the pin
+**PLC** (`plc`; whole programs and all function blocks in `references/plc.md`): `{ "ladder": { "tags": …, "rungs": […], "fbd": {…}, "steps": […], "trans": […] } }`, each only if used. It has inputs I0.0–I0.7 (24 V; its own supply is the pin
 `+24V`, its ground `M`), outputs Q0.0–Q0.7, analog inputs AI0, AI1 and output AQ0 (0 to 10 V). Others by its values: `di`, `dq` (up to 32: I1.0, Q1.0 and on), `ai`, `aq` (up to 8).
 Outputs give 24 V, 0.5 A; with `relay=all` or `relay=Q0.0;Q0.3` they are contacts between `Q0.0` and `L0.0` (2 A), joined to nothing else. Machines for it, drawn moving:
 - `m_tank`: `pumps=2` gives PUMP1, PUMP2 (one: PUMP); VALVE; floats LOW, HIGH; LEVEL. From `OUT` to another tank's `IN` its water runs on.
@@ -206,6 +206,11 @@ Outputs give 24 V, 0.5 A; with `relay=all` or `relay=Q0.0;Q0.3` they are contact
   EYEIN, METALIN look at the start, EYEOUT, METALOUT at the end; `name1=red` names the first bin. BELT runs it. Below each bin: BIN1 is on from
   `at1=5` boxes, LEVEL1 is analog, at its top with `full1=10` boxes (the signals' voltage: 24 V; for a PLC's AI set `range=10`). From `OUT` to another one's `IN` its boxes go on.
 - `m_lift`: `floors=2` to `10`: F1…, B1…, UP, DOWN; the door moves only while OPEN or CLOSE is on, and tells OPENED, CLOSED.
+- `mps1` to `mps5`, the MPS stations (44 × 22 steps; pins in parts.md, programs that run them in plc.md): dispenser, turnover, drilling, handling, sorting. The dispenser has only the parts put into it: `load=red;black down;silver` at the start (up to 12),
+  and buttons in its side panel. From `OUT` to `IN` they pass on parts, to
+  each other and to and from `m_belt`; with nothing at `IN` a station gets parts of its own (`every`, `red`, `black`, `silver`, `flip`: the share upside down; `mps4` also `drilled`). A pulse at `IN` or `OUT` is 60 % of the level
+  for a red part, 80 % black, 100 % silver, 4 % less upside down, 8 % less drilled. Pairs such as ARMIN and ARMOUT, LIFTUP and LIFTDOWN move while one is on and stay where they are without; GRIP, PUSHEROUT, CLAMP and the
+  like go back by themselves. What goes wrong (drilling without the clamp, a part in the way) is under Problem in the readout. One PLC for each station: a chart of states is one sequence.
 - `m_cross`: R1 Y1 G1 (main road, pins below), R2 Y2 G2 (side road), PR1 PG1 PR2 PG2 for people crossing road 1 and 2, buttons WALK1, WALK2, car sensors CAR1, CAR2. It takes a PLC with `dq=10`.
 
 Their signals are 24 V; `level=5` for an Arduino, `level=3.3` for a Pico or an ESP32. Never join a machine's OUT to its own IN: it is an error. Their pins need no
@@ -224,6 +229,12 @@ ground. Buttons go from `+24V` to an input, and `M` to GND. Give the PLC and the
   with `a` (T0–T31) and `pt` (`"2s"`, `"500ms"`); counters `ctu`, `ctd` with `a` (C0–C31), `pv` and `r` (what resets it); `{ "or": [[…], […]] }` branches.
 - `o`, outputs: `q` is `=`, `/` (inverted), `S` (set) or `R` (reset) with `a`; or `{ "q": "calc", "e": "MW0 := MW0 + 1" }`.
 - Addresses beyond the PLC's inputs and outputs are an error: set `di`, `dq`, `ai`, `aq`. Other addresses: bits M0.0–M15.7, numbers MW0–MW63, `T0.ET`, `C0.CV`, `X1` (state 1 is on), `X1.T`. Words: AND, OR, XOR, NOT, MOD.
+- The app shows `rungs` as a ladder sheet like Zelio Soft's: lines of five contacts, a coil and a comment, with timers and counters driven by coils. What rungs can't say is written as such a sheet, `ld` in place of `rungs`:
+  `{ "lines": [{ "c": [cell × 5], "o": coil, "v": [2], "note": "…" }], "fn": { "T0": {…} } }`. A cell is `null`, `"-"` (a wire) or a contact as in `s`; `v`: after which places the line is joined to the next one. Coils `=`, `/`, `~` (impulse:
+  each rise turns it over), `S`, `R`, `calc`; `TT`/`RT` command and reset of a timer, `CC`/`RC`/`DC` count, reset, downwards, `TX`/`RX` show and hide a text, `TK`/`RK` the fast counter, `TL` the screen's light. `fn`: `T0: {k, t, t2}` with k one of
+  A C AC (delays) B W (pulses) D L (flashing) T (adds up) a PD l (started by a pulse); `C0: {p, from}`; `A0: {x: "AI0", op, r}` and `V0: {x: "C0", op, y: "C1"}` comparators, `H1: {r: [{d: "12345", on: "08:00", off: "18:00"}]}` a clock: all contacts;
+  `TX0: {s: [four lines of 18]}` with `{C0.CV}`, `{time}`, `{date}`. The keys on the PLC are `Z1`–`Z4`. Its clock starts at `clock=2026-12-28 08:00` and runs `fast=60` times as fast.
+- `fbd`, function blocks: `{ "b": [{ "id", "t", "x", "y", "p": {settings}, "note" }], "l": [[from, output, to, input]] }`, counted from 0. Inputs (`di`, `ai`) and outputs (`do`, `ao`) stand at the sides: only their `y` counts; the others some 150 apart in x and 100 in y.
 - A state's `acts`: an output that is on while the state is, `"S Q0.1"`, `"R Q0.1"`, or a calculation done on entering. Never write an output in both the
   ladder and a state. The first transition whose condition is true is taken.
 

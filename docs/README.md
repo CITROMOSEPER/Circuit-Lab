@@ -161,6 +161,14 @@ What each is for, and its licence: [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOT
 | MicroPython (the Pico's and the ESP32's firmware) | <https://github.com/micropython/micropython> | <https://docs.micropython.org/> |
 | pdf.js | <https://github.com/mozilla/pdf.js> | in its repository |
 
+## PLC
+
+The PLC is no model of a real one: its inputs and outputs are addressed as a Siemens S7's. Its ladder and function blocks do what those of Schneider Electric's Zelio Soft 2 do.
+
+| In Circuit Lab | Document | From |
+| --- | --- | --- |
+| the PLC's ladder and function blocks | [Zelio Logic - programming guide](datasheets/Zelio%20Logic%20-%20programming%20guide.pdf) (374 p., EIO0000002612.02) | [www.se.com](https://www.se.com/) (search for EIO0000002612) |
+
 ## Insulators
 
 The insulation sample's materials (resistivity, polarization index, loss factor, surface resistance) are as measured in a student lab;

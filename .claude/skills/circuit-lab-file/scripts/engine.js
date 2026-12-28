@@ -169,8 +169,8 @@
     const c = refOf(app.circuit, ref);
     if (c?.type === 'plc') {
       if (!p.ladder) { bad(`${ref}: a PLC's program is "ladder"`); return null; }
-      c.props.prog = JSON.stringify(plcProgram(p.ladder)); const q = plcReady(c.props.prog); for (const e of q.errors) bad(`${ref}, at ${e.where}: ${e.msg}`);
-      return { board: 'plc', rungs: q.d.rungs.length, states: q.d.steps.length };
+      c.props.prog = JSON.stringify(plcProgram(p.ladder)); const q = plcReady(c.props.prog); for (const e of q.errors) bad(`${ref}, ${e.where.replace(/^l(\d+)\.?(.*)$/, (_, l, k) => `ladder line ${+l + 1}${k === 'o' ? ', its coil' : k ? `, place ${+k + 1}` : ''}`).replace(/^b:/, 'block ').replace(/^f:/, 'function ')}: ${e.msg}`);
+      return { board: 'plc', ladderLines: q.d.ld.lines.length, blocks: q.d.fbd.b.length, states: q.d.steps.length };
     }
     if (!c || !['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type)) { bad(`“programs” has ${ref}, but no Arduino, Pico, FPGA or PLC is called that`); return null; }
     const hdl = c.type === 'fpga', py = isPython(c), info = { board: c.type };
@@ -266,7 +266,7 @@
     out.nets = Object.fromEntries(W.filter((x) => x.n_).map((x) => { const V = x.signal ? '' : 'V'; const f = x.ups.length > 2 ? (x.ups.length - 1) / (x.ups.at(-1) - x.ups[0]) : 0, sw = x.max - x.min; return [x.n, sw < Math.max(2e-3, Math.abs(x.max) * 2e-3) ? says(x.sum / x.n_, V) : `${says(x.min, V)} to ${says(x.max, V)}, mean ${says(x.sum / x.n_, V)}${f ? `, about ${fmtSI(f, 'Hz')}` : ''}`]; }));
     out.parts = {};
     for (const c of circ.components) {
-      const el = app.elOf(c), d = TYPES[c.type]; if (!el || d.annotation || !d.readout || (r.report ? !list(r.report).includes(c.name) : circ.components.length > 40 && !['Outputs', 'Modules', 'Sensors', 'Instruments', 'Microcontrollers', 'Automation', 'Three-phase'].includes(d.cat))) continue;
+      const el = app.elOf(c), d = TYPES[c.type]; if (!el || d.annotation || !d.readout || (r.report ? !list(r.report).includes(c.name) : circ.components.length > 40 && !['Outputs', 'Modules', 'Sensors', 'Instruments', 'Microcontrollers', 'Automation', 'MPS stations', 'Three-phase'].includes(d.cat))) continue;
       try { const q = d.readout(el, s); if (q.length) out.parts[c.name || c.type] = q.slice(0, 6).map(([a, b]) => `${a} ${b}`).join(', '); } catch { /* none */ }
       if (el.st?.tx?.length) (out.serial ||= {})[c.name] = String.fromCharCode(...el.st.tx.slice(0, 3000));
       if (c.type === 'lcd' && el.st?.dd) { const [w] = c.props.size === '20 × 4' ? [20] : [16]; (out.lcd ||= {})[c.name] = [0, 0x40, ...(w === 20 ? [20, 0x54] : [])].map((a) => String.fromCharCode(...el.st.dd.slice(a, a + w)).replace(/[^\x20-\x7e]/g, '?')); }
@@ -419,8 +419,8 @@
     for (const t of ['variables_get', 'variables_set', 'math_change', 'procedures_defnoreturn', 'procedures_defreturn', 'procedures_callnoreturn', 'procedures_callreturn', 'procedures_ifreturn']) lines.push(show(t));
     const ex = EXAMPLES.map((e) => { const d = e.build(), code = d.components.filter((c) => ['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type)).map((c) => (c.sheet ? 'schematic' : c.props.blocks ? 'blocks' : 'code')); return `### ${e.name} (${e.group}${code.length ? ', ' + code.join() : ''})\n${e.desc}\n\`\`\`\n${listOf(d, false).join('\n')}\n\`\`\`\nsettings: dt ${d.settings?.dt}, rate ${+simRate(d.settings || {}).toPrecision(3)}`; });
     const J = (o) => JSON.stringify(o), rows = (k, L, f = J) => (L?.length ? [`  "${k}": [\n${L.map((q) => '    ' + f(q)).join(',\n')}\n  ]`] : []);
-    const plc = EXAMPLES.flatMap((e) => { const d = e.build(); return d.components.filter((c) => c.type === 'plc' && c.props.prog).map((c) => { const p = plcProgram(c.props.prog); return `## ${e.name}\n${e.desc}\n\`\`\`\n${listOf(d, false).join('\n')}\n\`\`\`\n\`\`\`json\n{ "ladder": {\n${[`  "tags": ${J(p.tags || {})}`, ...rows('rungs', p.rungs), ...rows('steps', p.steps), ...rows('trans', p.trans)].join(',\n')}\n} }\n\`\`\``; }); });
-    return { 'parts.md': [...cats].map(([c, l]) => `## ${c}\n\n${l.join('\n\n')}`).join('\n\n'), 'blocks.md': lines.join('\n'), 'examples.md': ex.join('\n\n'), 'plc.md': plc.join('\n\n') };
+    const plc = EXAMPLES.filter((e) => e.group !== 'MPS stations in FBD' && !/^(MPS .*|The whole MPS line), in states|^The whole MPS line$/.test(e.name)).flatMap((e) => { const d = e.build(); return d.components.filter((c) => c.type === 'plc' && c.props.prog).map((c) => { const p = JSON.parse(c.props.prog); return `## ${e.name}\n${e.desc}\n\`\`\`\n${listOf(d, false).join('\n')}\n\`\`\`\n\`\`\`json\n{ "ladder": {\n${[`  "tags": ${J(p.tags || {})}`, ...rows('rungs', p.rungs), ...(p.ld ? [`  "ld": { "lines": [\n${p.ld.lines.map((q) => '    ' + J(q)).join(',\n')}\n  ], "fn": ${J(p.ld.fn)} }`] : []), ...(p.fbd ? [`  "fbd": { "b": [\n${p.fbd.b.map((q) => '    ' + J(q)).join(',\n')}\n  ], "l": ${J(p.fbd.l)} }`] : []), ...rows('steps', p.steps), ...rows('trans', p.trans)].join(',\n')}\n} }\n\`\`\``; }); });
+    return { 'parts.md': [...cats].map(([c, l]) => `## ${c}\n\n${l.join('\n\n')}`).join('\n\n'), 'blocks.md': lines.join('\n'), 'examples.md': ex.join('\n\n'), 'plc.md': `## Function blocks\n\n${fbdWords().split('\n').map((l) => { const [g, ...t] = l.split(': '); return `**${g}**\n${t.join(': ').split('; ').map((q) => { const d = FBD[q.match(/^\w+/)[0]]; return `- \`${q}\` ${d.desc}`; }).join('\n')}`; }).join('\n\n')}\n\n${plc.join('\n\n')}` };
   }
 
   /* ---------- all of it ---------- */
