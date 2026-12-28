@@ -1,6 +1,6 @@
 ---
 name: circuit-lab-file
-description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, control loops and signal blocks, three-phase power, sheets), its analyses (Bode, loop margins, phasors, sweeps, Monte Carlo, spectrum), PLC programs in ladder or states with machines to run, Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Also brings SPICE, LTspice and KiCad files over. Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
+description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, control loops and signal blocks, three-phase power, sheets), its analyses (Bode, loop margins, phasors, sweeps, Monte Carlo, spectrum), PLC programs in ladder, function blocks (FBD) or states, with machines and MPS stations to run, Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Also brings SPICE, LTspice and KiCad files over. Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
 ---
 
 # Making a Circuit Lab file
@@ -14,7 +14,7 @@ schematic, compiles the programs, simulates the circuit, and gives the file, pic
 
 1. Work out what the user wants, and design the circuit: real values, current-limiting resistors, pull-ups, decoupling where it
    matters. Ask only if the answer changes the circuit; otherwise choose and say what you chose.
-2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 123 working circuits to
+2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 157 working circuits to
    start from; `references/plc.md` PLC programs; `references/blocks.md` the boards' blocks. Search these files rather than reading them whole.
 3. Write the recipe (`recipe.json`) in a working folder, with the programs as files beside it.
 4. `python <this skill>/scripts/make.py recipe.json -o "<where the user wants it>/Name.crctlb"`
@@ -80,7 +80,7 @@ If it says that a program hasn't been compiled (the compiler couldn't be reached
 
 `run`: seconds to simulate (default 0.1; take a few periods, or as long as the program needs to show something). `steps`: things done
 on the way: `{ "at": 0.5, "set": {…}, "press": ["S1", "F1.BTN0"], "release": ["S1"] }`. `watch`: nets to report on (default: the
-first 14). `shots`: `[0.2, 0.9]` takes pictures at those times. `report`: only these parts.
+first 14); lowest, highest and mean are taken over the last three quarters of the run, or from `settle` (seconds) on. `shots`: `[0.2, 0.9]` takes pictures at those times. `report`: only these parts.
 
 ### Analyses: more than running it in time
 
@@ -234,9 +234,19 @@ ground. Buttons go from `+24V` to an input, and `M` to GND. Give the PLC and the
   each rise turns it over), `S`, `R`, `calc`; `TT`/`RT` command and reset of a timer, `CC`/`RC`/`DC` count, reset, downwards, `TX`/`RX` show and hide a text, `TK`/`RK` the fast counter, `TL` the screen's light. `fn`: `T0: {k, t, t2}` with k one of
   A C AC (delays) B W (pulses) D L (flashing) T (adds up) a PD l (started by a pulse); `C0: {p, from}`; `A0: {x: "AI0", op, r}` and `V0: {x: "C0", op, y: "C1"}` comparators, `H1: {r: [{d: "12345", on: "08:00", off: "18:00"}]}` a clock: all contacts;
   `TX0: {s: [four lines of 18]}` with `{C0.CV}`, `{time}`, `{date}`. The keys on the PLC are `Z1`–`Z4`. Its clock starts at `clock=2026-12-28 08:00` and runs `fast=60` times as fast.
-- `fbd`, function blocks: `{ "b": [{ "id", "t", "x", "y", "p": {settings}, "note" }], "l": [[from, output, to, input]] }`, counted from 0. Inputs (`di`, `ai`) and outputs (`do`, `ao`) stand at the sides: only their `y` counts; the others some 150 apart in x and 100 in y.
-- A state's `acts`: an output that is on while the state is, `"S Q0.1"`, `"R Q0.1"`, or a calculation done on entering. Never write an output in both the
-  ladder and a state. The first transition whose condition is true is taken.
+- `fbd`, function blocks: `{ "b": [{ "id": "B00", "t": "and", "x": 260, "y": 40, "p": {settings}, "note": "…" }], "l": [["B00", 0, "B01", 0]] }`. A connection is `[from, output, to, input]`, both counted from 0 as in plc.md's list; a fifth
+  entry, a short name, shows it as that name at both ends instead of a line: use it for whatever goes far or to many places. Inputs (`di`, `ai`) and outputs (`do`, `ao`) stand at the sides: only their `y` counts, some 60 apart; the others some 150
+  apart in x and 100 in y, left to right as the signal goes.
+  - Pins carry a bit (`b`), a whole number from −32768 to 32767 (`i`) or a step's token (`s`), and only the same kinds join. An input takes one connection, an output gives any number. Open inputs of `and`, `or` and `EN` do no harm.
+  - `ai` gives 0 to 255 for 0 to 10 V (`s="1023"`: finer; `s="1"`: as it is, for a memory word), `ao` takes 0 to 1023 unless `s` says otherwise. There are no fractions: scale with `gain` (`a`/`b`·x + `c`).
+  - Any bit can be a `di`: `M0.0`, `T0`, `X2`. Two outputs may not set the same bit.
+  - A sequence in blocks alone: `init` and `step`, joined by their tokens, each step's bit to what is on in it; `divor` for a choice, `divand` and `convand` for parts side by side. The examples "A tank in steps" and "Traffic lights, in FBD" show it.
+- **States and function blocks together** (often the clearest: "Water in batches"): the chart holds the order of things and what is on in each state; the blocks hold what has to be remembered, counted, timed or compared. They meet in bits:
+  a `do` to a tagged memory bit (`Full`: `M0.1`) that a transition waits for (`"when": "Full"`), and a `di` with `a="X4"` where a block has to know that state 4 is on. In each scan the states come first, then the ladder, then the blocks.
+- Which one: what the user asks for; otherwise ladder for a few conditions, blocks for numbers and logic, states for anything that goes step by step. After every step that waits for a sensor, think of what happens when it never comes (nothing was picked up,
+  the magazine ran dry), and give it a way on with a time: `"X4.T >= 2s AND NOT Sucked"`.
+- A state's `acts`: an output that is on while the state is, `"S Q0.1"`, `"R Q0.1"`, or a calculation done on entering. Never write an output in two of
+  ladder, blocks and states. The first transition whose condition is true is taken.
 
 ## Signals and control
 
