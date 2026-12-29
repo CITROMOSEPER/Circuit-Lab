@@ -694,7 +694,7 @@ Lights up when its input is 1; X when it is undefined. With more bits, shows the
 Splits a bus into narrower ones, or joins them (both ways at once, as a wire does).
 - pins: bus@0,0  0@2,1  1@2,2  2@2,3  3@2,4
 - box: -0.2 -0.4 2.2 5.3
-- values: `bits` Bus width = 4; `fan` Fan-out = 4; `split` Bits per branch
+- values: `bits` Bus width = 4; `fan` Fan-out = 4; `split` Bits per branch; `gap` Spacing = 1
 
 ## Logic
 

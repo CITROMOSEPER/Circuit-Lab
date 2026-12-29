@@ -2224,7 +2224,7 @@ body.an-mode #btn-run[aria-pressed="false"] { background: var(--accent); color: 
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.29.06.</p>
+      <p id="app-version">version: 2026.12.29.07.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>
@@ -6496,14 +6496,15 @@ ddef('splitter', {
     { key: 'bits', label: 'Bus width', def: 4, min: 2, max: 32, int: true },
     { key: 'fan', label: 'Fan-out', def: 4, min: 1, max: 32, int: true },
     { key: 'split', label: 'Bits per branch', type: 'text', def: '' },
+    { key: 'gap', label: 'Spacing', def: 1, min: 1, max: 16, int: true, pins: true },      // (grid steps from branch to branch)
   ],
-  lkey: (c) => splitSizes(c).join(','),
+  lkey: (c) => splitSizes(c).join(',') + '/' + pv(c, 'gap', 1, 1, 16),
   layout(c) {
-    const sz = splitSizes(c), W = sz.reduce((s, x) => s + x, 0);
+    const sz = splitSizes(c), W = sz.reduce((s, x) => s + x, 0), gap = pv(c, 'gap', 1, 1, 16);
     const pins = [{ x: 0, y: 0, w: W, name: 'bus' }];
     let at = 0;
-    sz.forEach((n, i) => { pins.push({ x: 2, y: i + 1, w: n, name: n === 1 ? String(at) : `${at}–${at + n - 1}`, from: at }); at += n; });
-    return { pins, box: [-0.2, -0.4, 2.2, sz.length + 1.3] };
+    sz.forEach((n, i) => { pins.push({ x: 2, y: 1 + i * gap, w: n, name: n === 1 ? String(at) : `${at}–${at + n - 1}`, from: at }); at += n; });
+    return { pins, box: [-0.2, -0.4, 2.2, 1 + (sz.length - 1) * gap + 1.3] };
   },
   links(c) {
     const out = [];
@@ -6512,7 +6513,7 @@ ddef('splitter', {
     return out;
   },
   draw(g, c) {
-    const l = TYPES.splitter.lay(c), n = l.pins.length - 1, f = g.fg;
+    const l = TYPES.splitter.lay(c), n = l.pins[l.pins.length - 1].y, f = g.fg;
     lead(g, 0, 0, 1, 1, 0, 2);
     g.line(1, 1, 1, n, f, 2.6);
     l.pins.slice(1).forEach((p, i) => {
