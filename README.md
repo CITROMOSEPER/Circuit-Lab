@@ -21,9 +21,9 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   circuits: SPICE netlists (`.cir`, `.net`…), LTspice schematics (`.asc`) and KiCad schematics (`.kicad_sch`, with their sheets) and
   netlists. A schematic keeps its drawing, and its connections are checked against the file's. What Circuit Lab has nothing like is left
   out, and a window lists it.
-- **Over 160 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
+- **Over 180 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
   - *Basics*: resistor, potentiometer (single and dual), capacitor, inductor, transformers, lamp, ground.
-  - *Synthesizer*: keyboard (1 V an octave, with a sequencer), oscillator (VCO), filter (VCF), envelope generator, gain cell (VCA), knobs for a front panel: what analog synthesizers are built from.
+  - *Synthesizer*: keyboard (1 V an octave, with a sequencer), oscillator (VCO, with sync in and out: one oscillator can start another anew with each cycle), filter (VCF), envelope generator, gain cell (VCA), and knobs for a front panel, dragged up, down or sideways: a voltage between any two, a part of a signal, a switch, or a potentiometer, single or double.
   - *Eurorack modules*: VCO, LFO, noise and sample & hold, mixer, VCF, ADSR, dual VCA, wavefolder, bucket brigade delay, reverb, kick, snare, hi-hat, clap, two sequencers and an output, to be patched with wires; and examples of what is inside such modules.
   - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
     controlled sources, and a sound file that plays into the circuit. *Switches*: switch, push buttons, changeover, relay.
@@ -65,7 +65,8 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **Wiring by clicks**: click a terminal, click to put corners down, click a connection to finish; holding still
   puts a corner down too (Settings). With a finger, a drag on the board selects (two fingers move it), a long
   press opens the menu (or stops putting parts down), and a tap with another finger resting toggles selection.
-- **The maths** (the play button's menu too): the matrix the simulator solves at every step, the equations written out, and how they are solved, live. For the AC phasors it shows them in complex numbers, as amplitude and angle or as a + bj.
+- **The maths** (the play button's menu too): the matrix the simulator solves at every step, live, with the parts behind each number; its equations written out; and the two triangles they are solved with. While
+  the AC phasors are shown, all of it is in complex numbers, as amplitude and angle or as a + bj, colored by the angle.
 - **Analyses** (the play button's menu): time domain, DC operating point and AC phasors (voltages, currents and
   their arrows on the circuit itself, and for phasors each part's complex impedance), DC sweep and AC sweep (Bode plot, also in straight lines as drawn by hand, small-signal around the operating
   point), plotting the oscilloscope's probes, which can be wires too. **Parameter sweep**: any of them again for each value of a
@@ -125,7 +126,9 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   real and reactive power.
 - **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
   light, temperature, soil moisture, accelerometer, Bluetooth module, and a Wi-Fi module (ESP-01 with AT commands) that puts an Arduino on the app's network. What a sensor senses is set in the side panel.
-- **Examples**: 160 circuits (one for each simulation type among them), from an LED and a switch to a boost converter, a Wien bridge and the exercises of a lab on insulators.
+- **Examples**: 171 circuits (one for each simulation type among them), from an LED and a switch to a Wien bridge, an analog synthesizer, modular patches with drums, and the exercises of a lab on insulators. Buck, boost and
+  buck-boost converters keep their output while a knob takes the input over a whole range (3 to 9 V, 7 to 24 V, 5 to 24 V).
+- **Only what you need**: categories of parts and examples can be hidden (Settings → Shown categories), by hand or by answering a few questions, which the app also asks when it is first opened. Hidden parts keep working in the circuits that have them.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;
   as simulated or black & white). Every export carries its `.crctlb` file inside: opened, it is the circuit
   again; imported, its parts come onto the board as a group (so do `.crctlb` files).
@@ -201,6 +204,9 @@ To use them:
 | `js/analysis.js` | The analyses besides time domain: DC operating point, AC phasors, DC sweep, AC sweep, and what they show |
 | `js/sweep.js` | Parameter sweep and Monte Carlo: the analyses run again and again, tolerances, statistics |
 | `js/control.js` | Loop analysis: a circuit as equations of state, its loop cut open, margins, Nyquist, root locus, poles and step response |
+| `js/synth.js`, `js/euro.js` | Synthesizer parts and front-panel knobs; the Eurorack modules |
+| `js/maths.js` | The maths window: the solver's matrix, equations and triangles, for the next step or for the AC phasors |
+| `js/topics.js` | Which categories of parts and examples are shown, and the questions about it |
 | `js/signals.js` | Signals: the blocks, their one-way wires, and the converters to and from the circuit |
 | `js/plc.js`, `js/plcfn.js`, `js/fbd.js` | The PLC and the machines it runs; its ladder, timers, counters and clock; its function blocks |
 | `js/plcedit.js`, `js/fbdedit.js` | The PLC's window: ladder, states and names; the sheet of function blocks |

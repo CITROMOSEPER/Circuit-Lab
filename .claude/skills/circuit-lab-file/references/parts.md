@@ -288,7 +288,7 @@ Digital to analog: VOUT from REF− (0) to REF+ (all ones would reach it), an id
 Keys to play, with several fingers too; the last one pressed sounds. With Shift, or another finger on it, a key stays down until it is pressed again. CV: 1 V an octave, 0 V at middle C; GATE: 5 V while a key is down. SEQ opens its sequencer.
 - pins: CV@9,-1  GATE@9,1
 - box: -10.2 -5.2 9 3.6
-- values: `octs` Octaves = 2; `oct` Lowest octave = 2; `lock` A click doesn’t select it = false; `play` Plays by itself = false; `bpm` Tempo [BPM] = 110
+- values: `octs` Octaves = 2; `oct` Lowest octave = 2; `lock` A click doesn’t select it = false; `play` Plays by itself = false; `bpm` Tempo [BPM] = 110; `song` its melody, a sixteenth for each piece: a note (C4, F#3), _ holds the last one, . is a rest; with play=true
 
 ### `knob` Panel Knob
 Drag it up or right for more, down or left for less, or scroll over it. It puts out a voltage, between any two you set, or a part of what comes in; or it is a switch, with a voltage for each position; or a potentiometer, single or double.
@@ -409,13 +409,13 @@ Noise in three quick bursts and a tail, as hands never clap at quite the same mo
 Eight steps, each with a knob for its note and a field to switch it off. A clock at CLOCK sets the pace; without one, TEMPO does.
 - pins: CLOCK@-18,3  RESET@-18,5  CV@18,-1  GATE@18,1  CLOCK_OUT@18,3
 - box: -18 -8 18 8
-- values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `len` GATE = 500m; `play` RUN = true; `n1` NOTE 1 = 0; `n2` NOTE 2 = 292m; `n3` NOTE 3 = 500m; `n4` NOTE 4 = 417m; `n5` NOTE 5 = 0; `n6` NOTE 6 = 292m; `n7` NOTE 7 = 625m; `n8` NOTE 8 = 500m
+- values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `len` GATE = 500m; `play` RUN = true; `n1` NOTE 1 = 0; `n2` NOTE 2 = 292m; `n3` NOTE 3 = 500m; `n4` NOTE 4 = 417m; `n5` NOTE 5 = 0; `n6` NOTE 6 = 292m; `n7` NOTE 7 = 625m; `n8` NOTE 8 = 500m; `on` which of the eight steps sound = 11111111
 
 ### `eu_trig` Drum Sequencer Module
 Four rows of sixteen steps; each lit one sends a trigger. CLOCK and START keep other sequencers in step. SWING delays every second step.
 - pins: CLOCK@-18,3  RESET@-18,5  1@18,-4  2@18,-2  3@18,0  4@18,2  CLOCK_OUT@18,4  START@18,6
 - box: -18 -8 18 8
-- values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `swing` SWING = 0; `play` RUN = true
+- values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `swing` SWING = 0; `play` RUN = true; `t1` the sixteen steps of row 1, 1 where it plays = 1000100010001000; `t2` the sixteen steps of row 2, 1 where it plays = 0000100000001000; `t3` the sixteen steps of row 3, 1 where it plays = 1010101010101010; `t4` the sixteen steps of row 4, 1 where it plays = 0000000000000000
 
 ### `eu_out` Output Module
 Plays what comes in through your speakers. The lights show how loud it is; red is too much.
@@ -920,13 +920,13 @@ On each rising clock (while SH is 1 or not wired) its stages move along by one, 
 Q is the word at address A while OE is 1 (or not wired; at 0 it floats); on a rising clock while WE is 1 it stores D there. CLR clears it. Contents… shows and edits its words.
 - pins: A@-4,-4  D@-4,-2  WE@-4,0  OE@-4,2  CLK@-4,4  Q@4,0  CLR@0,7
 - box: -4 -5 4 7
-- values: `addr` Address bits = 4; `bits` Data bits = 8
+- values: `addr` Address bits = 4; `bits` Data bits = 8; `data` its words, in hex, from address 0
 
 ### `rom` ROM
 Read-only memory: Q is the word at address A. Contents… shows and edits its words.
 - pins: A@-4,0  Q@4,0
 - box: -4 -1 4 1
-- values: `addr` Address bits = 4; `bits` Data bits = 8
+- values: `addr` Address bits = 4; `bits` Data bits = 8; `data` its words, in hex, from address 0 = 00;01;02;03;04;05;06;07;08;09;0A;0B;0C;0D;0E;0F
 
 ## Signals
 
@@ -1158,7 +1158,7 @@ A crossing with two sets of traffic lights: 1 for the main road (across), 2 for 
 The first of five stations. A pusher moves the lowest part out of the magazine, and an arm with a suction cup carries it to the next station. Put parts into the magazine with the buttons in the side panel.
 - pins: PUSHEROUT@-19,11  ARMIN@4,11  ARMOUT@7,11  VACUUM@13,11  BLOWOFF@16,11  NOPARTS@-22,-2  PUSHERATIN@-16,11  PUSHERATOUT@-13,11  ARMATIN@1,11  ARMATOUT@10,11  VACUUMOK@19,11  OUT@22,1
 - box: -22 -10 22 11
-- values: `level` Signals: 24 / 5 / 3.3 = 24
+- values: `level` Signals: 24 / 5 / 3.3 = 24; `load` the parts in its magazine at the start = red;black_down;red;silver
 
 ### `mps2` MPS II: turnover
 Two sensors tell whether a part is there and whether it lies the right way up. If not, a gripper takes it, a lift raises it, and it is turned over by 180°. The arm then carries it to the next station.

@@ -307,7 +307,7 @@ def('keyboard', {
   desc: 'Keys to play, with several fingers too; the last one pressed sounds. With Shift, or another finger on it, a key stays down until it is pressed again. CV: 1 V an octave, 0 V at middle C; GATE: 5 V while a key is down. SEQ opens its sequencer.',
   props: [
     { key: 'octs', label: 'Octaves', def: 2, min: 1, max: 8, int: true }, { key: 'oct', label: 'Lowest octave', def: 2, min: 0, max: 7, int: true },
-    { key: 'lock', label: 'A click doesn’t select it', type: 'bool', def: false }, { key: 'play', label: 'Plays by itself', type: 'bool', def: false }, { key: 'bpm', label: 'Tempo', unit: 'BPM', def: 110, min: 20, max: 400 }, { key: 'song', label: 'song', type: 'text', def: '', hidden: true },
+    { key: 'lock', label: 'A click doesn’t select it', type: 'bool', def: false }, { key: 'play', label: 'Plays by itself', type: 'bool', def: false }, { key: 'bpm', label: 'Tempo', unit: 'BPM', def: 110, min: 20, max: 400 }, { key: 'song', label: 'song', type: 'text', def: '', hidden: true, tells: 'its melody, a sixteenth for each piece: a note (C4, F#3), _ holds the last one, . is a rest; with play=true' },
   ],
   label: () => '',
   draw(g, c, el) {

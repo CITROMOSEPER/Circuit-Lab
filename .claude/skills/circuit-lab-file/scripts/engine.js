@@ -23,7 +23,7 @@
       const t = p.type === 'sheet' ? 'subsheet' : typeByName(p.type);
       if (!t) { bad(`${at}there is no part type “${p.type}”`); continue; }
       const c = put(t, Math.round(p.at?.[0] ?? 0), Math.round(p.at?.[1] ?? 0), ((p.rot || 0) >= 90 ? Math.round(p.rot / 90) : p.rot || 0) & 3, !!p.flip, defaultProps(t));
-      for (const [k, v] of Object.entries(p.props || {})) { const d = propByName(t, k), x = d && propValue(d, v); if (!d || x === undefined) bad(`${at}${p.ref || t}: “${k} = ${v}” makes no sense (its values: ${TYPES[t].props.filter((q) => !q.hidden).map((q) => q.key).join(' ')})`); else c.props[d.key] = x; }
+      for (const [k, v] of Object.entries(p.props || {})) { const d = propByName(t, k), x = d && propValue(d, v); if (!d || x === undefined) bad(`${at}${p.ref || t}: “${k} = ${v}” makes no sense (its values: ${TYPES[t].props.filter(isTold).map((q) => q.key).join(' ')})`); else c.props[d.key] = x; }
       if (t === 'subsheet') sheet(c, p.ref, r, at);
       circ.components.push(c); if (TYPES[t].prefix) name(p.ref || nextIn(circ, t), c);
       if (p.nets) later.push([c, p.nets]);
@@ -275,7 +275,7 @@
   }
 
   /* ---------- the other analyses (js/analysis.js, js/sweep.js, js/control.js), as the app's own windows work them out ---------- */
-  const KINDS_OF = { op: 'op', dc: 'dc', ac: 'ac', phasor: 'phasor', loop: 'ctl', sweep: 'step', montecarlo: 'mc', spectrum: '' };
+  const KINDS_OF = { op: 'op', dc: 'dc', ac: 'ac', phasor: 'phasor', loop: 'ctl', maths: '', sweep: 'step', montecarlo: 'mc', spectrum: '' };
   /** A value with its unit; a signal's number has none. */
   const says = (v, unit, d = 4) => (unit === '' ? fmtNum(v, d) : fmtSI(v, unit, d));
   const SI = (v, def) => { if (v === undefined || v === null) return def; const x = typeof v === 'number' ? v : parseSI(v); return Number.isFinite(x) ? x : def; };
@@ -314,6 +314,12 @@
         for (const n of names) { const q = spectra.get(n), s = q && lines(q.rec); if (!s) { bad(`${title}: nothing was recorded of “${n}”`); continue; } const f = s.lines[0], u = q.signal ? '' : 'V', har = f && s.lines.slice(1).filter(([x]) => Math.abs(x / f[0] - Math.round(x / f[0])) < 0.03 && x > f[0] * 1.5), thd = f ? Math.hypot(0, ...har.map((h) => h[1])) / f[1] : 0;
           L.push(f ? `${n}: ${s.lines.slice(0, a.lines || 8).map(([x, y]) => `${says(y, u)} at ${fmtSI(x, 'Hz')}`).join(', ')}; harmonics of the largest: ${(thd * 100).toFixed(2)} %` : `${n}: no lines, it stays the same`); }
         continue;
+      }
+      if (a.kind === 'maths') {                                    // (the equations the simulator solves: of its next step, or of the phasors at f)
+        const z = a.f === undefined ? null : Analysis.board(app, 'phasor', SI(a.f)); if (z?.error) { bad(`${title}: ${z.error}`); continue; }
+        const M = z ? mathsOfPhasors(z) : mathsOf(app.sim), form = a.form || 'complex'; if (!M) { bad(`${title}: there is nothing to solve`); continue; } M.U ||= unknownsOf(app.sim.net, M.nodes, M.n);
+        L.push(`${M.n} unknowns: ${M.nodes} voltages, ${M.n - M.nodes} currents of sources${z ? `; at ${fmtSI(z.f, 'Hz')}, ω = ${fmtSI(M.w, 'rad/s')}` : `; the next step, of ${fmtSI(app.sim.S.dt, 's')}`}`);
+        for (const q of equationsOf(M, form, a.lines || 40)) L.push(`${q.terms.map((t) => t.join('')).join('') || '0'} = ${q.b}      → ${q.x.join(' = ')}   (${[...new Set(q.els)].join(', ')})`); if (M.n > (a.lines || 40)) L.push(`… and ${M.n - (a.lines || 40)} more`); continue;
       }
       const traces = a.kind === 'phasor' || a.kind === 'loop' ? [] : names.map((n) => { const p = probe(n, nets); if (!p) (a.of ? bad : warn)(`${title}: there is no part or drawn net “${n}”`); return p; }).filter(Boolean);
       app.scope.load({ timeDiv: 1e-3, traces });
@@ -396,7 +402,7 @@
     for (const [k, d] of Object.entries(TYPES)) {
       if (d.hidden || d.custom || !d.cat || k === 'subsheet' || k === 'sheetpin') continue;
       const c = { type: k, x: 0, y: 0, rot: 0, flip: false, props: defaultProps(k) }, t = termsOf(c), ns = pinNames(c), b = worldBox(c).map((v) => Math.round(v * 10) / 10);
-      const vals = d.props.filter((p) => !p.hidden).map((p) => { const o = opt(p); return `\`${p.key}\` ${p.label}${p.unit ? ` [${p.unit}]` : ''}${o ? `: ${(o.length > 14 ? [...o.slice(0, 12), '…'] : o).join(' / ')}` : ''}${p.def !== '' && p.def !== undefined && String(p.def).length < 30 ? ` = ${typeof p.def === 'number' ? fmtSI(p.def, '', 4, false) : p.def}` : ''}`; });
+      const vals = d.props.filter(isTold).map((p) => { const o = opt(p); return p.tells ? `\`${p.key}\` ${p.tells}${p.def ? ` = ${toldOut(p, p.def)}` : ''}` : `\`${p.key}\` ${p.label}${p.unit ? ` [${p.unit}]` : ''}${o ? `: ${(o.length > 14 ? [...o.slice(0, 12), '…'] : o).join(' / ')}` : ''}${p.def !== '' && p.def !== undefined && String(p.def).length < 30 ? ` = ${typeof p.def === 'number' ? fmtSI(p.def, '', 4, false) : p.def}` : ''}`; });
       if (!cats.has(d.cat)) cats.set(d.cat, []);
       cats.get(d.cat).push(`### \`${k}\` ${d.name}\n${d.desc || ''}\n- pins: ${t.length ? ns.map((n, i) => `${n}@${t[i]}`).join('  ') : 'none'}\n- box: ${b.join(' ')}${vals.length ? `\n- values: ${vals.join('; ')}` : ''}`);
     }
@@ -465,7 +471,7 @@
       for (let i = 0; i < 50; i++) { const gone = [...open().filter((w) => !was.has(w)), ...lone().filter((c) => !alone.has(c))]; if (!gone.length) break; gone.forEach((o) => app.removeObject(o.id)); }
       app.cleanupWires?.();
     }
-    for (const [ref, v] of Object.entries(r.set || {})) { const c = refOf(circ, ref); if (!c) { bad(`set: there is no part ${ref}`); continue; } for (const [k, x] of Object.entries(v)) { const d = propByName(c.type, k), y = d && propValue(d, x); if (y === undefined) bad(`set: ${ref} has no value ${k} (it has: ${TYPES[c.type].props.filter((q) => !q.hidden).map((q) => q.key).join(' ')})`); else c.props[d.key] = y; } }
+    for (const [ref, v] of Object.entries(r.set || {})) { const c = refOf(circ, ref); if (!c) { bad(`set: there is no part ${ref}`); continue; } for (const [k, x] of Object.entries(v)) { const d = propByName(c.type, k), y = d && propValue(d, x); if (y === undefined) bad(`set: ${ref} has no value ${k} (it has: ${TYPES[c.type].props.filter(isTold).map((q) => q.key).join(' ')})`); else c.props[d.key] = y; } }
     const s = r.settings || {}, boards = /\b(uno|nano|mega|arduino|pico|esp32|fpga)\b/i.test(JSON.stringify([r.parts, r.place])) || circ.components.some((c) => ['uno', 'nano', 'mega', 'pico', 'esp32', 'fpga'].includes(c.type));
     if (!job.base || r.settings) { circ.settings.dt = +s.dt || (boards ? 1e-4 : circ.settings.dt || 1e-5); setSimRate(circ.settings, +s.rate || (boards ? 1 : circ.settings.dt * 1200)); for (const [k, v] of Object.entries(s)) if (!['dt', 'rate'].includes(k)) circ.settings[k] = v; }
     const { nets } = build(circ, r, '');

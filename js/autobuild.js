@@ -75,8 +75,12 @@ function typeByName(t) {
   return TYPES[g] ? g : null;
 }
 /** The value a name means: its key, its label, or (value, val) the part's first number. */
+/* A value set in a window of its own (a melody, the steps of a drum, a memory's contents) isn't in the side panel, but can be told in a list: `tells` says what it is, `sep` what is
+   between its pieces, which in a list is a semicolon (with ", ", a space inside a piece is an underscore). */
+const isTold = (p) => !p.hidden || !!p.tells;
+const toldOut = (p, v) => (p.sep === ', ' ? String(v).split(',').map((q) => q.trim().replace(/\s+/g, '_')) : String(v).trim().split(/\s+/)).join(';');
 function propByName(type, key) {
-  const ps = TYPES[type].props.filter((p) => !p.hidden), l = String(key).toLowerCase(), k = l.replace(/[^a-z0-9]/g, '');
+  const ps = TYPES[type].props.filter(isTold), l = String(key).toLowerCase(), k = l.replace(/[^a-z0-9]/g, '');
   return ps.find((p) => p.key === key) || ps.find((p) => p.key.toLowerCase() === l) || ps.find((p) => p.label.toLowerCase().replace(/[^a-z0-9]/g, '') === k)
     || (/^(value|val)$/.test(k) || { resistance: 1, ohms: 1, capacitance: 1, farads: 1, inductance: 1, voltage: 1, volts: 1, current: 1, amps: 1, freq: 0 }[k] ? ps.find((p) => typeof p.def === 'number') : null)
     || ({ freq: 'f', hz: 'f', frequency: 'f', amplitude: 'amp', waveform: 'wave', shape: 'wave', hfe: 'beta', gain: 'beta', vth: 'vt', colour: 'color', dutycycle: 'duty' }[k] && ps.find((p) => p.key === { freq: 'f', hz: 'f', frequency: 'f', amplitude: 'amp', waveform: 'wave', shape: 'wave', hfe: 'beta', gain: 'beta', vth: 'vt', colour: 'color', dutycycle: 'duty' }[k])) || null;
@@ -92,8 +96,9 @@ function propValue(p, v) {
     if (p.max !== undefined) x = Math.min(p.max, x);
     return p.int ? Math.round(x) : x;
   }
+  if (p.tells) return Array.isArray(v) || String(v).includes(';') || p.sep === ', ' ? (Array.isArray(v) ? v.map(String) : String(v).split(p.sep === ', ' ? /[;,]/ : ';')).map((q) => (p.sep === ', ' ? q.replace(/_/g, ' ') : q).trim()).join(p.sep || ' ') : String(v);
   if (p.type === 'bool') return v === true || /^(true|1|yes|on|high)$/i.test(String(v));
-  if (p.options) { const o = p.options.map((q) => (typeof q === 'object' ? q.value : q)), s = String(v).toLowerCase(); return o.find((q) => String(q).toLowerCase() === s) ?? o.find((q) => String(q).toLowerCase().startsWith(s.slice(0, 3))); }
+  if (p.options) { const o = p.options.map((q) => (typeof q === 'object' ? q.value : q)), s = String(v).toLowerCase(), bare = (q) => String(q).toLowerCase().replace(/−/g, '-').replace(/[\s,;]/g, ''); return o.find((q) => String(q).toLowerCase() === s) ?? o.find((q) => bare(q) === bare(s)) ?? o.find((q) => String(q).toLowerCase().startsWith(s.slice(0, 3))); }
   return String(v);
 }
 
@@ -479,7 +484,7 @@ function listOf(d, ends_ = true) {
     const t = TYPES[c.type];
     if (['ground', 'netlabel', 'text'].includes(c.type) || t.annotation || t.hidden || t.hasSheet) continue;
     const pre = t.prefix || 'X', ref = c.name || pre + (count[pre] = (count[pre] || 0) + 1);
-    const vals = t.props.filter((p, i) => !p.hidden && c.props[p.key] !== undefined && c.props[p.key] !== '' && (c.props[p.key] !== p.def || (i === 0 && ['resistor', 'capacitor', 'inductor', 'dc', 'rail', 'zener', 'clock'].includes(c.type)))).map((p) => `${p.key}=${typeof c.props[p.key] === 'number' ? fmtSI(c.props[p.key], '', 3, false) : String(c.props[p.key]).replace(/\s*,\s*/g, ';').replace(/\s+/g, '')}`);
+    const vals = t.props.filter((p, i) => isTold(p) && !(p.tells && String(c.props[p.key]).length > 600) && c.props[p.key] !== undefined && c.props[p.key] !== '' && (c.props[p.key] !== p.def || (i === 0 && ['resistor', 'capacitor', 'inductor', 'dc', 'rail', 'zener', 'clock'].includes(c.type)))).map((p) => `${p.key}=${p.tells ? toldOut(p, c.props[p.key]) : typeof c.props[p.key] === 'number' ? fmtSI(c.props[p.key], '', 3, false) : String(c.props[p.key]).replace(/\s*,\s*/g, ';').replace(/\s+/g, '')}`);
     lines.push([ref, c.type, ...termPos(c).map(([x, y], k) => { const n = key(x, y); return n === null || unused.has(c.id + '.' + k) ? null : `${pinNames(c)[k]}=${nameOf(n)}`; }).filter(Boolean), ...vals].join(' '));
   }
   return lines;

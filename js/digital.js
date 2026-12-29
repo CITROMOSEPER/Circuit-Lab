@@ -977,7 +977,7 @@ const memInspect = (app, host, c) => app.actions(host, [['chip', 'Contents…', 
 
 ddef('rom', {
   name: 'ROM', cat: 'Memory', prefix: 'U', labelOff: [0, -2.6], desc: 'Read-only memory: Q is the word at address A. Contents… shows and edits its words.',
-  props: [ADDR, BITS(8), { key: 'data', label: 'Contents (hex)', type: 'multiline', def: '00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F', hidden: true }],
+  props: [ADDR, BITS(8), { key: 'data', label: 'Contents (hex)', type: 'multiline', tells: 'its words, in hex, from address 0', def: '00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F', hidden: true }],
   lkey: (c) => pv(c, 'addr', 4, 1, 16) + '/' + W8(c),
   layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'A', side: 'l', w: pv(c, 'addr', 4, 1, 16) }, { name: 'Q', side: 'r', w: W8(c), o: true }] }); },
   draw(g, c) { drawBlock(g, this.lay(c), 'ROM'); },
@@ -987,7 +987,7 @@ ddef('rom', {
 ddef('ram', {
   name: 'RAM', cat: 'Memory', prefix: 'U', labelOff: [0, -2.6],
   desc: 'Q is the word at address A while OE is 1 (or not wired; at 0 it floats); on a rising clock while WE is 1 it stores D there. CLR clears it. Contents… shows and edits its words.',
-  props: [ADDR, BITS(8), { key: 'data', label: 'Contents (hex)', type: 'multiline', def: '', hidden: true }],
+  props: [ADDR, BITS(8), { key: 'data', label: 'Contents (hex)', type: 'multiline', tells: 'its words, in hex, from address 0', def: '', hidden: true }],
   lkey: (c) => pv(c, 'addr', 4, 1, 16) + '/' + W8(c),
   layout(c) {
     const a = pv(c, 'addr', 4, 1, 16), w = W8(c);

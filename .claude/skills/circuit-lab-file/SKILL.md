@@ -1,6 +1,6 @@
 ---
 name: circuit-lab-file
-description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, control loops and signal blocks, three-phase power, sheets), its analyses (Bode, loop margins, phasors, sweeps, Monte Carlo, spectrum), PLC programs in ladder, function blocks (FBD) or states, with machines and MPS stations to run, Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Also brings SPICE, LTspice and KiCad files over. Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
+description: Make, change or read a Circuit Lab circuit file (.crctlb), complete and tried out. Any circuit (analog, digital, control loops and signal blocks, three-phase power, synthesizers and Eurorack modules, sheets), its analyses (Bode, loop margins, phasors, sweeps, Monte Carlo, spectrum, the matrix equations behind it), PLC programs in ladder, function blocks (FBD) or states, with machines and MPS stations to run, Arduino Uno, Nano or Mega programs in C++ or in blocks, Raspberry Pi Pico and ESP32 programs in MicroPython or in blocks, FPGA designs in Verilog or as a schematic, pictures the user gave, sounds, notes, custom parts (also tries out a .crctlbpart file). Also brings SPICE, LTspice and KiCad files over. Use when asked for a circuit, schematic, simulation or project for Circuit Lab, or when given a .crctlb file to change, explain or fix.
 ---
 
 # Making a Circuit Lab file
@@ -14,7 +14,7 @@ schematic, compiles the programs, simulates the circuit, and gives the file, pic
 
 1. Work out what the user wants, and design the circuit: real values, current-limiting resistors, pull-ups, decoupling where it
    matters. Ask only if the answer changes the circuit; otherwise choose and say what you chose.
-2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 164 working circuits to
+2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 171 working circuits to
    start from; `references/plc.md` PLC programs; `references/blocks.md` the boards' blocks. Search these files rather than reading them whole.
 3. Write the recipe (`recipe.json`) in a working folder, with the programs as files beside it.
 4. `python <this skill>/scripts/make.py recipe.json -o "<where the user wants it>/Name.crctlb"`
@@ -52,7 +52,8 @@ If it says that a program hasn't been compiled (the compiler couldn't be reached
 
 - **`parts`**: one line each: `NAME type pin=net … value=…`. Pins on nets with the same name are joined. `GND` is ground (its
   symbols are drawn for you). Leave out pins that aren't used. A value with a space can't be written in a line: use enough of it
-  to be told apart (`wiring=I²C`), or `place`. The app places and wires these; the result is a proper schematic up to about 40 parts.
+  to be told apart (`wiring=I²C`), leave the spaces out as the lists in `references` do (`kind=XtoY`), or use `place`. Values made of several pieces take a semicolon between them:
+  a ROM's or RAM's contents `data=0A;1B;2C`, a keyboard's `song=C4;_;E4`. The app places and wires these; the result is a proper schematic up to about 40 parts.
   For more, use sheets.
 - **`place`** and **`wires`**, when something has to be in a certain place: `{ "ref": "R1", "type": "resistor", "at": [4, 0],
   "rot": 90, "flip": false, "props": { "r": "1k" } }` and `"0,0 4,0 4,2"` (the points a wire goes through; wires join where one ends
@@ -96,7 +97,8 @@ be written `"10k"`. `of`: the nets or parts to look at (`"OUT"`, `"R1 i"`).
   { "kind": "loop", "after": "C1", "step": "ST1", "output": "P1", "show": ["step", "bode", "nyquist", "locus", "poles"] },
   { "kind": "sweep", "part": "R1", "value": "r", "from": "1k", "to": "10k", "steps": 5, "log": true, "run": "ac", "of": ["OUT"] },
   { "kind": "montecarlo", "run": "ac", "of": ["OUT"], "circuits": 200, "tolerances": { "r": 1, "c": 5, "R3": 0.1 }, "figure": "f3", "limits": ["1.5k", "1.7k"] },
-  { "kind": "spectrum", "of": ["OUT"] }
+  { "kind": "spectrum", "of": ["OUT"] },
+  { "kind": "maths", "f": "1k" }
 ]
 ```
 
@@ -112,6 +114,9 @@ be written `"10k"`. `of`: the nets or parts to look at (`"OUT"`, `"R1 i"`).
   `max`, `min`, `mean`, `f3` (−3 dB) or `at` (with `"at": 1000`). `tolerances` in %, by kind (`r c l s v`: resistors, capacitors, inductors, semiconductors,
   sources) or part; these are kept in the file.
 - `spectrum`: the lines in the last three quarters of the `run`, and the harmonics: let it take at least ten periods.
+- `maths`: the equations the simulator solves (A · x = b), one line for each unknown, with its value and the parts in it. Without `f`, those of the next time step, in which capacitors and coils are
+  a resistor and a source; with `f`, those of the phasors at that frequency, in complex numbers (`"form": "polar"` for A∠φ). For explaining nodal analysis or checking a
+  calculation by hand; `"lines": 10` is enough of a large circuit. In the app: **The maths**, last in the menu beside the play button, live, with the matrix and its triangles.
 
 A file doesn't remember an analysis: tell the user to choose it in the menu beside the play button (**Loop analysis**, **AC sweep**…) to see it there; the scope's
 traces are what the sweeps draw, so put those nets in `scope`. The scope's own spectrum is a button on it.
@@ -208,7 +213,7 @@ Outputs give 24 V, 0.5 A; with `relay=all` or `relay=Q0.0;Q0.3` they are contact
   EYEIN, METALIN look at the start, EYEOUT, METALOUT at the end; `name1=red` names the first bin. BELT runs it. Below each bin: BIN1 is on from
   `at1=5` boxes, LEVEL1 is analog, at its top with `full1=10` boxes (the signals' voltage: 24 V; for a PLC's AI set `range=10`). From `OUT` to another one's `IN` its boxes go on.
 - `m_lift`: `floors=2` to `10`: F1…, B1…, UP, DOWN; the door moves only while OPEN or CLOSE is on, and tells OPENED, CLOSED.
-- `mps1` to `mps5`, the MPS stations (44 × 22 steps; pins in parts.md, programs that run them in plc.md): dispenser, turnover, drilling, handling, sorting. The dispenser has only the parts put into it: `load=red;black down;silver` at the start (up to 12),
+- `mps1` to `mps5`, the MPS stations (44 × 22 steps; pins in parts.md, programs that run them in plc.md): dispenser, turnover, drilling, handling, sorting. The dispenser has only the parts put into it: `load=red;black_down;silver` at the start (up to 12),
   and buttons in its side panel. From `OUT` to `IN` they pass on parts, to
   each other and to and from `m_belt`; with nothing at `IN` a station gets parts of its own (`every`, `red`, `black`, `silver`, `flip`: the share upside down; `mps4` also `drilled`). A pulse at `IN` or `OUT` is 60 % of the level
   for a red part, 80 % black, 100 % silver, 4 % less upside down, 8 % less drilled. Pairs such as ARMIN and ARMOUT, LIFTUP and LIFTDOWN move while one is on and stay where they are without; GRIP, PUSHEROUT, CLAMP and the
@@ -274,6 +279,40 @@ Blocks that carry numbers, not volts, solved together with the electronics. Most
 - `dt` 1e-4, `rate` 0.02 to 0.2 so that the waves can be seen; `run` some periods, 0.5 to 1 s for a motor's start, several seconds for a generator's swing.
 - `fault3` makes a short circuit at a moment, `break3` trips by itself (`in` its rated current: choose it for the load, some 1.5 times), `meter3` gives power and power factor.
 - Single-phase circuits at one frequency: `ac` source, `amp` is the peak (325 for 230 V), and `phasor`.
+
+## Synthesizers and Eurorack modules
+
+Two kinds of parts. **Modules** (`eu_…`: whole panels with knobs and jacks, as in a rack) for making music; **parts** (`vco`, `vcf`, `envgen`, `vca`, `keyboard`, `knob`) for building
+an instrument's electronics, with resistors and op-amps between them. To show what is inside a module, start from "Inside a VCO", "Inside a wavefolder" or "Inside a kick drum".
+
+```json
+{ "title": "Small rack", "settings": { "dt": 2.0833e-5, "rate": 1, "fixed": true }, "run": 2, "settle": 0.5, "scope": ["P1"], "watch": ["NOTE", "KICK", "MIX"],
+  "place": [
+    { "ref": "T1", "type": "eu_trig", "at": [18, 0], "props": { "t1": "1000100010001000", "t2": "0000100000001000" }, "nets": { "1": "KICK", "CLOCK_OUT": "CLK", "START": "START" } },
+    { "ref": "K1", "type": "eu_kick", "at": [54, 0], "nets": { "TRIG": "KICK", "OUT": "BD" } },
+    { "ref": "Q1", "type": "eu_seq", "at": [18, 22], "props": { "on": "10110110", "n1": 0, "n2": 0.5 }, "nets": { "CV": "NOTE", "CLOCK": "CLK", "RESET": "START" } },
+    { "ref": "O1", "type": "eu_vco", "at": [54, 22], "nets": { "V/OCT": "NOTE", "SAW": "SAW" } },
+    { "ref": "M1", "type": "eu_mix", "at": [18, 44], "nets": { "1": "BD", "2": "SAW", "OUT": "MIX" } },
+    { "ref": "P1", "type": "eu_out", "at": [42, 44], "nets": { "1": "MIX" } } ] }
+```
+
+- Give every module a `place` with `nets`: rows 22 apart, and in a row some 10 steps between their boxes (parts.md has them), for the labels. Modules placed for you get wires across their panels.
+- `dt` 1/48000 s, `rate` 1 and `fixed: true`, so that it plays live. Modules are quick; a patch of plain parts with diodes and op-amps may be too slow for that, and is then rendered: tell the user.
+- An `eu_out` (or a `speaker`) is what is heard. You can't listen to it: check the notes, the gates and the level (`MIX` some 2 to 6 V; more is distorted), look at its `spectrum`, and say that you haven't heard it.
+- All knobs go from 0 to 1. Voltages are ±5 V for sounds, 1 V an octave for pitch, 5 V for gates and triggers. `eu_vco` is at C4 (261.6 Hz) with `tune=0.5` and 0 V, and an octave is 1/6 of the knob (`tune=0.333`: C3); the report gives its Frequency.
+- `eu_seq`: eight steps, notes `n1` to `n8` (a semitone is 1/24 up from C4), `on` which of them sound. `eu_trig`: rows `t1` to `t4`, sixteen steps each. `tempo` is (BPM − 40) / 200. To keep them together, the
+  drum sequencer's `CLOCK_OUT` and `START` go to the other's `CLOCK` and `RESET`.
+- A voice: V/OCT → `eu_vco` → `eu_vcf` → `eu_vca` → `eu_mix` → `eu_out`, and the gate → `eu_eg`, whose `ENV` goes to the `CV` of filter and amplifier. An amplifier with nothing at CV is always open.
+- `keyboard` plays by itself with `play=true bpm=110 song=C4;_;E4;.;G4`: a sixteenth for each piece, `_` holds a note, `.` is a rest. Or the user plays it.
+- `vco`: its `SYNC_OUT` to another one's `SYNC_IN` makes that one start anew with each cycle; its frequency then changes the tone, not the pitch.
+- `knob`, for any circuit: `kind=XtoY lo=3 hi=9 pos=0.5` puts out a voltage between the two (1 Ω, so follow it with a `vcvs` of gain 1 where a current is needed), others are a part of IN, a switch with names for its positions
+  (`n=3 m1=Saw`…), or a potentiometer, single or double.
+
+## Power converters
+
+- Start from "Buck converter", "Boost converter" or "Buck-boost converter": a knob sets the input voltage over a whole range (`lo`, `hi`), and a controller (as an MC34063) keeps the output, whose voltage the two resistors at FEEDBACK set.
+  They run in slow motion (`dt` 2e-7, `rate` 5e-4), with `vth` 1.5: keep these settings, and `run` 6 to 12 ms to get past the start.
+- Keep the small capacitor at the switch (the snubber) and the one over the current sensor, and as comparator an op-amp with `gbw=0 sr=0`: without them the simulation gets very slow.
 
 ## What goes wrong
 

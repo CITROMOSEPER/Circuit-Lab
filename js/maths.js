@@ -62,6 +62,25 @@ const mathZ = ([re, im], form) => {
 };
 const MATH_FEW = 10, MATH_FEW_Z = 8, MATH_ROWS = 60;   // (so many unknowns can be read as numbers, complex ones; more equations than this aren't written out)
 
+/** A value of the matrix or of a column beside it, in pieces (above each other in a cell); with its unit, a voltage or a current. form: 'complex' (a + bj) or not (A∠φ). */
+function mathParts(M, form, re, im, i, unit) {
+  if (!M.ac) return [unit ? fmtSI(re[i], unit, 3) : mathNum(re[i])]; const z = [re[i], im[i]]; if (!unit) return mathZ(z, form);
+  return form === 'complex' ? complexText(z, unit).split(/ (?=[+−] )/) : phasorText(z, unit).split(/ (?=∠)/);
+}
+/** Its equations, written out: [{ terms: [[sign and factor, unknown], …], b, x: the unknown of this row and its value, els }]. */
+function equationsOf(M, form, most = MATH_ROWS) {
+  const { n, A, Ai, b, bi, x, xi, U, ac } = M, rows = [], one = (re, im, i, unit) => mathParts(M, form, re, im, i, unit).join(' ');
+  for (let i = 0; i < Math.min(n, most); i++) {
+    const terms = []; for (let j = 0; j < n; j++) {
+      const k = i * n + j, v = A[k], first = !terms.length; let neg = v < 0, t; if (!v && !Ai?.[k]) continue;
+      if (ac && Ai[k]) { const p = mathParts(M, form, A, Ai, k); neg = p.length === 1 && p[0][0] === '−'; t = (p.length > 1 ? `(${p.join(' ')})` : neg ? p[0].slice(1) : p[0]) + ' '; } else t = Math.abs(v) === 1 ? '' : mathNum(Math.abs(v)) + ' ';
+      terms.push([(first ? (neg ? '−' : '') : neg ? ' − ' : ' + ') + t, U[j].name]);
+    }
+    rows.push({ terms, b: ac ? one(b, bi, i) : mathNum(b[i]), x: [U[i].name, ac ? one(x, xi, i, U[i].unit) : fmtSI(x[i], U[i].unit)], els: U[i].els });
+  }
+  return rows;
+}
+
 class MathsPanel extends InstrPanel {
   constructor(app) { super(app, MATHS_ID, 'maths', 600); this.root.querySelector('.instr-icon').remove(); this.root.querySelector('.instr-title b').textContent = 'The maths'; this.root.querySelector('.instr-title span').textContent = 'What is solved at every step'; this.ac = false; this.form = app.settings.phasorForm; }
   el() { return null; }
@@ -94,17 +113,9 @@ class MathsPanel extends InstrPanel {
     let nz = 0; for (let k = 0; k < M.n * M.n; k++) if (M.A[k] || M.Ai?.[k]) nz++; f.Unknowns.textContent = `${M.nodes} V + ${M.n - M.nodes} I = ${M.n}`; f['Not zero'].textContent = `${nz} / ${M.n * M.n} (${((100 * nz) / (M.n * M.n)).toFixed(0)} %)`; if (M.ac) { f.Frequency.textContent = fmtSI(M.f, 'Hz'); f['Angular frequency'].textContent = `ω = ${fmtSI(M.w, 'rad/s')}`; } else { f['Time step'].textContent = fmtSI(M.dt, 's'); f['Newton passes'].textContent = String(M.passes); }
     if (this.view === 'equations') this.write(); else this.paint();
   }
-  /** A value of the matrix or of a column beside it, in pieces; with its unit, a voltage or a current. */
-  parts(re, im, i, unit) {
-    if (!this.M.ac) return [unit ? fmtSI(re[i], unit, 3) : mathNum(re[i])]; const z = [re[i], im[i]]; if (!unit) return mathZ(z, this.form);
-    return this.form === 'complex' ? complexText(z, unit).split(/ (?=[+−] )/) : phasorText(z, unit).split(/ (?=∠)/);
-  }
+  parts(re, im, i, unit) { return mathParts(this.M, this.form, re, im, i, unit); }
   write() {
-    const { n, A, Ai, b, bi, x, xi, U, ac } = this.M, rows = [], one = (re, im, i, unit) => this.parts(re, im, i, unit).join(' ');
-    for (let i = 0; i < Math.min(n, MATH_ROWS); i++) {
-      let s = ''; for (let j = 0; j < n; j++) { const v = A[i * n + j]; if (ac && Ai[i * n + j]) { const p = this.parts(A, Ai, i * n + j), t = p.join(' '), neg = p.length === 1 && t[0] === '−'; s += `${s ? (neg ? ' − ' : ' + ') : neg ? '−' : ''}${escapeHtml(p.length > 1 ? `(${t})` : neg ? t.slice(1) : t)} <b>${escapeHtml(U[j].name)}</b>`; continue; } if (!v) continue; const m = Math.abs(v) === 1 ? '' : mathNum(Math.abs(v)) + ' '; s += `${s ? (v < 0 ? ' − ' : ' + ') : v < 0 ? '−' : ''}${escapeHtml(m)}<b>${escapeHtml(U[j].name)}</b>`; }
-      rows.push(`<div title="${escapeHtml(U[i].els.join(', '))}"><span>${s || '0'} = ${escapeHtml(one(b, bi, i))}</span><i>${escapeHtml(U[i].name)} = ${escapeHtml(ac ? one(x, xi, i, U[i].unit) : fmtSI(x[i], U[i].unit))}</i></div>`);
-    }
+    const n = this.M.n, rows = equationsOf(this.M, this.form).map((q) => `<div title="${escapeHtml(q.els.join(', '))}"><span>${q.terms.map(([f, u]) => `${escapeHtml(f)}<b>${escapeHtml(u)}</b>`).join('') || '0'} = ${escapeHtml(q.b)}</span><i>${escapeHtml(q.x.join(' = '))}</i></div>`);
     if (n > MATH_ROWS) rows.push(`<div>… + ${n - MATH_ROWS}</div>`); this.list.innerHTML = rows.join('');
   }
   paint() {

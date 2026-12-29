@@ -244,7 +244,7 @@ const SEQN = 8, seqSemi = (u) => Math.round(clamp(+u || 0, 0, 1) * 24), seqX = (
 euro('eu_seq', 'Sequencer Module', 'SEQUENCER', 'Eight steps, each with a knob for its note and a field to switch it off. A clock at CLOCK sets the pace; without one, TEMPO does.', {
   ins: ['CLOCK', 'RESET'], outs: ['CV', 'GATE', 'CLOCK'], hw: 17, low: 3, ys: [-3.4, 5],
   rows: [[], [K('tempo', 'TEMPO', 0.4, (u) => `${bpmOf(u)} BPM`), K('steps', 'STEPS', 1, (u) => String(stepsOf(u, SEQN))), K('len', 'GATE', 0.5, pct), SW('play', 'RUN', true)]],
-  props: [...[0, 0.292, 0.5, 0.417, 0, 0.292, 0.625, 0.5].map((d, i) => ({ key: 'n' + (i + 1), label: `NOTE ${i + 1}`, type: 'range', def: d, min: 0, max: 1, step: 1 / 24, fmt: (u) => noteName(60 + seqSemi(u)) })), { key: 'on', label: 'on', type: 'text', def: '11111111', hidden: true }],
+  props: [...[0, 0.292, 0.5, 0.417, 0, 0.292, 0.625, 0.5].map((d, i) => ({ key: 'n' + (i + 1), label: `NOTE ${i + 1}`, type: 'range', def: d, min: 0, max: 1, step: 1 / 24, fmt: (u) => noteName(60 + seqSemi(u)) })), { key: 'on', label: 'on', type: 'text', def: '11111111', hidden: true, tells: 'which of the eight steps sound' }],
   init: () => ({ ph: 1, at: -1, cv: 0 }),
   at(c, p) {
     for (let i = 0; i < SEQN; i++) { if (Math.hypot(p[0] - seqX(i), p[1] + 3.4) < 1.35) return { k: 'n' + (i + 1) }; if (Math.abs(p[0] - seqX(i)) < 1.2 && Math.abs(p[1] + 0.6) < 0.6) return { press: () => { const s = String(c.props.on || '').padEnd(SEQN, '0').split(''); s[i] = s[i] === '1' ? '0' : '1'; c.props.on = s.join(''); return true; } }; }
@@ -267,7 +267,7 @@ euro('eu_seq', 'Sequencer Module', 'SEQUENCER', 'Eight steps, each with a knob f
 const TRK = 4, TRN = 16, trX = (i) => (i - 7.5) * 1.6 + Math.floor(i / 4) * 0.4 - 0.6, trY = (k) => -4.6 + 1.7 * k;
 euro('eu_trig', 'Drum Sequencer Module', 'DRUM SEQUENCER', 'Four rows of sixteen steps; each lit one sends a trigger. CLOCK and START keep other sequencers in step. SWING delays every second step.', {
   ins: ['CLOCK', 'RESET'], outs: ['1', '2', '3', '4', 'CLOCK', 'START'], hw: 17, low: 3, ys: [5], rows: [[K('tempo', 'TEMPO', 0.4, (u) => `${bpmOf(u)} BPM`), K('steps', 'STEPS', 1, (u) => String(stepsOf(u, TRN))), K('swing', 'SWING', 0, pct), SW('play', 'RUN', true)]],
-  props: ['1000100010001000', '0000100000001000', '1010101010101010', '0000000000000000'].map((d, i) => ({ key: 't' + (i + 1), label: 't' + (i + 1), type: 'text', def: d, hidden: true })),
+  props: ['1000100010001000', '0000100000001000', '1010101010101010', '0000000000000000'].map((d, i) => ({ key: 't' + (i + 1), label: 't' + (i + 1), type: 'text', def: d, hidden: true, tells: `the sixteen steps of row ${i + 1}, 1 where it plays` })),
   init: () => ({ ph: 1, at: -1 }),
   at(c, p) {
     for (let k = 0; k < TRK; k++) for (let i = 0; i < TRN; i++) if (Math.abs(p[0] - trX(i)) < 0.75 && Math.abs(p[1] - trY(k)) < 0.8) return { press: () => { const q = 't' + (k + 1), s = String(c.props[q] || '').padEnd(TRN, '0').split(''); s[i] = s[i] === '1' ? '0' : '1'; c.props[q] = s.join(''); return true; } };

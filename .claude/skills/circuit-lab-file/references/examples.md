@@ -536,7 +536,7 @@ X25 knob OUT=V·S label=Sustain pos=800m
 X26 knob OUT=V·R label=Release pos=350m
 X27 knob IN=VCF OUT=VOL label=Volume kind=partofIN pos=700m
 X28 knob OUT=INV label=Envelope kind=switch pos=1 m1=INV m2=NORM
-KB1 keyboard CV=CV GATE=GATE octs=5 oct=1 play=true bpm=108
+KB1 keyboard CV=CV GATE=GATE octs=5 oct=1 play=true bpm=108 song=A2;.;A3;A2;.;C3;.;A2;E3;.;D3;_;C3;.;G2;B2;F2;.;F3;F2;.;A2;.;C3;G2;.;G3;_;E3;D3;B2;G2
 U1 vco CV=N1 PW=PW SEL=WAVE1 OUT=OSC1 SYNC_OUT=SYNC1
 R1 resistor 1=VIB1 2=N1 r=500k
 R2 resistor 1=CV 2=N1 r=100k
@@ -577,20 +577,20 @@ EM2 eu_vcf IN=N2 CV=N3 LP=N4 cut=280m res=450m cv=850m
 EM3 eu_eg GATE=N5 ENV=N3 a=50m d=620m s=250m r=600m
 EM4 eu_vca IN1=N4 CV1=N3 OUT1=N6 a=800m
 EM5 eu_out 1=N6
-KB1 keyboard CV=N1 GATE=N5 octs=4 play=true bpm=100
+KB1 keyboard CV=N1 GATE=N5 octs=4 play=true bpm=100 song=A2;.;A3;.;E3;.;C3;.;G2;.;G3;.;D3;.;B2;.;F2;.;F3;.;C3;.;A2;.;E2;.;E3;_;B2;D3;G#2;.
 ```
 settings: dt 0.000020833333333333333, rate 1
 
 ### Four drums and a bass (Modular synth)
 A drum sequencer leads a kick, a snare, a hi-hat, a clap and a bass line. Turn your sound on, and press the steps to make your own beat.
 ```
-EM1 eu_trig 1=KICK 2=SNARE 3=HAT 4=CLAP CLOCK_OUT=CLOCK START=START tempo=420m swing=150m
+EM1 eu_trig 1=KICK 2=SNARE 3=HAT 4=CLAP CLOCK_OUT=CLOCK START=START tempo=420m swing=150m t1=1001001000100100 t3=0010001000100011 t4=0000000000001000
 EM2 eu_kick TRIG=KICK OUT=BD drive=350m
 EM3 eu_snare TRIG=SNARE OUT=SD
 EM4 eu_hat CLOSED=HAT OUT=HH closed=450m
 EM5 eu_clap TRIG=CLAP OUT=CP
 EM6 eu_mix 1=BD 2=SD 3=HH 4=CP OUT=DRUMS a=900m b=500m c=400m d=500m
-EM7 eu_seq CLOCK=CLOCK RESET=START CV=NOTE GATE=GATE len=450m
+EM7 eu_seq CLOCK=CLOCK RESET=START CV=NOTE GATE=GATE len=450m on=10110110
 EM8 eu_vco V/OCT=NOTE SAW=N1 tune=333m
 EM9 eu_vcf IN=N1 CV=ENV LP=BASS cut=300m res=600m drive=400m
 EM10 eu_eg GATE=GATE ENV=ENV a=0 d=500m s=100m r=400m
@@ -604,7 +604,7 @@ settings: dt 0.000020833333333333333, rate 1
 ### Wavefolder in a cave (Modular synth)
 A plain sine, folded by an envelope and a slow LFO, then echo and a long reverb. Turn your sound on, and move FOLD.
 ```
-EM1 eu_seq CV=NOTE GATE=GATE tempo=100m len=700m n2=292m n3=417m n4=583m n5=500m n6=125m n7=417m n8=292m
+EM1 eu_seq CV=NOTE GATE=GATE tempo=100m len=700m n2=292m n3=417m n4=583m n5=500m n6=125m n7=417m n8=292m on=10011010
 EM2 eu_vco V/OCT=NOTE SIN=SINE tune=417m
 EM3 eu_lfo TRI=SLOW rate=120m level=350m
 EM4 eu_eg GATE=GATE ENV=ENV a=400m d=750m s=200m r=800m
@@ -619,7 +619,7 @@ settings: dt 0.000020833333333333333, rate 1
 ### Dice for a melody (Modular synth)
 Sample & Hold throws a random voltage at every clock, which sets the filter: no two bars are alike. Turn your sound on.
 ```
-EM1 eu_seq CV=NOTE GATE=GATE CLOCK_OUT=CLOCK tempo=450m len=300m n2=500m n3=292m n4=0 n5=625m n6=500m n7=0 n8=792m
+EM1 eu_seq CV=NOTE GATE=GATE CLOCK_OUT=CLOCK tempo=450m len=300m n2=500m n3=292m n4=0 n5=625m n6=500m n7=0 n8=792m on=11101101
 EM2 eu_noise TRIG=CLOCK S&H=DICE glide=150m
 EM3 eu_vco V/OCT=NOTE SQR=ONE tune=417m pw=300m
 EM4 eu_vco V/OCT=NOTE SIN=TWO tune=700m fm=0

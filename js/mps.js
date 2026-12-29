@@ -70,7 +70,7 @@
   const MAG = -10, MAG_MAX = 12, partsOf = (s) => String(s ?? '').toLowerCase().split(/[,;]/).map((q) => { const c = ['red', 'black', 'silver'].findIndex((n) => q.includes(n)); return c < 0 ? -1 : c + (/down/.test(q) ? 3 : 0) + (/drilled/.test(q) ? 6 : 0); }).filter((k) => k >= 0).slice(0, MAG_MAX);
   machine('mps1', {
     name: 'MPS I: dispenser', prefix: 'MPS', link: 'boxes', desc: 'The first of five stations. A pusher moves the lowest part out of the magazine, and an arm with a suction cup carries it to the next station. Put parts into the magazine with the buttons in the side panel.',
-    io: () => IO1, props: [{ key: 'load', label: 'load', type: 'text', hidden: true, def: 'red, black down, red, silver' }],
+    io: () => IO1, props: [{ key: 'load', label: 'load', type: 'text', hidden: true, sep: ', ', tells: 'the parts in its magazine at the start', def: 'red, black down, red, silver' }],
     tells: { ...TELLS, PUSHEROUT: 'Pushes the lowest part out of the magazine while it is on', VACUUM: 'The suction cup sucks while it is on', BLOWOFF: 'Blows the part off the suction cup', NOPARTS: 'On while no part lies before the pusher', PUSHERATIN: 'On while the pusher is back', PUSHERATOUT: 'On while the pusher is out' },
     inspect(app, host, c) {
       const sec = app.section(host, 'Put into the magazine'), run = (fn) => { const st = app.elOf(c)?.st; if (st?.mag) { fn(st); app.live(true); app.refreshInspector(true); } };

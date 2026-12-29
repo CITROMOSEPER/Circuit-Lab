@@ -334,7 +334,7 @@ const NovaMixin = {
     lines.push('Coordinates are grid steps (x right, y down). Parts:');
     for (const c of this.circuit.components) {
       const d = TYPES[c.type], el = this.elOf(c), tp = termPos(c);
-      const props = d.props.filter((p) => !p.hidden).map((p) => `${p.key}=${typeof c.props[p.key] === 'number' ? fmtSI(c.props[p.key], p.unit || '') : JSON.stringify(c.props[p.key])}`).join(', ');
+      const props = d.props.filter((p) => isTold(p) && !(p.tells && String(c.props[p.key]).length > 600)).map((p) => `${p.key}=${p.tells ? toldOut(p, c.props[p.key] ?? '') : typeof c.props[p.key] === 'number' ? fmtSI(c.props[p.key], p.unit || '') : JSON.stringify(c.props[p.key])}`).join(', ');
       const terms = tp.map(([x, y], k) => {
         const nm = pinNames(c)[k], node = v(x, y);
         let s = `${nm} at (${x},${y}) node ${nodeName(node)}`;
@@ -380,7 +380,7 @@ const NovaMixin = {
   },
   novaSystem() {
     const types = Object.values(TYPES).filter((d) => !d.hidden && !d.hasSheet && !d.fixed && !['ground', 'netlabel', 'text'].includes(d.type)).map((d) => {
-      const c = { type: d.type, x: 0, y: 0, rot: 0, props: defaultProps(d.type) }, ps = d.props.filter((p) => !p.hidden).slice(0, 8), names = pinNames(c);
+      const c = { type: d.type, x: 0, y: 0, rot: 0, props: defaultProps(d.type) }, ps = [...d.props.filter((p) => !p.hidden).slice(0, 8), ...d.props.filter((p) => p.tells)], names = pinNames(c);
       const may = names.filter((_, k) => pinOptional(c, k));
       return `${d.type} (${d.name}) pins ${names.join(' ')}${may.length && may.length < names.length ? ` [${may.join(' ')} may be left out]` : ''}${ps.length ? '; values ' + ps.map((p) => p.key + (p.options ? '=' + p.options.map((o) => (typeof o === 'object' ? o.value : o)).slice(0, 8).join('|') : p.unit ? ' ' + p.unit : '')).join(', ') : ''}`;
     }).join('\n');
