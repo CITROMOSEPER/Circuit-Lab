@@ -48,6 +48,7 @@
 <script defer src="js/mps.js"></script>
 <script defer src="js/power.js"></script>
 <script defer src="js/synth.js"></script>
+<script defer src="js/euro.js"></script>
 <script defer src="js/devices.js"></script>
 <script defer src="js/memedit.js"></script>
 <script defer src="js/analysis.js"></script>
@@ -65,6 +66,9 @@
 <script defer src="js/examples.js"></script>
 <script defer src="js/steps.js"></script>
 <script defer src="js/labexamples.js"></script>
+<script defer src="js/topics.js"></script>
+<script defer src="js/maths.js"></script>
+<script defer src="js/developer.js"></script>
 <script defer src="js/store.js"></script>
 <script defer src="js/io.js"></script>
 <script defer src="js/pdf.js"></script>
@@ -455,6 +459,9 @@
     </div>
 
 
+    <h3 id="topics-title">Shown categories</h3>
+    <div class="group" id="set-topics"></div>
+
     <h3>Sync</h3>
     <div class="group" id="sync-group">
       <div class="row col">
@@ -516,9 +523,20 @@
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.29.01.</p>
+      <p id="app-version">version: 2026.12.29.02.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
+  </div>
+</div>
+
+<!-- What the app is wanted for: it sets which categories are shown (js/topics.js) -->
+<div class="scrim" id="interests" role="dialog" aria-modal="true" aria-labelledby="interests-title">
+  <div class="sheet">
+    <div class="sheet-head"><h2 id="interests-title">What do you want to do?</h2></div>
+    <p class="note interests-note">Circuit Lab has a lot in it. Choose what you care about, and the rest stays out of your way. You can change it at any time in Settings.</p>
+    <div class="group" id="interest-list"></div>
+    <button class="primary" id="interests-done">Done</button>
+    <button class="primary second" id="interests-skip">Skip, show everything</button>
   </div>
 </div>
 

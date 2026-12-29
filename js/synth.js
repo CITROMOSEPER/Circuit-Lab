@@ -23,66 +23,107 @@ const blockPart = (l, title, o = {}) => ({
    tune, though the steps are far apart.
    With “Digital control” its three inputs are buses (VCO_DIG, which takes the part's place in the simulation: as): CV is the frequency itself, so many
    steps of `step` Hz; PW the width, as a part of all its values; SEL has a bit for each wave (bit 0 the saw, then square, triangle and sine), and
-   several of them are averaged; none is the square. An input that isn't known (floating, or changing) leaves things as they were. */
-const vcoLayout = (cv = {}, pw = {}, sel = {}, out = {}) => blockLayout({ hw: 3, sp: 2, pins: [{ name: 'CV', side: 'l', ...cv }, { name: 'PW', side: 'l', ...pw }, { name: 'SEL', side: 'l', ...sel }, ...['SAW', 'SQR', 'TRI', 'SIN', 'OUT'].map((name) => ({ name, side: 'r', ...out }))] });
-const VCO_L = vcoLayout();
+   several of them are averaged; none is the square. An input that isn't known (floating, or changing) leaves things as they were.
+   SYNC OUT goes high as a cycle ends, for a twentieth of the next one (a step at least); a rising edge at SYNC IN starts the cycle anew. Where in a step
+   either happens counts, or a synced oscillator would jitter: the pulse's edge is so high at the ends of the steps that a straight line through them crosses
+   the threshold at the right moment (always as long after it), and SYNC IN takes that crossing, of whatever wave. The jump comes a step later
+   still, as it has to be known a step ahead to be rounded as the others are (st.sy: 2 it comes in the next step, 1 in this one; at: where in it). */
+const vcoLayout = (sync, cv = {}, pw = {}, sel = {}, out = {}) => blockLayout({ hw: 3, sp: 2, pins: [{ name: 'CV', side: 'l', ...cv }, { name: 'PW', side: 'l', ...pw }, { name: 'SEL', side: 'l', ...sel }, ...['SAW', 'SQR', 'TRI', 'SIN', 'OUT'].map((name) => ({ name, side: 'r', ...out })),
+  ...(sync ? [{ name: 'SYNC_IN', label: 'SYNC IN', side: 't', ...out }, { name: 'SYNC_OUT', label: 'SYNC OUT', side: 'b', ...out }] : [])] });
+const VCO_LS = [vcoLayout(false), vcoLayout(true)], vcoL = (c) => VCO_LS[c.props.sync ? 1 : 0];
+/** The four waves at phase p, unrounded, from −1 to 1. */
+const vcoShape = (p, pw) => [2 * p - 1, p < pw ? 1 : -1, p < 0.5 ? 4 * p - 1 : 3 - 4 * p, Math.sin(2 * Math.PI * p)];
+const vcoSync = () => ({ sy: 0, at: 0, J: [0, 0, 0, 0], sv: NaN, so: 0, hi: 0, hi1: 0 });      // (sv: SYNC IN, not seen yet)
 /** Which of n things a voltage from 0 to 5 V chooses. */
 const chosen = (v, n) => clamp(Math.floor((v / 5) * n), 0, n - 1);
 const blep = (p, d) => { if (p < d) { const x = p / d; return x + x - x * x - 1; } if (p > 1 - d) { const x = (p - 1) / d; return x * x + x + x + 1; } return 0; };
 def('vco', {
-  name: 'Oscillator (VCO)', cat: 'Synthesizer', prefix: 'U', ...blockPart(VCO_L, 'VCO'),
-  desc: 'Four waves at once, ±5 V, from slow to beyond hearing. Each volt that reaches CV through 100 kΩ makes it an octave higher; several can be added there. PW: the width of the pulse, 0 to 5 V. OUT: the wave that SEL chooses, 0 to 5 V. With digital control, CV, PW and SEL are buses: the frequency, the width, and a bit for each wave.',
+  name: 'Oscillator (VCO)', cat: 'Synthesizer', prefix: 'U', ...blockPart(VCO_LS[1], 'VCO'),
+  desc: 'Four waves at once, ±5 V, from slow to beyond hearing. Each volt that reaches CV through 100 kΩ makes it an octave higher; several can be added there. PW: the width of the pulse, 0 to 5 V. OUT: the wave that SEL chooses, 0 to 5 V. With digital control, CV, PW and SEL are buses: the frequency, the width, and a bit for each wave. SYNC OUT goes high as each cycle ends; SYNC IN going high starts the cycle anew.',
   props: [{ key: 'dig', label: 'Digital control', type: 'bool', def: false }, { key: 'f', label: 'Frequency at 0 V', unit: 'Hz', def: 261.6256, min: 1e-4, max: 20000, when: (p) => !p.dig },
-    { key: 'step', label: 'Each step of CV', unit: 'Hz', def: 1, min: 1e-4, max: 20000, when: (p) => p.dig }, { key: 'fbits', label: 'CV bits', def: 16, min: 2, max: 32, int: true, when: (p) => p.dig }, { key: 'pbits', label: 'PW bits', def: 8, min: 2, max: 32, int: true, when: (p) => p.dig }],
+    { key: 'step', label: 'Each step of CV', unit: 'Hz', def: 1, min: 1e-4, max: 20000, when: (p) => p.dig }, { key: 'fbits', label: 'CV bits', def: 16, min: 2, max: 32, int: true, when: (p) => p.dig }, { key: 'pbits', label: 'PW bits', def: 8, min: 2, max: 32, int: true, when: (p) => p.dig },
+    { key: 'sync', label: 'Sync pins', type: 'bool', def: true, old: false, pins: true }],
   label: (c) => (c.props.dig ? '' : fmtSI(c.props.f, 'Hz')),
   as: (c) => (c.props.dig ? VCO_DIG : null),
-  termNameOf: (c, k) => (c.props.dig ? VCO_DIG.termNameOf(c, k) : VCO_L.pins[k]?.name),
-  draw(g, c) { drawBlock(g, c.props.dig ? VCO_DIG.lay(c) : VCO_L, 'VCO', { titleSize: 1 }); },
-  init(el) { Object.assign(el.st, { ph: 0, f: +el.c.props.f || 0, pw: 0.5, y: [0, 0, 0, 0], sel: 0 }); },
-  /** the waves after a step of h, and the phase then */
+  termNameOf: (c, k) => (c.props.dig ? VCO_DIG.termNameOf(c, k) : vcoL(c).pins[k]?.name),
+  termsOf: (c) => vcoL(c).pins.map((p) => [p.x, p.y]), box: (c) => vcoL(c).box, paths: (c) => vcoL(c).pins.map((p, k) => ({ pts: [[p.x, p.y], [p.bx, p.by]], k })),
+  labelOff: (c) => (c.props.sync ? [4.3, vcoL(c).top] : [0, vcoL(c).box[1] - 0.4]),
+  draw(g, c) { drawBlock(g, c.props.dig ? VCO_DIG.lay(c) : vcoL(c), 'VCO', { titleSize: 1 }); },
+  init(el) { Object.assign(el.st, { ph: 0, f: +el.c.props.f || 0, pw: 0.5, y: [0, 0, 0, 0], sel: 0, ...vcoSync() }); },
+  /** the waves after a step of h, and the phase then (it may be asked again for the same step: only took goes on) */
   wave(st, h) {
-    const d = clamp(st.f * h, 0, 0.45), p = (st.ph + d) % 1, q = (p - st.pw + 1) % 1, y = st.y;
+    const d = clamp(st.f * h, 0, 0.45), p = (st.ph + d) % 1, q = (p - st.pw + 1) % 1, y = st.y, fresh = (1 - st.at) * d, cut = st.sy === 1;
+    this.pulse(st, st.ph + d >= 1 && !(cut && p <= fresh) ? 1 - p / d : -1, !cut && p < 0.05);
+    if (st.sy) return this.jump(st, d, p, q, fresh);
     y[0] = 5 * (2 * p - 1 - blep(p, d)); y[1] = 5 * ((p < st.pw ? 1 : -1) + blep(p, d) - blep(q, d)); y[2] = 5 * (p < 0.5 ? 4 * p - 1 : 3 - 4 * p); y[3] = 5 * Math.sin(2 * Math.PI * p);
     return p;
+  },
+  /** the same in the step before a sync, and in the one it is in */
+  jump(st, d, p, q, fresh) {
+    const y = st.y, t = st.at, cut = st.sy === 1, pw = st.pw, now = cut ? fresh : p, v = vcoShape(now, pw);
+    // (of its own jumps, those that come before the sync: u is how far the phase is past one)
+    const own = (u) => ((cut ? u < d && u > fresh : u < d || 1 - u < t * d) ? blep(u, d) : 0), a = own(p), b = own(q);
+    v[0] -= a; v[1] += a - b;
+    if (cut) { const u = (fresh - pw + 1) % 1; if (fresh >= pw || u > 1 - d) v[1] -= blep(u, d); }
+    else { const from = vcoShape((p + t * d) % 1, pw), to = vcoShape(0, pw); st.J = to.map((x, k) => (x - from[k]) / 2); }
+    for (let k = 0; k < 4; k++) y[k] = 5 * (v[k] + st.J[k] * (cut ? -t * t : (1 - t) ** 2));
+    return now;
+  },
+  /** SYNC OUT in a step in which a cycle ended at x (0 to 1; −1: none did); on: it may stay high. (hi: 1 it is high, 2 it has to be in the next step) */
+  pulse(st, x, on) {
+    const H = LOGIC_HIGH, T = LOGIC_TH, e = x + T / H;
+    st.so = 0; st.hi1 = 0;
+    if (x >= 0) { st.so = e <= 1 ? T / e : Math.max(0, (T - (e - 1) * H) / (2 - e)); st.hi1 = st.so < (T + H) / 2 ? 2 : 1; }
+    else if (st.hi === 2 || (st.hi && on)) { st.so = H; st.hi1 = 1; }
+  },
+  /** a step is taken: v is the voltage at SYNC IN */
+  took(st, S, v) {
+    if (S.mode === 'tran' && st.p1 !== undefined) {
+      st.ph = st.p1; st.hi = st.hi1; if (st.sy) st.sy--;
+      if (st.sv <= LOGIC_TH && v > LOGIC_TH) { st.sy = 2; st.at = (LOGIC_TH - st.sv) / (v - st.sv); }
+    }
+    st.sv = v;
   },
   stamp(el, S) {
     const st = el.st, n = el.n;
     S.G(n[0], 0, 1); S.G(n[1], 0, 1e-7); S.Isrc(0, n[1], 2.5e-7);
     if (S.mode === 'tran' && S.iter === 0) st.p1 = this.wave(st, S.dt);
     const on = S.mode === 'tran'; for (let k = 0; k < 4; k++) putOut(S, n[k + 3], on ? st.y[k] : 0); putOut(S, n[7], on ? st.y[st.sel] : 0);
+    if (n.length > 8) { S.G(n[8], 0, 1e-7); putOut(S, n[9], on ? st.so : 0); }
   },
   accept(el, S) {
     const st = el.st, n = el.n, i = S.V(n[0]);
-    if (S.mode === 'tran') st.ph = st.p1;
+    this.took(st, S, n.length > 8 ? S.V(n[8]) : 0);
     st.f = Math.min(20000, el.c.props.f * 2 ** clamp(i * 1e5, -14, 14)); st.pw = clamp(0.05 + S.V(n[1]) * 0.18, 0.05, 0.95); st.sel = chosen(S.V(n[2]), 4);
   },
-  flow(el, S) { const n = el.n; const on = S.mode === 'tran', y = el.st.y; el.ti = [S.V(n[0]), 0, 0, ...y.map((v, k) => outI(S, n[k + 3], on ? v : 0)), outI(S, n[7], on ? y[el.st.sel] : 0)]; },
+  flow(el, S) { const n = el.n; const on = S.mode === 'tran', y = el.st.y; el.ti = [S.V(n[0]), 0, 0, ...y.map((v, k) => outI(S, n[k + 3], on ? v : 0)), outI(S, n[7], on ? y[el.st.sel] : 0), ...(n.length > 8 ? [0, outI(S, n[9], on ? el.st.so : 0)] : [])]; },
   measure: (el, S) => ({ v: S.V(el.n[7]), i: el.ti ? -el.ti[7] : 0 }),
   readout: (el) => [['Frequency', fmtSI(el.st.f, 'Hz', 5)]],
 });
 
 const VCO_DIG = ddef('vcodig', {
   name: 'Oscillator (VCO)', cat: 'Synthesizer', prefix: 'U', between: true, props: TYPES.vco.props,
-  lkey: (c) => `${pv(c, 'fbits', 16, 2, 32)},${pv(c, 'pbits', 8, 2, 32)}`,
-  layout: (c) => vcoLayout({ w: pv(c, 'fbits', 16, 2, 32) }, { w: pv(c, 'pbits', 8, 2, 32) }, { w: 4 }, { w: 1, a: true }),
-  draw: TYPES.vco.draw, wave: TYPES.vco.wave,
-  setup(el) { Object.assign(el.st, { ph: 0, f: 0, pw: 0.5, y: [0, 0, 0, 0], sel: 0, mix: 0 }); },
+  lkey: (c) => `${pv(c, 'fbits', 16, 2, 32)},${pv(c, 'pbits', 8, 2, 32)},${!!c.props.sync}`,
+  layout: (c) => vcoLayout(c.props.sync, { w: pv(c, 'fbits', 16, 2, 32) }, { w: pv(c, 'pbits', 8, 2, 32) }, { w: 4 }, { w: 1, a: true }),
+  draw: TYPES.vco.draw, wave: TYPES.vco.wave, jump: TYPES.vco.jump, pulse: TYPES.vco.pulse, took: TYPES.vco.took,
+  setup(el) { Object.assign(el.st, { ph: 0, f: 0, pw: 0.5, y: [0, 0, 0, 0], sel: 0, mix: 0, ...vcoSync() }); },
   out(st) { const m = st.mix || 2, y = st.y; let v = 0, n = 0; for (let k = 0; k < 4; k++) if ((m >> k) & 1) { v += y[k]; n++; } return v / n; },
   astamp(el, S) {
     const st = el.st, n = el.n, on = S.mode === 'tran';
     if (on && S.iter === 0) st.p1 = this.wave(st, S.dt);
     for (let k = 0; k < 4; k++) putOut(S, n[k + 3], on ? st.y[k] : 0); putOut(S, n[7], on ? this.out(st) : 0);
+    if (n.length > 8) { S.G(n[8], 0, 1e-7); putOut(S, n[9], on ? st.so : 0); }
   },
   eval(el, D) {
     const st = el.st, c = el.c;
     if (D.ok(0)) st.f = Math.min(20000, D.v(0) * (+c.props.step || 0)); if (D.ok(1)) st.pw = clamp(D.v(1) / 2 ** el.g[1].length, 0.05, 0.95); if (D.ok(2)) st.mix = D.v(2);
   },
-  aaccept(el, S, ti) { const st = el.st, n = el.n, on = S.mode === 'tran'; for (let k = 0; k < 4; k++) ti[k + 3] = outI(S, n[k + 3], on ? st.y[k] : 0); ti[7] = outI(S, n[7], on ? this.out(st) : 0); },
+  aaccept(el, S, ti) { const st = el.st, n = el.n, on = S.mode === 'tran'; for (let k = 0; k < 4; k++) ti[k + 3] = outI(S, n[k + 3], on ? st.y[k] : 0); ti[7] = outI(S, n[7], on ? this.out(st) : 0); if (n.length > 8) ti[9] = outI(S, n[9], on ? st.so : 0); },
   measure: TYPES.vco.measure,
   more: (el) => [['Frequency', fmtSI(el.st.f, 'Hz', 5)], ['Pulse width', `${fmtNum(el.st.pw * 100, 3)} %`]],
 });
 delete TYPES.vcodig; VCO_DIG.type = 'vco';               // (not a part of its own)
-{ const read = VCO_DIG.accept; VCO_DIG.accept = (el, S) => { if (S.mode === 'tran' && el.st.p1 !== undefined) el.st.ph = el.st.p1; read(el, S); }; }
+{ const read = VCO_DIG.accept; VCO_DIG.accept = (el, S) => { VCO_DIG.took(el.st, S, el.n.length > 8 ? S.V(el.n[8]) : 0); read(el, S); }; }
 
 /* ---------- the filter ----------
    A state-variable one, two poles: low-pass, band-pass and high-pass at once, and at OUT the one SEL chooses. IN and CV take currents, as the oscillator's
@@ -162,44 +203,53 @@ def('vca', {
 });
 
 /* ---------- the knobs of a front panel ----------
-   A round knob to drag up and down, with its name above it: one that puts out a voltage, one that passes on a part of what comes in (either way up,
-   if wanted), a potentiometer like any other, or a switch, whose positions are written around it and which puts out a voltage for each (for a SEL pin). */
-const KNOBS = ['0 to 5 V', '−5 to 5 V', 'part of IN', 'part of IN, + or −', 'switch', 'potentiometer'], KNOB_MOST = 8, knobThrough = (c) => String(c.props.kind).startsWith('part'), knobPot = (c) => c.props.kind === KNOBS[5];
+   A round knob to drag up or right (more), down or left (less), with its name above it: one that puts out a voltage (between any two), one that passes on a part of what comes in (either way up,
+   if wanted), a potentiometer like any other, single or double (two on one shaft), or a switch, whose positions are written around it and which puts out a voltage for each (for a SEL pin). */
+const KNOBS = ['0 to 5 V', '−5 to 5 V', 'part of IN', 'part of IN, + or −', 'switch', 'potentiometer', 'double potentiometer', 'X to Y'], KNOB_KINDS = [0, 1, 7, 2, 3, 4, 5, 6].map((i) => KNOBS[i]), KNOB_MOST = 8, knobThrough = (c) => String(c.props.kind).startsWith('part'), knobDual = (c) => c.props.kind === KNOBS[6], knobPot = (c) => c.props.kind === KNOBS[5] || knobDual(c);
+/** A potentiometer's pins: each one's place and name, in threes: an end, the wiper, the other end. */
+const knobPins = (c) => (knobDual(c) ? [[-5, 'A1'], [-3, 'AW'], [-1, 'A2'], [1, 'B1'], [3, 'BW'], [5, 'B2']] : [[-2, '1'], [0, 'W'], [2, '2']]);
 const knobMarks = (c) => range(clamp(Math.round(+c.props.n || 2), 2, KNOB_MOST), (i) => String(c.props['m' + (i + 1)] || i + 1));
 const knobAt = (c) => { const p = clamp(+c.props.pos || 0, 0, 1); if (c.props.kind !== 'switch') return p; const n = knobMarks(c).length; return Math.round(p * (n - 1)) / (n - 1); };
-const knobGain = (c) => (c.props.kind === KNOBS[3] ? 2 * knobAt(c) - 1 : knobAt(c)), knobVolts = (c) => { const p = knobAt(c), k = c.props.kind; if (k === 'switch') { const n = knobMarks(c).length; return ((Math.round(p * (n - 1)) + 0.5) * 5) / n; } return k === KNOBS[1] ? 10 * p - 5 : 5 * p; };
+const knobGain = (c) => (c.props.kind === KNOBS[3] ? 2 * knobAt(c) - 1 : knobAt(c)), knobVolts = (c) => { const p = knobAt(c), k = c.props.kind; if (k === 'switch') { const n = knobMarks(c).length; return ((Math.round(p * (n - 1)) + 0.5) * 5) / n; } const e = knobEnds(c); if (e) return e[0] + (e[1] - e[0]) * p; return k === KNOBS[1] ? 10 * p - 5 : 5 * p; };
+/** The voltages at its two ends, of one whose user says them. */
+const knobEnds = (c) => (c.props.kind === KNOBS[7] ? [+c.props.lo || 0, +c.props.hi || 0] : null);
 const knobFrom = new Map();                            // (while some are dragged, by a finger each: where from)
 def('knob', {
-  name: 'Panel Knob', cat: 'Synthesizer', terms: [[0, 3]], box: [-2, -3.1, 2, 3], labelOff: [0, -3.5], interactive: true,
-  termsOf: (c) => (knobPot(c) ? [[-2, 3], [0, 3], [2, 3]] : knobThrough(c) ? [[-1, 3], [1, 3]] : [[0, 3]]), termNameOf: (c, k) => (knobPot(c) ? ['1', 'W', '2'][k] : knobThrough(c) ? ['IN', 'OUT'][k] : 'OUT'),
-  desc: 'Drag it up and down, or scroll over it. It puts out a voltage, or a part of what comes in; or it is a switch, with a voltage for each position; or a potentiometer like any other.',
-  props: [{ key: 'label', label: 'Label', type: 'text', def: '' }, { key: 'kind', label: 'What it does', type: 'select', def: KNOBS[0], options: KNOBS, pins: true }, { key: 'pos', label: 'Position', type: 'range', def: 0.5, min: 0, max: 1, step: 0.01 }, { key: 'r', label: 'Resistance', unit: 'Ω', def: 10000, min: 1e-3, when: (p) => p.kind === KNOBS[5] }, { key: 'taper', label: 'Taper', type: 'select', def: 'linear', options: TAPERS, when: (p) => p.kind === KNOBS[5] },
+  name: 'Panel Knob', cat: 'Synthesizer', terms: [[0, 3]], box: (c) => (knobDual(c) ? [-5, -3.1, 5, 3] : [-2, -3.1, 2, 3]), labelOff: [0, -3.5], interactive: true,
+  termsOf: (c) => (knobPot(c) ? knobPins(c).map(([x]) => [x, 3]) : knobThrough(c) ? [[-1, 3], [1, 3]] : [[0, 3]]), termNameOf: (c, k) => (knobPot(c) ? knobPins(c)[k]?.[1] : knobThrough(c) ? ['IN', 'OUT'][k] : 'OUT'),
+  pinKey: (n) => String(n).replace(/^A(?=[12W]$)/, ''),       // (a single one made double: its wires go to the first of the two)
+  desc: 'Drag it up or right for more, down or left for less, or scroll over it. It puts out a voltage, between any two you set, or a part of what comes in; or it is a switch, with a voltage for each position; or a potentiometer, single or double.',
+  props: [{ key: 'label', label: 'Label', type: 'text', def: '' }, { key: 'kind', label: 'What it does', type: 'select', def: KNOBS[0], options: KNOB_KINDS, pins: true }, { key: 'lo', label: 'X (turned down)', unit: 'V', def: 0, when: (p) => p.kind === KNOBS[7] }, { key: 'hi', label: 'Y (turned up)', unit: 'V', def: 10, when: (p) => p.kind === KNOBS[7] }, { key: 'pos', label: 'Position', type: 'range', def: 0.5, min: 0, max: 1, step: 0.01 }, { key: 'r', label: 'Resistance', unit: 'Ω', def: 10000, min: 1e-3, when: (p) => knobPot({ props: p }) }, { key: 'taper', label: 'Taper', type: 'select', def: 'linear', options: TAPERS, when: (p) => knobPot({ props: p }) },
     { key: 'n', label: 'Positions', def: 2, min: 2, max: KNOB_MOST, int: true, when: (p) => p.kind === 'switch' }, ...range(KNOB_MOST, (i) => ({ key: 'm' + (i + 1), label: `Position ${i + 1}`, type: 'text', def: '', when: (p) => p.kind === 'switch' && i < clamp(Math.round(+p.n || 2), 2, KNOB_MOST) }))],
   label: () => '',
   draw(g, c) {
-    const f = g.fg, sw = c.props.kind === 'switch', n = sw ? knobMarks(c).length : 11, at = (u, r) => { const a = (-135 + 270 * u) * (Math.PI / 180); return [Math.sin(a) * r, -Math.cos(a) * r + 0.2]; }, p = knobAt(c), two = c.props.kind === KNOBS[1] || c.props.kind === KNOBS[3];
+    const f = g.fg, sw = c.props.kind === 'switch', n = sw ? knobMarks(c).length : 11, at = (u, r) => { const a = (-135 + 270 * u) * (Math.PI / 180); return [Math.sin(a) * r, -Math.cos(a) * r + 0.2]; }, p = knobAt(c), ends = knobEnds(c), two = c.props.kind === KNOBS[1] || c.props.kind === KNOBS[3] || (ends && ends[0] && ends[0] === -ends[1]);
     for (let i = 0; i < n; i++) { const u = i / (n - 1), a = at(u, 1.25), b = at(u, two && i === 5 ? 1.6 : 1.45); g.line(...a, ...b, g.muted); if (sw) g.text(knobMarks(c)[i], ...at(u, 1.85), { size: 0.5, color: g.muted }); }
+    if (ends) ends.forEach((v, i) => g.text(fmtSI(v, 'V').replace('-', '−'), i ? 1.3 : -1.3, 1.6, { size: 0.45, color: g.muted }));
     g.circle(0, 0.2, 1.1, f, g.bg); g.line(...at(p, 0.35), ...at(p, 1), g.on, 3);
     if (c.props.label) g.text(c.props.label, 0, -2.6, { size: 0.75, weight: 600, color: f });
-    if (knobPot(c)) [-2, 0, 2].forEach((x, i) => { g.line(x, i === 1 ? 1.3 : 2.1, x, 3, g.tc(i)); g.text(['1', 'W', '2'][i], x + (i === 1 ? 0.35 : 0), i === 1 ? 2.2 : 1.8, { size: 0.4, color: g.muted }); });
+    if (knobPot(c)) {
+      const dual = knobDual(c); knobPins(c).forEach(([x, t], i) => { const w = i % 3 === 1; g.line(x, w ? (dual ? 1.45 : 1.3) : 2.1, x, 3, g.tc(i)); g.text(t, x + (w ? (dual ? 0.45 : 0.35) : 0), w ? 2.2 : 1.8, { size: 0.4, color: g.muted }); });
+      if (dual) for (let q = -3; q < 3; q += 0.5) g.line(q, 1.45, Math.min(q + 0.25, 3), 1.45, g.muted);      // (the shaft)
+    }
     else if (knobThrough(c)) { g.line(-1, 2, -1, 3, g.tc(0)); g.line(1, 2, 1, 3, g.tc(1)); g.text('IN', -1, 1.7, { size: 0.4, color: g.muted }); g.text('OUT', 1, 1.7, { size: 0.4, color: g.muted }); } else g.line(0, 1.3, 0, 3, g.tc(0));
   },
   grabs: (c, p) => Math.hypot(p[0], p[1] - 0.2) < 1.5,
   turn(c, u) { const was = c.props.pos; c.props.pos = Math.round(clamp(u, 0, 1) * 1000) / 1000; return c.props.pos !== was; },
   interact(c, phase, p, o = {}) {
-    const id = o.id ?? 0, was = knobFrom.get(id);
-    if (phase === 'down' && this.grabs(c, p)) { knobFrom.set(id, { c, y: p[1], pos: knobAt(c) }); return false; }
-    if (phase === 'drag' && was?.c === c) return this.turn(c, was.pos + (was.y - p[1]) / 6);
-    if (phase === 'up') { knobFrom.delete(id); if (was?.c === c && c.props.kind === 'switch') { const n = knobMarks(c).length, i = Math.round(knobAt(c) * (n - 1)); return this.turn(c, (Math.abs(was.y - p[1]) < 0.3 ? (i + 1) % n : i) / (n - 1)); } }
+    const id = o.id ?? 0, was = knobFrom.get(id), [x, y] = xf(c, ...p);      // (up and right as on the board, however the knob is turned)
+    if (phase === 'down' && this.grabs(c, p)) { knobFrom.set(id, { c, x, y, pos: knobAt(c) }); return false; }
+    if (phase === 'drag' && was?.c === c) return this.turn(c, was.pos + (x - was.x + was.y - y) / 6);
+    if (phase === 'up') { knobFrom.delete(id); if (was?.c === c && c.props.kind === 'switch') { const n = knobMarks(c).length, i = Math.round(knobAt(c) * (n - 1)); return this.turn(c, (Math.hypot(x - was.x, y - was.y) < 0.3 ? (i + 1) % n : i) / (n - 1)); } }
     return false;
   },
   wheel(c, d) { return this.turn(c, c.props.kind === 'switch' ? knobAt(c) - Math.sign(d) / (knobMarks(c).length - 1) : knobAt(c) - d * 0.02); },
   same: (el) => knobThrough(el.c) || knobPot(el.c),
   halves(c) { const r = +c.props.r || 1, p = potPart(c.props); return [1 / Math.max(r * p, 1e-3), 1 / Math.max(r * (1 - p), 1e-3)]; },
-  stamp(el, S) { const n = el.n; if (knobPot(el.c)) { const [a, b] = this.halves(el.c); S.G(n[0], n[1], a); S.G(n[1], n[2], b); } else if (knobThrough(el.c)) { S.G(n[1], 0, OUT_G); S.VCCS(0, n[1], n[0], 0, OUT_G * knobGain(el.c)); } else putOut(S, n[0], knobVolts(el.c)); },
+  stamp(el, S) { const n = el.n; if (knobPot(el.c)) { const [a, b] = this.halves(el.c); for (let k = 0; k < n.length; k += 3) { S.G(n[k], n[k + 1], a); S.G(n[k + 1], n[k + 2], b); } } else if (knobThrough(el.c)) { S.G(n[1], 0, OUT_G); S.VCCS(0, n[1], n[0], 0, OUT_G * knobGain(el.c)); } else putOut(S, n[0], knobVolts(el.c)); },
   accept() {},
-  flow(el, S) { const n = el.n; if (knobPot(el.c)) { const [a, b] = this.halves(el.c), x = (S.V(n[0]) - S.V(n[1])) * a, y = (S.V(n[2]) - S.V(n[1])) * b; el.ti = [x, -(x + y), y]; return; } el.ti = knobThrough(el.c) ? [0, outI(S, n[1], S.V(n[0]) * knobGain(el.c))] : [outI(S, n[0], knobVolts(el.c))]; },
-  paths: (c) => (knobPot(c) ? [-2, 0, 2].map((x, k) => ({ pts: [[x, 3], [x, k === 1 ? 1.3 : 2.1]], k })) : knobThrough(c) ? [{ pts: [[-1, 3], [-1, 2]], k: 0 }, { pts: [[1, 3], [1, 2]], k: 1 }] : [{ pts: [[0, 3], [0, 1.3]], k: 0 }]),
+  flow(el, S) { const n = el.n; if (knobPot(el.c)) { const [a, b] = this.halves(el.c); el.ti = []; for (let k = 0; k < n.length; k += 3) { const x = (S.V(n[k]) - S.V(n[k + 1])) * a, y = (S.V(n[k + 2]) - S.V(n[k + 1])) * b; el.ti.push(x, -(x + y), y); } return; } el.ti = knobThrough(el.c) ? [0, outI(S, n[1], S.V(n[0]) * knobGain(el.c))] : [outI(S, n[0], knobVolts(el.c))]; },
+  paths: (c) => (knobPot(c) ? knobPins(c).map(([x], k) => ({ pts: [[x, 3], [x, k % 3 !== 1 ? 2.1 : knobDual(c) ? 1.45 : 1.3]], k })) : knobThrough(c) ? [{ pts: [[-1, 3], [-1, 2]], k: 0 }, { pts: [[1, 3], [1, 2]], k: 1 }] : [{ pts: [[0, 3], [0, 1.3]], k: 0 }]),
   measure: (el, S) => { const k = knobPot(el.c) ? 1 : el.n.length - 1; return { v: S.V(el.n[k]), i: el.ti ? -el.ti[k] : 0 }; },
   readout(el, S) { return [['Position', el.c.props.kind === 'switch' ? knobMarks(el.c)[Math.round(knobAt(el.c) * (knobMarks(el.c).length - 1))] : `${Math.round((knobThrough(el.c) ? knobGain(el.c) : knobAt(el.c)) * 100)} %`], ['Output', fmtSI(this.measure(el, S).v, 'V')]]; },
 });

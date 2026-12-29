@@ -116,6 +116,7 @@ function junctionAt(v, Is, nVt, vz, rs) {
   const e = (w * nVt) / rs, g = w / rs;                    // (the exponential's current, and its slope inside)
   JI = back ? -e - Is : e - Is;
   JG = g / (1 + w);
+  if (back) { const f = Is * exp(v / nVt); JI += f; JG += f / nVt; }      // (what still goes forward, just below 0 V: without it the current would jump there by Is)
 }
 function junction(v, Is, nVt, vz, rs) { junctionAt(v, Is, nVt, vz, rs); return [JI, JG]; }
 

@@ -29,6 +29,33 @@ function builder() {
 
 /** A 1N5819's values: a Schottky diode, for the converters. */
 const SCHOTTKY = { is: 31.7e-6, rs: 0.051, n: 1.373, cj: 110e-12, m: 0.35, bv: 40, model: '1N5819' };
+/* The switching converters: an input that the user turns, a power stage, and one controller for all three. It works as an MC34063 does: at each tick of its clock it
+   switches on if the output is too low, and off again when the current has reached 2 A. So it needs no tuning, whatever comes in. */
+const CONVERTER = { dt: 2e-7, speed: 84, rate: 5e-4, vhigh: 5, vth: 1.5 };
+/** The input, from lo to hi volts as a knob says; behind it (from 17, −4 on) a resistor whose drop turns a transistor on at 2 A. */
+function converterInput(b, lo, hi, pos) {
+  b.c('knob', -10, -5, { label: 'Input', kind: KNOBS[7], lo, hi, pos }); b.w(-10, -2, -6, -2); b.c('vcvs', -4, 0, { gain: 1 }); b.gnd(-6, 2, -2, 2);
+  const inp = b.w(-2, -2, -2, -4, 3, -4); b.w(3, -4, 8, -4); b.c('voltmeter', 3, -1, {}, 1); b.w(3, -4, 3, -3); b.gnd(3, 1);
+  b.r(10, -4, 0.3); b.cap(10, -6, 10e-9); b.w(8, -6, 8, -4); b.w(12, -6, 12, -4); b.w(12, -4, 17, -4); b.c('pnp', 10, -8, {}, 1); b.w(8, -7, 8, -6); b.w(10, -10, 10, -12, 11, -12); b.r(13, -12, 1000); b.w(15, -12, 17, -12, 17, -4); b.net('LIMIT', 12, -7);
+  return inp;
+}
+/** A switch in the upper line, from (17, −4) to (25, −4): a P-MOSFET, whose gate a small transistor pulls down. The capacitor behind it is a snubber: without one, that point jumps faster than anything can follow. */
+function highSide(b) {
+  b.c('pmos', 21, -5, { k: 2 }, 1); b.w(17, -4, 19, -4); b.w(23, -4, 25, -4); b.cap(23, -2, 1e-9, 1); b.gnd(23, 0); b.w(19, -4, 19, -7); b.r(19, -9, 1000, 1); b.w(19, -11, 21, -11, 22, -11); b.w(21, -11, 21, -7);
+  b.r(24, -11, 220); b.w(26, -11, 30, -11, 30, -10); b.c('nmos', 29, -8, { k: 0.2 }); b.gnd(30, -6); b.net('DRIVE', 27, -8, 2);
+}
+/** The output, from (33, −4) on: capacitor, load, meter, and two resistors that make 2.5 V of the voltage wanted (or 0 V, against a reference, of a negative one). */
+function converterOutput(b, c, load, r1, r2, ref) {
+  b.cap(33, -2, c, 1); b.w(33, -4, 38, -4, 43, -4, 48, -4); const out = b.r(38, -2, load, 1); b.c('voltmeter', 43, -2, {}, 1); b.r(48, -2, r1, 1); b.r(48, 2, r2, 1); b.gnd(33, 0, 38, 0, 43, 0); b.net('FEEDBACK', 48, 0);
+  if (ref) b.c('rail', 48, 4, { v: ref }, 2); else b.gnd(48, 4); return out;
+}
+function converterControl(b, negative) {
+  const y = 13; b.c('opamp', 12, y, { gain: 2000, gbw: 0, sr: 0, vmin: 0, vmax: 5 }); b.net('FEEDBACK', 9, negative ? y + 1 : y - 1, 2);
+  if (negative) { b.w(9, y - 1, 7, y - 1); b.gnd(7, y - 1); } else { b.w(9, y + 1, 7, y + 1); b.c('rail', 7, y + 1, { v: 2.5 }, 2); }
+  b.w(15, y, 19, y); b.c('dff', 22, y + 1); b.c('clock', 13, y + 5, { f: 100e3 }); b.w(15, y + 5, 17, y + 5, 17, y + 2, 19, y + 2); b.w(25, y, 27, y); b.net('DRIVE', 27, y);
+  b.w(22, y + 5, 22, y + 7, 27, y + 7); b.w(27, y + 7, 30, y + 7, 33, y + 7); b.r(27, y + 9, 1000, 1); b.gnd(27, y + 11); b.c('diode', 30, y + 5, {}, 3); b.c('rail', 30, y + 3, { v: 5 }); b.net('LIMIT', 33, y + 7);
+  b.c('text', 7, y - 5, { text: 'On at the clock while the output is too low, off at 2 A', size: 0.9 });
+}
 const FIRST_EXAMPLE = 'Astable multivibrator';
 const EXAMPLE_GROUPS = ['Basics', 'Power', 'Power converters', 'Transistors', 'Op-amps', 'Oscillators', 'Filters', 'Logic', 'Simulation types', 'Lab exercises: insulators', 'Arduino', 'Arduino in blocks', 'Arduino Mega', 'Mega in blocks', 'Raspberry Pi Pico', 'Pico in blocks', 'ESP32', 'ESP32 in blocks', 'FPGA', 'FPGA as a schematic'];
 /** An FPGA's logic as a schematic: its inside, made with a builder of its own. */
@@ -221,42 +248,32 @@ const EXAMPLES = [
   },
   {
     name: 'Boost converter', group: 'Power converters',
-    desc: 'A coil and a fast switch make 12 V out of 5 V.',
+    desc: '12 V out of anything from 3 to 9 V, as from batteries that run down. Drag the knob: the input changes, the output stays.',
     build() {
-      const b = builder();
-      b.c('rail', 0, -4, { v: 5 });
-      const l = b.c('inductor', 4, -4, { l: 1e-3 });
-      b.c('nmos', 7, 0, { k: 2 }); b.c('ac', 1, 3, { wave: 'pulse', amp: 5, f: 50e3, duty: 0.6 });
-      b.c('diode', 12, -4); b.cap(16, -2, 4.7e-6, 1);
-      const load = b.r(21, -2, 100, 1);
-      b.gnd(1, 5, 8, 2, 16, 0, 21, 0);
-      b.w(0, -4, 2, -4); b.w(6, -4, 8, -4, 8, -2); b.w(8, -4, 10, -4);
-      b.w(1, 1, 1, 0, 5, 0); b.w(14, -4, 16, -4, 21, -4);
-      return b.done({ dt: 5e-7, speed: 20 }, { timeDiv: 1e-5, traces: [{ id: load, kind: 'v' }, { id: l, kind: 'i' }] });
+      const b = builder(); const inp = converterInput(b, 3, 9, 1 / 3);
+      const l = b.c('inductor', 19, -4, { l: 47e-6 }); b.w(21, -4, 22, -4, 25, -4, 26, -4); b.w(22, -4, 22, -2); b.c('nmos', 21, 0, { k: 2 }); b.cap(25, -2, 1e-9, 1); b.gnd(22, 2, 25, 0); b.net('DRIVE', 19, 0, 2); b.c('diode', 28, -4, SCHOTTKY); b.w(30, -4, 33, -4);
+      const out = converterOutput(b, 68e-6, 100, 38e3, 10e3); converterControl(b);
+      return b.done(CONVERTER, { timeDiv: 5e-4, split: true, traces: [{ id: inp, kind: 'v' }, { id: out, kind: 'v' }, { id: l, kind: 'i' }] });
     },
   },
   {
     name: 'Buck converter', group: 'Power converters',
-    desc: 'A fast switch, a diode and a coil make 5 V out of 12 V, with little loss. The longer the switch is on, the higher the output.',
+    desc: '5 V out of anything from 7 to 24 V, with little loss. Drag the knob: the input changes, the output stays.',
     build() {
-      const b = builder();
-      b.c('rail', 0, -4, { v: 12 }); b.c('pmos', 5, -5, { k: 2 }, 1); b.c('ac', -4, 0, { wave: 'pulse', amp: 12, f: 50e3, duty: 0.56 });
-      b.c('diode', 9, -2, SCHOTTKY, 3); const l = b.c('inductor', 13, -4, { l: 100e-6 }); b.cap(18, -2, 47e-6, 1); const load = b.r(23, -2, 10, 1); b.gnd(-4, 2, 9, 0, 18, 0, 23, 0);
-      b.w(0, -4, 3, -4); b.w(5, -7, 5, -9, -4, -9, -4, -2); b.w(7, -4, 9, -4, 11, -4); b.w(15, -4, 18, -4, 23, -4);
-      b.c('text', -5, 5, { text: 'Output: 12 V × the part of the time the switch is on. It is on while its gate is low.', size: 0.9 });
-      return b.done({ dt: 4e-7, speed: 20 }, { timeDiv: 1e-4, traces: [{ id: load, kind: 'v' }, { id: l, kind: 'i' }] });
+      const b = builder(); const inp = converterInput(b, 7, 24, 5 / 17); highSide(b);
+      b.c('diode', 25, -2, SCHOTTKY, 3); b.gnd(25, 0); const l = b.c('inductor', 28, -4, { l: 47e-6 }); b.w(25, -4, 26, -4); b.w(30, -4, 33, -4);
+      const out = converterOutput(b, 150e-6, 10, 10e3, 10e3); converterControl(b);
+      return b.done(CONVERTER, { timeDiv: 5e-4, split: true, traces: [{ id: inp, kind: 'v' }, { id: out, kind: 'v' }, { id: l, kind: 'i' }] });
     },
   },
   {
     name: 'Buck-boost converter', group: 'Power converters',
-    desc: 'Makes a negative voltage, lower or higher than its input: change the duty cycle and see. The coil takes energy from the input, then gives it to the output.',
+    desc: '−12 V out of anything from 5 to 24 V: the input may be lower or higher than the output. Drag the knob: the input changes, the output stays.',
     build() {
-      const b = builder();
-      b.c('rail', 0, -4, { v: 12 }); b.c('pmos', 5, -5, { k: 2 }, 1); b.c('ac', -4, 0, { wave: 'pulse', amp: 12, f: 50e3, duty: 0.5 });
-      const l = b.c('inductor', 9, -2, { l: 220e-6 }, 1); b.c('diode', 13, -4, SCHOTTKY, 2); b.cap(18, -2, 47e-6, 1); const load = b.r(23, -2, 22, 1); b.gnd(-4, 2, 9, 0, 18, 0, 23, 0);
-      b.w(0, -4, 3, -4); b.w(5, -7, 5, -9, -4, -9, -4, -2); b.w(7, -4, 9, -4, 11, -4); b.w(15, -4, 18, -4, 23, -4);
-      b.c('text', -5, 5, { text: 'On half the time: about −12 V. On for less: nearer to 0 V; for more: further from it. The switch is on while its gate is low.', size: 0.9 });
-      return b.done({ dt: 4e-7, speed: 20 }, { timeDiv: 1e-4, traces: [{ id: load, kind: 'v' }, { id: l, kind: 'i' }] });
+      const b = builder(); const inp = converterInput(b, 5, 24, 7 / 19); highSide(b);
+      const l = b.c('inductor', 25, -2, { l: 47e-6 }, 1); b.gnd(25, 0); b.c('diode', 28, -4, SCHOTTKY, 2); b.w(25, -4, 26, -4); b.w(30, -4, 33, -4);
+      const out = converterOutput(b, 150e-6, 47, 48e3, 10e3, 2.5); converterControl(b, true);
+      return b.done(CONVERTER, { timeDiv: 5e-4, split: true, traces: [{ id: inp, kind: 'v' }, { id: out, kind: 'v' }, { id: l, kind: 'i' }] });
     },
   },
   {
@@ -676,32 +693,34 @@ const EXAMPLES = [
   },
   {
     name: 'Analog synthesizer', group: 'Sound',
-    desc: 'Two oscillators, a filter with resonance, two envelopes and an LFO that can move all of it. Turn your sound on, drag the knobs, play the keys; SEQ opens the sequencer.',
+    desc: 'Two oscillators, a filter with resonance, two envelopes and an LFO that can move all of it. With sync on, oscillator 2 starts anew with each cycle of oscillator 1: Detune then changes its tone, not its pitch. Turn your sound on, drag the knobs, play the keys; SEQ opens the sequencer.',
     build() {
       const b = builder(), net = (n, x, y, rot = 0) => b.net(n, x, y, rot), [VOLT, BOTH, PART, EITHER, SWITCH] = KNOBS;
       // ---- the front panel ----
       const frame = (x, y, w, h, label) => b.c('frame', x, y, { w, h, label });
-      frame(0, 0, 26, 26, 'LFO'); frame(28, 0, 20, 26, 'Oscillators'); frame(50, 0, 14, 26, 'Filter'); frame(66, 0, 26, 12, 'Filter envelope'); frame(66, 14, 26, 12, 'Volume envelope'); frame(94, 0, 8, 26, 'Amplifier');
+      frame(0, 0, 26, 26, 'LFO'); frame(28, 0, 26, 26, 'Oscillators'); frame(56, 0, 14, 26, 'Filter'); frame(72, 0, 26, 12, 'Filter envelope'); frame(72, 14, 26, 12, 'Volume envelope'); frame(100, 0, 8, 26, 'Amplifier');
       /** A knob and what its pins are called. */
       const knob = (x, y, label, kind, pos, out, from, marks) => { b.c('knob', x, y, { label, kind, pos, ...(marks && { n: marks.split(' ').length, ...Object.fromEntries(marks.split(' ').map((m, i) => ['m' + (i + 1), m])) }) }); if (from) { net(from, x - 1, y + 3, 1); net(out, x + 1, y + 3, 1); } else net(out, x, y + 3, 1); };
       const [T, U] = [6, 19], WAVES = 'SAW SQR TRI SIN';
       knob(4, T, 'Rate', BOTH, 0.4, 'RATE'); knob(10, T, 'Waveform', SWITCH, 1, 'WAVE3', '', WAVES); knob(16, T, 'Pitch 1', PART, 0.01, 'VIB1', 'LFO'); knob(22, T, 'Pitch 2', PART, 0.01, 'VIB2', 'LFO');
       knob(4, U, 'Pulse width', PART, 0.3, 'PWM', 'LFO'); knob(10, U, 'Cut-off', PART, 0.2, 'SWEEP', 'LFO'); knob(16, U, 'Resonance', PART, 0, 'WAH', 'LFO'); knob(22, U, 'Volume', PART, 0, 'TREM', 'LFO');
       knob(32, T, 'Wave 1', SWITCH, 0, 'WAVE1', '', WAVES); knob(38, T, 'Pulse width', VOLT, 0.8, 'WIDTH'); knob(44, T, 'Level 1', PART, 0.8, 'LVL1', 'OSC1');
-      knob(32, U, 'Wave 2', SWITCH, 1 / 3, 'WAVE2', '', WAVES); knob(38, U, 'Detune', BOTH, 0.504, 'DET'); knob(44, U, 'Level 2', PART, 0.6, 'LVL2', 'OSC2');
-      knob(54, T, 'Cut-off', BOTH, 0.42, 'CUT'); knob(60, T, 'Resonance', VOLT, 0.55, 'RES'); knob(54, U, 'Envelope', EITHER, 0.8, 'SHAPE', 'ENV'); knob(60, U, 'Mode', SWITCH, 0, 'MODE', '', 'LP BP HP');
-      [[T, 'F', [0.1, 0.55, 0.2, 0.45]], [U, 'V', [0.05, 0.5, 0.8, 0.35]]].forEach(([y, n, at]) => ['Attack', 'Decay', 'Sustain', 'Release'].forEach((t, k) => knob(70 + 6 * k, y, t, VOLT, at[k], n + '·' + t[0])));
-      knob(98, T, 'Volume', PART, 0.7, 'VOL', 'VCF'); knob(98, U, 'Envelope', SWITCH, 1, 'INV', '', 'INV NORM');
-      b.c('keyboard', 63, 35, { octs: 5, oct: 1, play: true, bpm: 108, song: 'A2 . A3 A2 . C3 . A2 E3 . D3 _ C3 . G2 B2 F2 . F3 F2 . A2 . C3 G2 . G3 _ E3 D3 B2 G2' }); b.w(72, 34, 74, 34); net('CV', 74, 34); b.w(72, 36, 74, 36); net('GATE', 74, 36);
+      knob(32, U, 'Wave 2', SWITCH, 1 / 3, 'WAVE2', '', WAVES); knob(38, U, 'Detune', BOTH, 0.79, 'DET'); knob(44, U, 'Level 2', PART, 0.6, 'LVL2', 'OSC2');
+      b.c('text', 48, T, { text: 'Sync 2 to 1', size: 0.75 }); net('SYNC1', 50, 11, 3); b.w(50, 11, 50, 12); b.c('switch', 50, 14, { closed: true }, 3); net('SYNC2', 50, 16, 1);
+      knob(60, T, 'Cut-off', BOTH, 0.42, 'CUT'); knob(66, T, 'Resonance', VOLT, 0.55, 'RES'); knob(60, U, 'Envelope', EITHER, 0.8, 'SHAPE', 'ENV'); knob(66, U, 'Mode', SWITCH, 0, 'MODE', '', 'LP BP HP');
+      [[T, 'F', [0.1, 0.55, 0.2, 0.45]], [U, 'V', [0.05, 0.5, 0.8, 0.35]]].forEach(([y, n, at]) => ['Attack', 'Decay', 'Sustain', 'Release'].forEach((t, k) => knob(76 + 6 * k, y, t, VOLT, at[k], n + '·' + t[0])));
+      knob(104, T, 'Volume', PART, 0.7, 'VOL', 'VCF'); knob(104, U, 'Envelope', SWITCH, 1, 'INV', '', 'INV NORM');
+      b.c('keyboard', 66, 35, { octs: 5, oct: 1, play: true, bpm: 108, song: 'A2 . A3 A2 . C3 . A2 E3 . D3 _ C3 . G2 B2 F2 . F3 F2 . A2 . C3 G2 . G3 _ E3 D3 B2 G2' }); b.w(75, 34, 77, 34); net('CV', 77, 34); b.w(75, 36, 77, 36); net('GATE', 77, 36);
       // ---- what is behind it ----
-      const X = 112, Y = X + 30, Z = Y + 34, note = (x, y, text) => b.c('text', x, y, { text, size: 1.1 });
+      const X = 118, Y = X + 30, Z = Y + 34, note = (x, y, text) => b.c('text', x, y, { text, size: 1.1 });
       /** Voltages added up, each through a resistor: rows of [name, y, ohms]; they come together at x + d, and go on to a pin at (to, at). */
       const sum = (x, d, to, at, rows) => { const ys = [...rows.map((r) => r[1]), at].sort((p, q) => p - q); for (const [n, y, r] of rows) { net(n, x, y, 2); b.r(x + 2, y, r); b.w(x + 4, y, x + d, y); } ys.slice(1).forEach((y, i) => { if (y !== ys[i]) b.w(x + d, ys[i], x + d, y); }); b.w(x + d, at, to, at); };
       note(X - 3, -1, 'Oscillators');
       const vco = (y, rows, wave, out, more) => { b.c('vco', X + 14, y, more); sum(X, 5, X + 10, y - 2, rows); net(wave, X + 10, y + 2, 2); b.w(X + 18, y + 4, X + 20, y + 4); net(out, X + 20, y + 4); };
       vco(7, [['VIB1', 2, 500e3], ['CV', 5, 100e3]], 'WAVE1', 'OSC1', {}); net('PW', X + 10, 7, 2);
-      vco(21, [['VIB2', 16, 500e3], ['CV', 19, 100e3], ['DET', 22, 500e3]], 'WAVE2', 'OSC2', {}); net('PW', X + 10, 21, 2);
-      vco(35, [['RATE', 33, 100e3]], 'WAVE3', 'LFO', { f: 1.5 });
+      vco(25, [['VIB2', 20, 500e3], ['CV', 23, 100e3], ['DET', 26, 500e3]], 'WAVE2', 'OSC2', {}); net('PW', X + 10, 25, 2);
+      b.w(X + 14, 14, X + 14, 15, X + 18, 15); net('SYNC1', X + 18, 15); b.w(X + 14, 18, X + 14, 17, X + 18, 17); net('SYNC2', X + 18, 17);
+      vco(40, [['RATE', 38, 100e3]], 'WAVE3', 'LFO', { f: 1.5, sync: false });
       sum(Y, 5, Y + 7, 3, [['WIDTH', 3, 47e3], ['PWM', 6, 47e3]]); net('PW', Y + 7, 3);
       note(Y - 3, 9.5, 'Filter');
       b.c('vcf', Y + 14, 22, { f: 700 }); sum(Y, 5, Y + 10, 19, [['LVL1', 13, 220e3], ['LVL2', 16, 220e3]]); sum(Y, 6, Y + 10, 21, [['CUT', 21, 100e3], ['SHAPE', 24, 100e3], ['SWEEP', 27, 200e3]]); sum(Y, 7, Y + 10, 23, [['RES', 30, 10e3], ['WAH', 33, 47e3]]);

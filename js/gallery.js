@@ -60,6 +60,14 @@
   let renameNext = null;  // name of a just-created entry whose label should open for typing
   let pendingSave = false, token = 0;
 
+  /* Collections that pretend to have no folder yet (js/developer.js): what is chosen meanwhile is not remembered. */
+  const unset = new Set(typeof pretending === 'function' && pretending() ? Object.keys(MODES) : []);
+  const dev = {
+    isUnset: (m) => unset.has(m),
+    unset(m, on) { if (on) unset.add(m); else unset.delete(m); delete parked[m]; if (m === mode) { root = null; kind = null; path = []; parentName = ''; } },
+    async state(m) { if (unset.has(m)) return 'pretends that no folder is set'; const s = await kvGet(MODES[m].kv + 'Dir'); return !s ? 'no folder set' : s.kind === 'folder' ? `a folder, ${s.handle ? await s.handle.queryPermission({ mode: 'readwrite' }) : 'lost'}` : 'in the browser'; },
+  };
+
   /* ---- Small key-value store (remembers the chosen folder) ------------ */
   const dbp = new Promise((res) => {
     try {
@@ -75,6 +83,7 @@
     return new Promise((res) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); });
   }
   async function kvSet(k, v) {
+    if (/Dir$/.test(k) && unset.has(Object.keys(MODES).find((m) => MODES[m].kv + 'Dir' === k))) return;
     const d = await dbp;
     if (!d) return;
     // Remembering is best effort: if the browser will not store it, the gallery still works for this visit.
@@ -223,6 +232,7 @@
   /* 'ready' | 'setup' (nothing chosen yet) | 'allow' (the folder needs permission again) | 'none' (no storage at all) */
   async function connect(ask) {
     if (root) return 'ready';
+    if (unset.has(mode)) return 'setup';
     const saved = await kvGet(kvKey('Dir'));
     try {
       if (saved && saved.kind === 'folder' && saved.handle) {
@@ -241,6 +251,7 @@
   /* The gallery folder of collection `m` for cloud sync: without asking anything or changing what the
      window shows. null when none is set up yet, or a chosen folder needs permission again. */
   async function rootFor(m) {
+    if (unset.has(m)) return null;
     if (m === mode && root) return root;
     if (parked[m] && parked[m].root) return parked[m].root;
     const c = MODES[m], saved = await kvGet(c.kv + 'Dir');
@@ -1143,6 +1154,6 @@
     get ref() { return openRef; }, set ref(v) { setRef(v); },
     /* for the autosave: the open board's file as a path from the gallery folder, and back */
     refPath: () => refPath || pendingPath, restoreRef,
-    /* for cloud sync (js/sync.js) */ kv: { get: kvGet, set: kvSet }, rootFor, synced,
+    dev, /* for cloud sync (js/sync.js) */ kv: { get: kvGet, set: kvSet }, rootFor, synced,
     collections: () => Object.keys(MODES).map((m) => ({ mode: m, dir: MODES[m].dir, ext: MODES[m].ext })), /* the open board's file in the gallery: { dir, name } */ _clean: clean, _state: () => ({ kind, root: root && root.name, path: path.map((p) => p.label) }) };
 })();

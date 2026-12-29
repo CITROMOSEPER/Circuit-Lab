@@ -1005,6 +1005,7 @@ class Simulator {
         b.set(this.b0);
       }
       for (const el of this.benders) el.def.stamp(el, S);
+      if (this.tap) this.tap(A, b);                            // (someone looks at the equations: js/maths.js)
       if (!(lu ? lu.solve(A, b, maxIter === 1) : solve(A, b, n))) {
         this.errorAt = solve.failed;
         this.error = 'The circuit can’t be solved — look for a short circuit across a source, or voltage sources in parallel.';

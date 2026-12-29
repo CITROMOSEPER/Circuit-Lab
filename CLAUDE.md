@@ -147,6 +147,9 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
 
 - The 78xx and 79xx (`regulator` in `js/devices.js`) work out their output voltage from their current, never the other way round, or Newton leaps. After a change, check them
   unloaded, at 1 A, short-circuited, with too low an input, and in “Linear ±5 V supply”.
+- The buck, boost and buck-boost examples share their input, output and controller (`converterInput`, `converterOutput`, `converterControl` in `js/examples.js`). After a change, turn the knob over its whole range: the output has to
+  stay within 3 %, with nothing overloaded. Without the snubber and the capacitor over the current sensor the solver gets stuck in tiny steps; so it does with an op-amp with a
+  gain-bandwidth as the comparator, once the output overshoots. Try them from the start too, not only while they run.
 - “Wall adapter” sets its logic levels itself (12 V, threshold 1 V: the sense resistor's voltage ends each pulse). It has to give 5 V from both mains.
 
 ## Blocks and schematics
@@ -166,4 +169,17 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
   doesn't select it.
 - The parts of `js/synth.js` are sources whose controls count from the next step on, so that they need no second pass of the solver. `SAME` in `js/sim.js` lists parts whose stamp is kept from step to
   step: when one's value is changed without `setNetlist`, set the simulator's `base` to null.
-- A part may work in another way with some of its values: `as(c)` gives the definition that takes its place in the simulation (the oscillator with digital control, `VCO_DIG`). Its pins stay where they are.
+- A part may work in another way with some of its values: `as(c)` gives the definition that takes its place in the simulation (the oscillator with digital control, `VCO_DIG`). Its pins stay where they are. Its sync has to stay exact within a step: after a change, two synced
+  oscillators' phases must differ by the same time at every step (2.5 steps), at any two frequencies.
+- A Eurorack module is one entry in `js/euro.js` (jacks, controls in rows, `run`). It reads its jacks at the end of a step and answers in the next, and its matrix never changes: keep it so, or a rack no longer keeps up with
+  real time. After a change check the numbers: the VCO's pitch, the filter 12 dB down at its cut-off, the delay's time, the reverb's decay, and notes and gates of both sequencers on one clock. What is on a panel is not translated.
+
+## The maths window
+
+- `js/maths.js` shows the solver's matrix, equations and triangles. It works the next step out once more (`mathsOf`) and puts everything back: a run with the window open must give exactly the same voltages as one without.
+  While the AC phasors are shown, it shows theirs (`mathsOfPhasors`, from what `Analysis.board` leaves in `maths`), written as `phasorForm` says. After a change, A·x − b and L·U − A have to be zero.
+
+## What is shown
+
+- `TOPICS` in `js/topics.js` says which categories of parts and groups of examples belong together, to be hidden in the settings. A new category or group gets its topic there. Hidden parts are only left out of the dock, Find a part and
+  the examples: circuits with them open and run, and the parts browser, the part editor, Nova and the skill know them all.

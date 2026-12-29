@@ -428,6 +428,7 @@
   /* ---------- all of it ---------- */
   async function run(job) {
     for (let i = 0; i < 200 && !(window.app && app.editor && document.body.classList.contains('ready')); i++) await sleep(50);
+    app.closeSheets?.();                                 // (the questions of a first visit)
     app.setRunning(false); app.settings.scope = false; app.settings.values = true; app.settings.names = true;
     if (job.mode === 'refs') return { refs: await references() };
     if (job.mode === 'part') {

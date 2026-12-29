@@ -108,43 +108,97 @@ R2 resistor 1=GND 2=N7 r=20
 settings: dt 0.00002, rate 0.03
 
 ### Buck converter (Power converters)
-A fast switch, a diode and a coil make 5 V out of 12 V, with little loss. The longer the switch is on, the higher the output.
+5 V out of anything from 7 to 24 V, with little loss. Drag the knob: the input changes, the output stays.
 ```
-V1 rail +=VCC v=12
-M1 pmos G=N1 D=N2 S=VCC k=2
-V2 ac +=N1 -=GND wave=pulse amp=12 f=50k duty=560m
-D1 diode A=GND K=N2 is=31.7µ n=1.37 cj=110p
-L1 inductor 1=N2 2=N3 l=100µ
-C1 capacitor 1=N3 2=GND c=47µ
-R1 resistor 1=N3 2=GND r=10
+X1 knob OUT=N1 label=Input kind=XtoY lo=7 hi=24 pos=294m
+E1 vcvs +=N2 -=GND C+=N1 C-=GND gain=1
+VM1 voltmeter +=N2 -=GND
+R1 resistor 1=N2 2=N3 r=300m
+C1 capacitor 1=N2 2=N3 c=10n
+Q1 pnp B=N4 C=LIMIT E=N2
+R2 resistor 1=N4 2=N3 r=1k
+M1 pmos G=N5 D=N6 S=N3 k=2
+C2 capacitor 1=N6 2=GND c=1n
+R3 resistor 1=N5 2=N3 r=1k
+R4 resistor 1=N5 2=N7 r=220
+M2 nmos G=DRIVE D=N7 S=GND k=200m
+D1 diode A=GND K=N6 is=31.7µ n=1.37 cj=110p
+L1 inductor 1=N6 2=N8 l=47µ
+C3 capacitor 1=N8 2=GND c=150µ
+R5 resistor 1=N8 2=GND r=10
+VM2 voltmeter +=N8 -=GND
+R6 resistor 1=N8 2=FEEDBACK r=10k
+R7 resistor 1=FEEDBACK 2=GND r=10k
+U1 opamp -=FEEDBACK +=VCC out=N9 gain=2k gbw=0 sr=0 vmax=5 vmin=0
+V1 rail +=VCC v=2.5
+U2 dff D=N9 CLK=N10 Q=DRIVE CLR=LIMIT
+CLK1 clock Y=N10 f=100k
+R8 resistor 1=LIMIT 2=GND r=1k
+D2 diode A=LIMIT K=VCC5
+V2 rail +=VCC5 v=5
 ```
-settings: dt 4e-7, rate 0.00048
+settings: dt 2e-7, rate 0.0005
 
 ### Boost converter (Power converters)
-A coil and a fast switch make 12 V out of 5 V.
+12 V out of anything from 3 to 9 V, as from batteries that run down. Drag the knob: the input changes, the output stays.
 ```
-V1 rail +=VCC v=5
-L1 inductor 1=VCC 2=N1 l=1m
-M1 nmos G=N2 D=N1 S=GND k=2
-V2 ac +=N2 -=GND wave=pulse f=50k duty=600m
-D1 diode A=N1 K=N3
-C1 capacitor 1=N3 2=GND c=4.7µ
-R1 resistor 1=N3 2=GND r=100
+X1 knob OUT=N1 label=Input kind=XtoY lo=3 hi=9 pos=333m
+E1 vcvs +=N2 -=GND C+=N1 C-=GND gain=1
+VM1 voltmeter +=N2 -=GND
+R1 resistor 1=N2 2=N3 r=300m
+C1 capacitor 1=N2 2=N3 c=10n
+Q1 pnp B=N4 C=LIMIT E=N2
+R2 resistor 1=N4 2=N3 r=1k
+L1 inductor 1=N3 2=N5 l=47µ
+M1 nmos G=DRIVE D=N5 S=GND k=2
+C2 capacitor 1=N5 2=GND c=1n
+D1 diode A=N5 K=N6 is=31.7µ n=1.37 cj=110p
+C3 capacitor 1=N6 2=GND c=68µ
+R3 resistor 1=N6 2=GND r=100
+VM2 voltmeter +=N6 -=GND
+R4 resistor 1=N6 2=FEEDBACK r=38k
+R5 resistor 1=FEEDBACK 2=GND r=10k
+U1 opamp -=FEEDBACK +=VCC out=N7 gain=2k gbw=0 sr=0 vmax=5 vmin=0
+V1 rail +=VCC v=2.5
+U2 dff D=N7 CLK=N8 Q=DRIVE CLR=LIMIT
+CLK1 clock Y=N8 f=100k
+R6 resistor 1=LIMIT 2=GND r=1k
+D2 diode A=LIMIT K=VCC5
+V2 rail +=VCC5 v=5
 ```
-settings: dt 5e-7, rate 0.0006
+settings: dt 2e-7, rate 0.0005
 
 ### Buck-boost converter (Power converters)
-Makes a negative voltage, lower or higher than its input: change the duty cycle and see. The coil takes energy from the input, then gives it to the output.
+−12 V out of anything from 5 to 24 V: the input may be lower or higher than the output. Drag the knob: the input changes, the output stays.
 ```
-V1 rail +=VCC v=12
-M1 pmos G=N1 D=N2 S=VCC k=2
-V2 ac +=N1 -=GND wave=pulse amp=12 f=50k
-L1 inductor 1=N2 2=GND l=220µ
-D1 diode A=N3 K=N2 is=31.7µ n=1.37 cj=110p
-C1 capacitor 1=N3 2=GND c=47µ
-R1 resistor 1=N3 2=GND r=22
+X1 knob OUT=N1 label=Input kind=XtoY lo=5 hi=24 pos=368m
+E1 vcvs +=N2 -=GND C+=N1 C-=GND gain=1
+VM1 voltmeter +=N2 -=GND
+R1 resistor 1=N2 2=N3 r=300m
+C1 capacitor 1=N2 2=N3 c=10n
+Q1 pnp B=N4 C=LIMIT E=N2
+R2 resistor 1=N4 2=N3 r=1k
+M1 pmos G=N5 D=N6 S=N3 k=2
+C2 capacitor 1=N6 2=GND c=1n
+R3 resistor 1=N5 2=N3 r=1k
+R4 resistor 1=N5 2=N7 r=220
+M2 nmos G=DRIVE D=N7 S=GND k=200m
+L1 inductor 1=N6 2=GND l=47µ
+D1 diode A=N8 K=N6 is=31.7µ n=1.37 cj=110p
+C3 capacitor 1=N8 2=GND c=150µ
+R5 resistor 1=N8 2=GND r=47
+VM2 voltmeter +=N8 -=GND
+R6 resistor 1=N8 2=FEEDBACK r=48k
+R7 resistor 1=FEEDBACK 2=VCC r=10k
+V1 rail +=VCC v=2.5
+U1 opamp -=GND +=FEEDBACK out=N9 gain=2k gbw=0 sr=0 vmax=5 vmin=0
+U2 dff D=N9 CLK=N10 Q=DRIVE CLR=LIMIT
+CLK1 clock Y=N10 f=100k
+R8 resistor 1=LIMIT 2=GND r=1k
+D2 diode A=LIMIT K=VCC5
+V2 rail +=VCC5 v=5
 ```
-settings: dt 4e-7, rate 0.00048
+settings: dt 2e-7, rate 0.0005
 
 ### Wall adapter (Power converters)
 As in a phone charger: 5 V out of any mains, 120 V 60 Hz or 230 V 50 Hz. Tap the switch to change it. A flyback converter, its output watched through an optocoupler.
@@ -451,7 +505,7 @@ LS1 speaker 1=N25 2=GND r=1k vfs=2.2
 settings: dt 0.000020833333333333333, rate 1
 
 ### Analog synthesizer (Sound)
-Two oscillators, a filter with resonance, two envelopes and an LFO that can move all of it. Turn your sound on, drag the knobs, play the keys; SEQ opens the sequencer.
+Two oscillators, a filter with resonance, two envelopes and an LFO that can move all of it. With sync on, oscillator 2 starts anew with each cycle of oscillator 1: Detune then changes its tone, not its pitch. Turn your sound on, drag the knobs, play the keys; SEQ opens the sequencer.
 ```
 X1 knob OUT=RATE label=Rate kind=−5to5V pos=400m
 X2 knob OUT=WAVE3 label=Waveform kind=switch pos=1 n=4 m1=SAW m2=SQR m3=TRI m4=SIN
@@ -465,8 +519,9 @@ X9 knob OUT=WAVE1 label=Wave1 kind=switch pos=0 n=4 m1=SAW m2=SQR m3=TRI m4=SIN
 X10 knob OUT=WIDTH label=Pulsewidth pos=800m
 X11 knob IN=OSC1 OUT=LVL1 label=Level1 kind=partofIN pos=800m
 X12 knob OUT=WAVE2 label=Wave2 kind=switch pos=333m n=4 m1=SAW m2=SQR m3=TRI m4=SIN
-X13 knob OUT=DET label=Detune kind=−5to5V pos=504m
+X13 knob OUT=DET label=Detune kind=−5to5V pos=790m
 X14 knob IN=OSC2 OUT=LVL2 label=Level2 kind=partofIN pos=600m
+S1 switch 1=SYNC2 2=SYNC1 closed=true
 X15 knob OUT=CUT label=Cut-off kind=−5to5V pos=420m
 X16 knob OUT=RES label=Resonance pos=550m
 X17 knob IN=ENV OUT=SHAPE label=Envelope kind=partofIN;+or− pos=800m
@@ -482,14 +537,14 @@ X26 knob OUT=V·R label=Release pos=350m
 X27 knob IN=VCF OUT=VOL label=Volume kind=partofIN pos=700m
 X28 knob OUT=INV label=Envelope kind=switch pos=1 m1=INV m2=NORM
 KB1 keyboard CV=CV GATE=GATE octs=5 oct=1 play=true bpm=108
-U1 vco CV=N1 PW=PW SEL=WAVE1 OUT=OSC1
+U1 vco CV=N1 PW=PW SEL=WAVE1 OUT=OSC1 SYNC_OUT=SYNC1
 R1 resistor 1=VIB1 2=N1 r=500k
 R2 resistor 1=CV 2=N1 r=100k
-U2 vco CV=N2 PW=PW SEL=WAVE2 OUT=OSC2
+U2 vco CV=N2 PW=PW SEL=WAVE2 OUT=OSC2 SYNC_IN=SYNC2
 R3 resistor 1=VIB2 2=N2 r=500k
 R4 resistor 1=CV 2=N2 r=100k
 R5 resistor 1=DET 2=N2 r=500k
-U3 vco CV=N3 SEL=WAVE3 OUT=LFO f=1.5
+U3 vco CV=N3 SEL=WAVE3 OUT=LFO f=1.5 sync=false
 R6 resistor 1=RATE 2=N3 r=100k
 R7 resistor 1=WIDTH 2=PW r=47k
 R8 resistor 1=PWM 2=PW r=47k
@@ -511,6 +566,127 @@ LS1 speaker 1=N10 2=GND r=1k vfs=2.5
 R18 resistor 1=N9 2=AMP r=16k
 R19 resistor 1=N9 2=TREM r=100k
 R20 resistor 1=N9 2=GND r=33k
+```
+settings: dt 0.000020833333333333333, rate 1
+
+### A first patch (Modular synth)
+VCO, VCF, VCA and an envelope: what most synthesizers begin with. Turn your sound on, play the keys and turn the knobs.
+```
+EM1 eu_vco V/OCT=N1 SAW=N2 tune=333m
+EM2 eu_vcf IN=N2 CV=N3 LP=N4 cut=280m res=450m cv=850m
+EM3 eu_eg GATE=N5 ENV=N3 a=50m d=620m s=250m r=600m
+EM4 eu_vca IN1=N4 CV1=N3 OUT1=N6 a=800m
+EM5 eu_out 1=N6
+KB1 keyboard CV=N1 GATE=N5 octs=4 play=true bpm=100
+```
+settings: dt 0.000020833333333333333, rate 1
+
+### Four drums and a bass (Modular synth)
+A drum sequencer leads a kick, a snare, a hi-hat, a clap and a bass line. Turn your sound on, and press the steps to make your own beat.
+```
+EM1 eu_trig 1=KICK 2=SNARE 3=HAT 4=CLAP CLOCK_OUT=CLOCK START=START tempo=420m swing=150m
+EM2 eu_kick TRIG=KICK OUT=BD drive=350m
+EM3 eu_snare TRIG=SNARE OUT=SD
+EM4 eu_hat CLOSED=HAT OUT=HH closed=450m
+EM5 eu_clap TRIG=CLAP OUT=CP
+EM6 eu_mix 1=BD 2=SD 3=HH 4=CP OUT=DRUMS a=900m b=500m c=400m d=500m
+EM7 eu_seq CLOCK=CLOCK RESET=START CV=NOTE GATE=GATE len=450m
+EM8 eu_vco V/OCT=NOTE SAW=N1 tune=333m
+EM9 eu_vcf IN=N1 CV=ENV LP=BASS cut=300m res=600m drive=400m
+EM10 eu_eg GATE=GATE ENV=ENV a=0 d=500m s=100m r=400m
+EM11 eu_vca IN1=BASS CV1=ENV OUT1=N2 a=600m
+EM12 eu_mix 1=N2 2=DRUMS OUT=N3 a=900m b=800m
+EM13 eu_verb IN=N3 OUT=N4 decay=300m mix=120m
+EM14 eu_out 1=N4
+```
+settings: dt 0.000020833333333333333, rate 1
+
+### Wavefolder in a cave (Modular synth)
+A plain sine, folded by an envelope and a slow LFO, then echo and a long reverb. Turn your sound on, and move FOLD.
+```
+EM1 eu_seq CV=NOTE GATE=GATE tempo=100m len=700m n2=292m n3=417m n4=583m n5=500m n6=125m n7=417m n8=292m
+EM2 eu_vco V/OCT=NOTE SIN=SINE tune=417m
+EM3 eu_lfo TRI=SLOW rate=120m level=350m
+EM4 eu_eg GATE=GATE ENV=ENV a=400m d=750m s=200m r=800m
+EM5 eu_fold IN=SINE FOLD=ENV SHAPE=SLOW OUT=N1 fold=250m cv=750m
+EM6 eu_vca IN1=N1 CV1=ENV OUT1=N2 a=600m
+EM7 eu_bbd IN=N2 OUT=N3 time=850m fb=500m mix=350m
+EM8 eu_verb IN=N3 OUT=N4 decay=720m size=1 damp=300m mix=450m
+EM9 eu_out 1=N4
+```
+settings: dt 0.000020833333333333333, rate 1
+
+### Dice for a melody (Modular synth)
+Sample & Hold throws a random voltage at every clock, which sets the filter: no two bars are alike. Turn your sound on.
+```
+EM1 eu_seq CV=NOTE GATE=GATE CLOCK_OUT=CLOCK tempo=450m len=300m n2=500m n3=292m n4=0 n5=625m n6=500m n7=0 n8=792m
+EM2 eu_noise TRIG=CLOCK S&H=DICE glide=150m
+EM3 eu_vco V/OCT=NOTE SQR=ONE tune=417m pw=300m
+EM4 eu_vco V/OCT=NOTE SIN=TWO tune=700m fm=0
+EM5 eu_mix 1=ONE 2=TWO OUT=N1 a=600m b=250m c=50m
+EM6 eu_vcf IN=N1 CV=DICE LP=VOICE res=720m cv=620m
+EM7 eu_eg GATE=GATE ENV=N2 a=20m d=450m s=150m r=500m
+EM8 eu_vca IN1=VOICE CV1=N2 OUT1=N3 a=700m
+EM9 eu_bbd IN=N3 OUT=N4 time=780m fb=450m mix=300m
+EM10 eu_out 1=N4
+```
+settings: dt 0.000020833333333333333, rate 1
+
+### Inside a VCO (Modular synth)
+A capacitor is filled in a moment and emptied slowly by a transistor. 18 mV more at its base doubles the current, and the pitch: 1 V an octave. Play the keys.
+```
+KB1 keyboard CV=N1 oct=3
+R1 resistor 1=N1 2=N2 r=100k
+V1 rail +=VCC v=12
+R2 resistor 1=VCC 2=N2 r=40.1k
+R3 resistor 1=N2 2=GND r=1.91k
+Q1 npn B=N2 C=N3 E=GND
+C1 capacitor 1=N3 2=GND c=10n
+U1 opamp -=N3 +=N4 out=N5 gbw=10M sr=13M vmax=12 vmin=0
+R4 resistor 1=N4 2=N5 r=100k
+R5 resistor 1=N4 2=GND r=100k
+R6 resistor 1=N4 2=VCC2 r=100k
+V2 rail +=VCC2 v=12
+R7 resistor 1=N6 2=N5 r=220
+D1 diode A=N6 K=N3
+U2 opamp -=N7 +=N3 out=N7 gbw=10M sr=13M vmax=12 vmin=0
+LS1 speaker 1=N7 2=GND r=1k vfs=8 vol=400m
+```
+settings: dt 0.000020833333333333333, rate 1
+
+### Inside a wavefolder (Modular synth)
+Above 0.6 V the diodes hold one input of the op-amp, and its output turns back. A second stage folds the folds. Turn the potentiometer and watch the scope.
+```
+V1 ac +=N1 -=GND f=110
+RV1 pot 1=GND 2=N1 W=N2 r=1k pos=800m
+R1 resistor 1=N2 2=N3 r=10k
+R2 resistor 1=N2 2=N4 r=10k
+D1 diode A=N4 K=GND
+D2 diode A=GND K=N4
+U1 opamp -=N3 +=N4 out=N5 gbw=10M sr=13M
+R3 resistor 1=N3 2=N5 r=10k
+R4 resistor 1=N5 2=N6 r=10k
+R5 resistor 1=N5 2=N7 r=10k
+D3 diode A=N7 K=GND
+D4 diode A=GND K=N7
+U2 opamp -=N6 +=N7 out=N8 gbw=10M sr=13M
+R6 resistor 1=N6 2=N8 r=10k
+LS1 speaker 1=N8 2=GND r=1k vfs=4 vol=400m
+```
+settings: dt 0.000020833333333333333, rate 1
+
+### Inside a kick drum (Modular synth)
+An op-amp circuit that rings at 62 Hz when it is struck, like a bell. A larger R3 lets it ring longer; a smaller R2 makes it higher.
+```
+V1 ac +=N1 -=GND wave=square amp=2.5 f=2 offset=2.5
+C1 capacitor 1=N1 2=N2 c=10n
+R1 resistor 1=N2 2=N3 r=47k
+C2 capacitor 1=N3 2=N4 c=22n
+U1 opamp -=N4 +=GND out=N5
+R2 resistor 1=N3 2=GND r=2.9k
+C3 capacitor 1=N3 2=N5 c=22n
+R3 resistor 1=N4 2=N5 r=4.7M
+LS1 speaker 1=N5 2=GND r=1k vfs=8 vol=600m
 ```
 settings: dt 0.000020833333333333333, rate 1
 

@@ -9,6 +9,7 @@ const EXAMPLE_ORDER = {
   Oscillators: ['555 oscillator', 'Astable multivibrator', 'Relaxation oscillator', 'Wien bridge oscillator'],
   Filters: ['Sallen–Key low-pass', 'Twin-T notch'],
   Sound: ['Music through effects', 'Analog synthesizer'],
+  'Modular synth': ['A first patch', 'Four drums and a bass', 'Wavefolder in a cave', 'Dice for a melody', 'Inside a VCO', 'Inside a wavefolder', 'Inside a kick drum'],
   'Simulation types': ['Two tones beating', 'Bias point', 'Phasors of a series circuit', 'Zener curve', 'Band-pass curve', 'Damping, step by step', 'Two hundred filters', 'Margins of a loop'],
   'Lab exercises: insulators': ['Insulation resistance', 'Surface resistance', 'Permittivity and loss factor', 'Ceramic capacitors by frequency'],
   Logic: ['Half adder', 'Full adder', 'SR latch from NAND gates', 'Counter with display', 'Delay timers', 'Staircase light'],
@@ -290,6 +291,77 @@ const EXAMPLE_ORDER = {
 
   /* ---- their order ---- (as the parts are listed: what a circuit is made of, then semiconductors and what is built of them, measuring, logic, boards,
      and whole systems; in each from the simplest on. One that isn't listed comes last in its group.) */
+  // ---- Eurorack modules, patched; and circuits that show what is inside such modules ----
+  const RACK = { dt: 1 / 48000, speed: 800, rate: 1, fixed: true };
+  /** A rack: modules side by side, their jacks as id.JACK; cable(from, to, lane): straight to a neighbour, or along a line above or below the rack. */
+  const rack = (b, y, list, x0 = 0, gap = 4) => {
+    const at = {}, types = {}; let x = x0;
+    for (const [id, type, props = {}] of list) { const q = boxOf({ type, x: 0, y: 0, rot: 0, props: { ...defaultProps(type), ...props } }), X = x - q[0]; b.c(type, X, y, props); types[id] = type; at[id] = pinsOf(type, X, y, props); x = X + q[2] + gap; }
+    const pin = (s) => { const [id, n] = s.split('.'), p = at[id][n]; if (!p) throw new Error(s); return p; };
+    /** The same net label at each of these jacks. */
+    const name = (net, ...jacks) => jacks.forEach((s) => { const [id, n] = s.split('.'), t = TYPES[types[id]]; b.net(net, ...pin(s), t.termNames.indexOf(n) >= t.jacksIn ? 0 : 2); });
+    return { pin, name,
+      cable(from, to, d1 = 2, lane = null, d2 = 2) { const p = pin(from), q = pin(to); return lane === null ? b.w(...p, p[0] + d1, p[1], p[0] + d1, q[1], ...q) : b.w(...p, p[0] + d1, p[1], p[0] + d1, lane, q[0] - d2, lane, q[0] - d2, q[1], ...q); } };
+  };
+  const synth = (name, desc, build) => add('Modular synth', name, desc, build);
+  synth('A first patch', 'VCO, VCF, VCA and an envelope: what most synthesizers begin with. Turn your sound on, play the keys and turn the knobs.', () => {
+    const b = builder(), R = rack(b, 0, [['O', 'eu_vco', { tune: 1 / 3 }], ['F', 'eu_vcf', { cut: 0.28, res: 0.45, cv: 0.85 }], ['E', 'eu_eg', { a: 0.05, d: 0.62, s: 0.25, r: 0.6 }], ['A', 'eu_vca', { a: 0.8 }], ['P', 'eu_out']], 0, 6);
+    R.cable('O.SAW', 'F.IN', 3); R.cable('F.LP', 'A.IN1', 1, -10, 1); const out = R.cable('A.OUT1', 'P.1', 3); R.cable('E.ENV', 'A.CV1', 3); const e = R.pin('E.ENV'), f = R.pin('F.CV'); b.w(e[0] + 3, e[1], e[0] + 3, 10, f[0] - 2, 10, f[0] - 2, f[1], ...f);
+    const kx = 40, ky = 22; b.c('keyboard', kx, ky, { octs: 4, oct: 2, play: true, bpm: 100, song: 'A2 . A3 . E3 . C3 . G2 . G3 . D3 . B2 . F2 . F3 . C3 . A2 . E2 . E3 _ B2 D3 G#2 .' });
+    const [v, g] = [R.pin('O.V/OCT'), R.pin('E.GATE')]; b.w(kx + 9, ky - 1, kx + 11, ky - 1, kx + 11, 13, v[0] - 2, 13, v[0] - 2, v[1], ...v); b.w(kx + 9, ky + 1, kx + 13, ky + 1, kx + 13, 12, g[0] - 1, 12, g[0] - 1, g[1], ...g);
+    return b.done(RACK, { timeDiv: 5e-3, traces: [{ id: out, kind: 'v' }] });
+  });
+  synth('Four drums and a bass', 'A drum sequencer leads a kick, a snare, a hi-hat, a clap and a bass line. Turn your sound on, and press the steps to make your own beat.', () => {
+    const b = builder();
+    const D = rack(b, 0, [['T', 'eu_trig', { tempo: 0.42, t1: '1001001000100100', t2: '0000100000001000', t3: '0010001000100011', t4: '0000000000001000', swing: 0.15 }], ['K', 'eu_kick', { drive: 0.35 }], ['S', 'eu_snare'], ['H', 'eu_hat', { closed: 0.45 }], ['C', 'eu_clap'], ['M', 'eu_mix', { a: 0.9, b: 0.5, c: 0.4, d: 0.5 }]], 0, 8);
+    const B = rack(b, 24, [['Q', 'eu_seq', { len: 0.45, on: '10110110' }], ['O', 'eu_vco', { tune: 1 / 3 }], ['F', 'eu_vcf', { cut: 0.3, res: 0.6, cv: 0.75, drive: 0.4 }], ['E', 'eu_eg', { a: 0, d: 0.5, s: 0.1, r: 0.4 }], ['A', 'eu_vca', { a: 0.6 }], ['X', 'eu_mix', { a: 0.9, b: 0.8 }], ['V', 'eu_verb', { decay: 0.3, mix: 0.12 }], ['P', 'eu_out']], 0, 8);
+    D.name('KICK', 'T.1', 'K.TRIG'); D.name('SNARE', 'T.2', 'S.TRIG'); D.name('HAT', 'T.3', 'H.CLOSED'); D.name('CLAP', 'T.4', 'C.TRIG'); D.name('CLOCK', 'T.CLOCK_OUT'); D.name('START', 'T.START');
+    D.name('BD', 'K.OUT', 'M.1'); D.name('SD', 'S.OUT', 'M.2'); D.name('HH', 'H.OUT', 'M.3'); D.name('CP', 'C.OUT', 'M.4'); D.name('DRUMS', 'M.OUT');
+    B.name('CLOCK', 'Q.CLOCK'); B.name('START', 'Q.RESET'); B.name('NOTE', 'Q.CV', 'O.V/OCT'); B.name('GATE', 'Q.GATE', 'E.GATE'); B.cable('O.SAW', 'F.IN', 4); B.name('ENV', 'E.ENV', 'A.CV1', 'F.CV'); B.name('BASS', 'F.LP', 'A.IN1'); B.cable('A.OUT1', 'X.1', 4); B.name('DRUMS', 'X.2'); const out = B.cable('X.OUT', 'V.IN', 4); B.cable('V.OUT', 'P.1', 4);
+    return b.done(RACK, { timeDiv: 0.05, traces: [{ id: out, kind: 'v' }] });
+  });
+  synth('Wavefolder in a cave', 'A plain sine, folded by an envelope and a slow LFO, then echo and a long reverb. Turn your sound on, and move FOLD.', () => {
+    const b = builder(), R = rack(b, 0, [['Q', 'eu_seq', { tempo: 0.1, len: 0.7, n1: 0, n2: 7 / 24, n3: 10 / 24, n4: 14 / 24, n5: 12 / 24, n6: 3 / 24, n7: 10 / 24, n8: 7 / 24, on: '10011010' }], ['O', 'eu_vco', { tune: 5 / 12 }], ['L', 'eu_lfo', { rate: 0.12, level: 0.35 }], ['E', 'eu_eg', { a: 0.4, d: 0.75, s: 0.2, r: 0.8 }]], 0, 8);
+    const S = rack(b, 24, [['W', 'eu_fold', { fold: 0.25, cv: 0.75 }], ['A', 'eu_vca', { a: 0.6 }], ['D', 'eu_bbd', { time: 0.85, fb: 0.5, mix: 0.35 }], ['V', 'eu_verb', { decay: 0.72, size: 1, damp: 0.3, mix: 0.45 }], ['P', 'eu_out']], 12, 8);
+    R.name('NOTE', 'Q.CV', 'O.V/OCT'); R.name('GATE', 'Q.GATE', 'E.GATE'); R.name('SINE', 'O.SIN'); R.name('SLOW', 'L.TRI'); R.name('ENV', 'E.ENV'); S.name('SINE', 'W.IN'); S.name('ENV', 'W.FOLD', 'A.CV1'); S.name('SLOW', 'W.SHAPE');
+    const f = S.cable('W.OUT', 'A.IN1', 4); S.cable('A.OUT1', 'D.IN', 4); S.cable('D.OUT', 'V.IN', 4); S.cable('V.OUT', 'P.1', 4); return b.done(RACK, { timeDiv: 5e-3, traces: [{ id: f, kind: 'v' }] });
+  });
+  synth('Dice for a melody', 'Sample & Hold throws a random voltage at every clock, which sets the filter: no two bars are alike. Turn your sound on.', () => {
+    const b = builder(), R = rack(b, 0, [['Q', 'eu_seq', { tempo: 0.45, len: 0.3, on: '11101101', n1: 0, n2: 12 / 24, n3: 7 / 24, n4: 0, n5: 15 / 24, n6: 12 / 24, n7: 0, n8: 19 / 24 }], ['N', 'eu_noise', { glide: 0.15 }], ['O', 'eu_vco', { tune: 5 / 12, pw: 0.3 }], ['U', 'eu_vco', { tune: 0.7, fm: 0 }]], 0, 8);
+    const S = rack(b, 24, [['M', 'eu_mix', { a: 0.6, b: 0.25, c: 0.05 }], ['F', 'eu_vcf', { cut: 0.5, res: 0.72, cv: 0.62 }], ['E', 'eu_eg', { a: 0.02, d: 0.45, s: 0.15, r: 0.5 }], ['A', 'eu_vca', { a: 0.7 }], ['D', 'eu_bbd', { time: 0.78, fb: 0.45, mix: 0.3 }], ['P', 'eu_out']], 0, 8);
+    R.name('NOTE', 'Q.CV', 'O.V/OCT', 'U.V/OCT'); R.name('GATE', 'Q.GATE'); R.name('CLOCK', 'Q.CLOCK_OUT', 'N.TRIG'); R.name('DICE', 'N.S&H'); R.name('ONE', 'O.SQR'); R.name('TWO', 'U.SIN'); S.name('ONE', 'M.1'); S.name('TWO', 'M.2'); S.name('DICE', 'F.CV'); S.name('GATE', 'E.GATE');
+    S.cable('M.OUT', 'F.IN', 4); S.name('VOICE', 'F.LP', 'A.IN1'); S.cable('E.ENV', 'A.CV1', 4); S.cable('A.OUT1', 'D.IN', 4); const out = S.cable('D.OUT', 'P.1', 4); return b.done(RACK, { timeDiv: 0.05, traces: [{ id: out, kind: 'v' }] });
+  });
+  synth('Inside a VCO', 'A capacitor is filled in a moment and emptied slowly by a transistor. 18 mV more at its base doubles the current, and the pitch: 1 V an octave. Play the keys.', () => {
+    const b = builder(), op = { vmin: 0, vmax: 12, gbw: 10e6, sr: 13e6 };
+    b.c('keyboard', -14, 6, { octs: 2, oct: 3 }); b.w(-5, 5, -3, 5); b.r(-1, 5, 100e3); b.w(1, 5, 4, 5, 8, 5, 10, 5); b.c('rail', 4, -1, { v: 12 }); b.r(4, 2, 40.1e3, 1); b.w(4, -1, 4, 0); b.w(4, 4, 4, 5); b.r(8, 8, 1910, 1); b.w(8, 5, 8, 6); b.gnd(8, 10);
+    b.c('npn', 12, 5); b.gnd(13, 7); b.w(13, 3, 13, 0, 17, 0, 20, 0); b.cap(17, 3, 10e-9, 1); b.w(17, 0, 17, 1); b.gnd(17, 5); const saw = b.w(20, 0, 22, 0, 24, 0);
+    b.c('opamp', 27, 1, op); b.w(24, 2, 23, 2, 23, 7); b.w(23, 7, 25, 7); b.r(27, 7, 100e3); b.w(29, 7, 32, 7, 32, 1); b.w(30, 1, 32, 1); b.w(23, 7, 23, 8); b.r(23, 10, 100e3, 1); b.gnd(23, 12); b.w(23, 7, 20, 7); b.r(20, 9, 100e3, 1); b.c('rail', 20, 11, { v: 12 }, 2);
+    b.w(32, 1, 32, -5); b.w(32, -5, 30, -5); b.r(28, -5, 220); b.c('diode', 24, -5, {}, 2); b.w(22, -5, 22, 0);
+    b.w(20, 0, 20, -7, 36, -7); b.c('opamp', 39, -8, op); b.w(42, -8, 43, -8, 46, -8); b.w(43, -8, 43, -11, 35, -11, 35, -9, 36, -9); b.c('speaker', 46, -6, { r: 1000, vfs: 8, vol: 0.4 }, 1); b.gnd(46, -4);
+    note(b, 9, -2, 'Emptied slowly'); note(b, 21, 15, 'Full at 8 V, empty at 4 V'); note(b, 22, -13, 'Filled in a moment');
+    return b.done({ dt: 1 / 48000, speed: 800, rate: 1 }, { timeDiv: 2e-3, traces: [{ id: saw, kind: 'v' }] });
+  });
+  synth('Inside a wavefolder', 'Above 0.6 V the diodes hold one input of the op-amp, and its output turns back. A second stage folds the folds. Turn the potentiometer and watch the scope.', () => {
+    const b = builder(), op = { gbw: 10e6, sr: 13e6 };
+    b.c('ac', 0, 2, { amp: 5, f: 110 }); b.gnd(0, 4); b.w(0, 0, 0, -3, 4, -3); b.c('pot', 4, -1, { r: 1000, pos: 0.8 }, 1, true); b.gnd(4, 1); const src = b.w(6, -1, 8, -1);
+    /** One fold, its input at (x − 12, −1), its output at (x + 4, 0). */
+    const fold = (x) => {
+      b.w(x - 12, -1, x - 11, -1, x - 10, -1); b.w(x - 11, -1, x - 11, 1, x - 10, 1); b.r(x - 8, -1, 10e3); b.r(x - 8, 1, 10e3); b.w(x - 6, -1, x - 4, -1, x - 3, -1); b.w(x - 6, 1, x - 4, 1, x - 3, 1);
+      b.c('diode', x - 6, 3, {}, 1); b.c('diode', x - 4, 3, {}, 3); b.gnd(x - 6, 5, x - 4, 5); b.c('opamp', x, 0, op); b.w(x - 4, -1, x - 4, -4, x - 2, -4); b.r(x, -4, 10e3); b.w(x + 2, -4, x + 4, -4, x + 4, 0); return b.w(x + 3, 0, x + 4, 0);
+    };
+    b.w(8, -1, 9, -1); const one = fold(21); b.w(25, 0, 27, 0, 27, -1, 28, -1); const two = fold(40); b.w(44, 0, 47, 0, 47, 1); b.c('speaker', 47, 3, { r: 1000, vfs: 4, vol: 0.4 }, 1); b.gnd(47, 5);
+    note(b, 2, -7, 'How hard it is folded'); note(b, 15, -7, 'First fold'); note(b, 34, -7, 'Second fold');
+    return b.done({ dt: 1 / 48000, speed: 800, rate: 1 }, { timeDiv: 5e-3, split: true, traces: [{ id: src, kind: 'v' }, { id: one, kind: 'v' }, { id: two, kind: 'v' }] });
+  });
+  synth('Inside a kick drum', 'An op-amp circuit that rings at 62 Hz when it is struck, like a bell. A larger R3 lets it ring longer; a smaller R2 makes it higher.', () => {
+    const b = builder();
+    b.c('ac', 0, 4, { wave: 'square', amp: 2.5, offset: 2.5, f: 2 }); b.gnd(0, 6); b.w(0, 2, 0, 0, 1, 0); b.cap(3, 0, 10e-9); b.w(5, 0, 6, 0); b.r(8, 0, 47e3); b.w(10, 0, 12, 0, 13, 0);
+    b.cap(15, 0, 22e-9); b.w(17, 0, 19, 0, 21, 0); b.c('opamp', 24, 1); b.gnd(21, 2); b.r(12, 3, 2900, 1); b.w(12, 0, 12, 1); b.gnd(12, 5);
+    b.w(12, 0, 12, -7, 18, -7); b.cap(20, -7, 22e-9); b.w(22, -7, 29, -7, 29, -4); b.w(19, 0, 19, -4, 20, -4); b.r(22, -4, 4.7e6); b.w(24, -4, 29, -4, 29, 1); b.w(27, 1, 29, 1); const out = b.w(29, 1, 32, 1, 32, 2); b.c('speaker', 32, 4, { r: 1000, vfs: 8, vol: 0.6 }, 1); b.gnd(32, 6);
+    note(b, 0, -3, 'The stick'); note(b, 15, -10, 'What rings');
+    return b.done({ dt: 1 / 48000, speed: 800, rate: 1 }, { timeDiv: 0.05, traces: [{ id: out, kind: 'v' }] });
+  });
   EXAMPLE_GROUPS.splice(0, EXAMPLE_GROUPS.length, ...Object.keys(EXAMPLE_ORDER)); const place = new Map(Object.values(EXAMPLE_ORDER).flat().map((n, i) => [n, i]));
   EXAMPLES.sort((p, q) => EXAMPLE_GROUPS.indexOf(p.group) - EXAMPLE_GROUPS.indexOf(q.group) || (place.get(p.name) ?? 1e4) - (place.get(q.name) ?? 1e4));
 }

@@ -187,3 +187,7 @@ no samples, and nobody else's music. The script makes the WAV file; it was packe
 
 The oscillator, the filter, the envelope generator and the gain cell (`js/synth.js`) are no models of real ones. They work the way the chips of analog synthesizers do: 1 V an octave through
 100 kΩ into a node that stays at ground, an envelope whose times voltages set, and a current passed on, 1 dB less for each 33 mV.
+
+The Eurorack modules (`js/euro.js`) are modelled on no product either, and their panels are Circuit Lab's own. What there is, and that each does one thing that can be understood, was inspired by the do-it-yourself
+kits for teaching by Moritz Klein and Erica Synths (mki x es.EDU). The examples “Inside a VCO”, “Inside a wavefolder” and “Inside a kick drum” are Circuit Lab's own circuits, of well-known kinds: a relaxation oscillator with an
+exponential current sink, a diode folder, and a bridged-T resonator.

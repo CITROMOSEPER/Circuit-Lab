@@ -685,6 +685,22 @@ def('buzzer_a', {
    passes no DC) into a ring; each frame what is new goes to the sound card's own thread (SPK_PLAYER),
    which plays it, at the speed the circuit runs. */
 const SPK_RING = 1 << 15;
+/** Voltage v on a speaker at the end of a step: into its ring, at the sound card's rate (vfs: full scale). */
+function hearSpeaker(st, S, v, vfs) {
+  const sr = Sound.rate || 48000;
+  if (st.sr !== sr || st.nt < 0 || S.t <= st.pt) { st.sr = sr; st.nt = S.t; st.pt = S.t - S.dt; st.pv = v; }   // (a new start, or time went back)
+  const ts = 1 / sr, k = 1 / (1 + 2 * Math.PI * 20 * ts), R = st.ring;
+  while (st.nt <= S.t) {
+    const x = (st.pv + (v - st.pv) * ((st.nt - st.pt) / (S.t - st.pt))) / vfs;
+    st.hy = k * (st.hy + x - st.hx); st.hx = x;
+    R[st.w & (SPK_RING - 1)] = st.hy; st.w++;
+    if (st.cap) { if (st.capN === st.cap.length) { const b = new Float32Array(st.cap.length * 2); b.set(st.cap); st.cap = b; } st.cap[st.capN++] = st.hy; }   // (rendering: js/app.js)
+    st.amp = Math.max(Math.abs(st.hy), st.amp * 0.9995);
+    st.nt += ts;
+  }
+  st.pt = S.t; st.pv = v;
+  st.live = st.amp > 0.01;
+}
 def('speaker', {
   name: 'Speaker', cat: 'Outputs', prefix: 'LS', terms: TWO, box: [-2, -2.2, 2, 0.6], labelOff: [0, 1],
   desc: 'Plays the signal on it through your speakers, whatever its shape, while the circuit runs.',
@@ -709,19 +725,7 @@ def('speaker', {
     const v = S.V(el.n[0]) - S.V(el.n[1]), st = el.st, r = Math.max(+el.c.props.r, 1e-3);
     el.ti = [v / r, -v / r];
     if (S.mode !== 'tran' || !st.ring) return;
-    const sr = Sound.rate || 48000;
-    if (st.sr !== sr || st.nt < 0 || S.t <= st.pt) { st.sr = sr; st.nt = S.t; st.pt = S.t - S.dt; st.pv = v; }   // (a new start, or time went back)
-    const ts = 1 / sr, k = 1 / (1 + 2 * Math.PI * 20 * ts), vfs = Math.max(+el.c.props.vfs, 1e-3), R = st.ring;
-    while (st.nt <= S.t) {
-      const x = (st.pv + (v - st.pv) * ((st.nt - st.pt) / (S.t - st.pt))) / vfs;
-      st.hy = k * (st.hy + x - st.hx); st.hx = x;
-      R[st.w & (SPK_RING - 1)] = st.hy; st.w++;
-      if (st.cap) { if (st.capN === st.cap.length) { const b = new Float32Array(st.cap.length * 2); b.set(st.cap); st.cap = b; } st.cap[st.capN++] = st.hy; }   // (rendering: js/app.js)
-      st.amp = Math.max(Math.abs(st.hy), st.amp * 0.9995);
-      st.nt += ts;
-    }
-    st.pt = S.t; st.pv = v;
-    st.live = st.amp > 0.01;
+    hearSpeaker(st, S, v, Math.max(+el.c.props.vfs, 1e-3));
   },
   stream: true,
   sound(el) { return el.st?.ring ? { stream: el.st, vol: +el.c.props.vol } : null; },
@@ -1261,6 +1265,7 @@ const PART_ORDER = {
   Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'reg78', 'reg79', 'optocoupler', 'vactrol'],
   'Mixed-signal': ['timer555', 'delaytimer', 'adc', 'dac'],
   Synthesizer: ['keyboard', 'knob', 'vco', 'vcf', 'envgen', 'vca'],
+  'Eurorack modules': ['eu_vco', 'eu_lfo', 'eu_noise', 'eu_mix', 'eu_vcf', 'eu_eg', 'eu_vca', 'eu_fold', 'eu_bbd', 'eu_verb', 'eu_kick', 'eu_snare', 'eu_hat', 'eu_clap', 'eu_seq', 'eu_trig', 'eu_out'],
   Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],
   Instruments: ['voltmeter', 'ammeter', 'ohmmeter', 'dmm', 'oscilloscope', 'awg'],
   // boards, and what is wired to them

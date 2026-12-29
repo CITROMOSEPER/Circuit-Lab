@@ -44,7 +44,7 @@ function pinIndex(c, name) {
 function pinOptional(c, k) {
   const d = TYPES[c.type], n = pinNames(c)[k];
   if (d.optTerms && k >= termsOf(c).length - d.optTerms) return true;
-  if (['Microcontrollers', 'Modules', 'Sensors', 'Automation', 'MPS stations', 'Synthesizer'].includes(d.cat) || c.type === 'rotary') return true;
+  if (['Microcontrollers', 'Modules', 'Sensors', 'Automation', 'MPS stations', 'Synthesizer', 'Eurorack modules'].includes(d.cat) || c.type === 'rotary') return true;
   if (d.sig) return (d.sigOut?.(c)?.has(k) ?? false) || c.type === 'sigsum' || c.type === 'encmotor' && k === 2;
   if (d.power3) return /N$/.test(n);
   if (['Instruments', 'Annotation'].includes(d.cat) && !['voltmeter', 'ammeter'].includes(c.type)) return true;
@@ -239,7 +239,7 @@ function tryBuild(parts, on, at) {
  * point down. The best of a few runs is taken. The same parts always give the same drawing.
  */
 const SOURCES = new Set(['dc', 'ac', 'soundfile', 'isrc', 'iac', 'rail', 'clock', 'logicin', 'const', 'slider', 'joystick', 'awg']);
-const SINKS = new Set(['led', 'lamp', 'speaker', 'buzzer', 'buzzer_a', 'motor', 'logicout', 'voltmeter', 'seg7', 'rgbled', 'oscilloscope']);
+const SINKS = new Set(['led', 'lamp', 'speaker', 'buzzer', 'buzzer_a', 'motor', 'logicout', 'eu_out', 'voltmeter', 'seg7', 'rgbled', 'oscilloscope']);
 function arrange(circ, comps, nets) {
   const N = comps.length, all = new Set(comps), old = circ.components.filter((c) => !all.has(c));
   const fixedBoxes = [...old.filter((c) => !TYPES[c.type].annotation || c.type === 'netlabel').map((c) => worldBox(c)), ...circ.wires.map((w) => [Math.min(w.x1, w.x2) - 0.3, Math.min(w.y1, w.y2) - 0.3, Math.max(w.x1, w.x2) + 0.3, Math.max(w.y1, w.y2) + 0.3])];

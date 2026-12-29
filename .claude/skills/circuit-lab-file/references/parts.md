@@ -291,16 +291,16 @@ Keys to play, with several fingers too; the last one pressed sounds. With Shift,
 - values: `octs` Octaves = 2; `oct` Lowest octave = 2; `lock` A click doesn’t select it = false; `play` Plays by itself = false; `bpm` Tempo [BPM] = 110
 
 ### `knob` Panel Knob
-Drag it up and down, or scroll over it. It puts out a voltage, or a part of what comes in; or it is a switch, with a voltage for each position; or a potentiometer like any other.
+Drag it up or right for more, down or left for less, or scroll over it. It puts out a voltage, between any two you set, or a part of what comes in; or it is a switch, with a voltage for each position; or a potentiometer, single or double.
 - pins: OUT@0,3
 - box: -2 -3.1 2 3
-- values: `label` Label; `kind` What it does: 0 to 5 V / −5 to 5 V / part of IN / part of IN, + or − / switch / potentiometer = 0 to 5 V; `pos` Position = 500m; `r` Resistance [Ω] = 10k; `taper` Taper: linear / log / antilog = linear; `n` Positions = 2; `m1` Position 1; `m2` Position 2; `m3` Position 3; `m4` Position 4; `m5` Position 5; `m6` Position 6; `m7` Position 7; `m8` Position 8
+- values: `label` Label; `kind` What it does: 0 to 5 V / −5 to 5 V / X to Y / part of IN / part of IN, + or − / switch / potentiometer / double potentiometer = 0 to 5 V; `lo` X (turned down) [V] = 0; `hi` Y (turned up) [V] = 10; `pos` Position = 500m; `r` Resistance [Ω] = 10k; `taper` Taper: linear / log / antilog = linear; `n` Positions = 2; `m1` Position 1; `m2` Position 2; `m3` Position 3; `m4` Position 4; `m5` Position 5; `m6` Position 6; `m7` Position 7; `m8` Position 8
 
 ### `vco` Oscillator (VCO)
-Four waves at once, ±5 V, from slow to beyond hearing. Each volt that reaches CV through 100 kΩ makes it an octave higher; several can be added there. PW: the width of the pulse, 0 to 5 V. OUT: the wave that SEL chooses, 0 to 5 V. With digital control, CV, PW and SEL are buses: the frequency, the width, and a bit for each wave.
-- pins: CV@-4,-2  PW@-4,0  SEL@-4,2  SAW@4,-4  SQR@4,-2  TRI@4,0  SIN@4,2  OUT@4,4
-- box: -4 -5 4 5
-- values: `dig` Digital control = false; `f` Frequency at 0 V [Hz] = 261.6; `step` Each step of CV [Hz] = 1; `fbits` CV bits = 16; `pbits` PW bits = 8
+Four waves at once, ±5 V, from slow to beyond hearing. Each volt that reaches CV through 100 kΩ makes it an octave higher; several can be added there. PW: the width of the pulse, 0 to 5 V. OUT: the wave that SEL chooses, 0 to 5 V. With digital control, CV, PW and SEL are buses: the frequency, the width, and a bit for each wave. SYNC OUT goes high as each cycle ends; SYNC IN going high starts the cycle anew.
+- pins: CV@-4,-2  PW@-4,0  SEL@-4,2  SAW@4,-4  SQR@4,-2  TRI@4,0  SIN@4,2  OUT@4,4  SYNC_IN@0,-7  SYNC_OUT@0,7
+- box: -4 -7 4 7
+- values: `dig` Digital control = false; `f` Frequency at 0 V [Hz] = 261.6; `step` Each step of CV [Hz] = 1; `fbits` CV bits = 16; `pbits` PW bits = 8; `sync` Sync pins = true
 
 ### `vcf` Filter (VCF)
 Low-pass, band-pass and high-pass at once. Signals come to IN through 100 kΩ each. Each volt that reaches CV through 100 kΩ opens it an octave. RES: resonance, 0 to 5 V. OUT: the one that SEL chooses, 0 to 5 V.
@@ -318,6 +318,110 @@ Passes a current on, more or less of it: all at 0 V on CV, 1 dB less for each 33
 - pins: IN@-3,0  OUT@3,0  CV@0,3
 - box: -3 -1 3 3
 - values: `max` Highest gain [dB] = 20
+
+## Eurorack modules
+
+### `eu_vco` VCO Module
+An oscillator, where a sound begins. V/OCT takes the pitch, 1 V an octave; FM bends it, PWM changes the pulse’s width, SYNC starts the wave anew.
+- pins: V/OCT@-8,-2  FM@-8,0  PWM@-8,2  SYNC@-8,4  SAW@8,-3  SQR@8,-1  TRI@8,1  SIN@8,3  SYNC_OUT@8,5
+- box: -8 -8 8 8
+- values: `tune` TUNE = 500m; `fine` FINE = 500m; `fm` FM = 500m; `pw` PULSE = 500m
+
+### `eu_lfo` LFO Module
+A slow oscillator that moves other things: pitch for vibrato, a filter for wah, loudness for tremolo. RESET starts its wave anew.
+- pins: RATE@-6,0  RESET@-6,2  TRI@6,-2  SIN@6,0  SAW@6,2  SQR@6,4
+- box: -6 -8 6 8
+- values: `rate` RATE = 500m; `level` LEVEL = 1
+
+### `eu_noise` Noise and Sample & Hold Module
+White and pink noise. At each trigger, S&H takes the voltage at IN and holds it. With nothing at IN it takes the noise; with nothing at TRIG it goes by RATE.
+- pins: IN@-6,0  TRIG@-6,2  WHITE@6,-1  PINK@6,1  S&H@6,3
+- box: -6 -8 6 8
+- values: `rate` RATE = 500m; `glide` GLIDE = 0
+
+### `eu_mix` Mixer Module
+Adds up to four signals, each as loud as its knob. Too much at once is rounded off softly; then the light is on.
+- pins: 1@-8,-2  2@-8,0  3@-8,2  4@-8,4  OUT@8,1
+- box: -8 -8 8 8
+- values: `a` 1 = 700m; `b` 2 = 700m; `c` 3 = 700m; `d` 4 = 700m; `m` MASTER = 800m
+
+### `eu_vcf` VCF Module
+A ladder filter: LP keeps what is below CUTOFF, HP what is above, BP what is around it. RES makes it ring, and at the top whistle by itself. CV moves the cut-off.
+- pins: IN@-8,-1  V/OCT@-8,1  CV@-8,3  LP@8,-1  BP@8,1  HP@8,3
+- box: -8 -8 8 8
+- values: `cut` CUTOFF = 500m; `res` RES = 300m; `cv` CV = 750m; `drive` DRIVE = 200m
+
+### `eu_eg` Envelope Module (ADSR)
+The shape of a note: it rises in ATTACK, falls in DECAY to SUSTAIN while GATE is high, then dies away in RELEASE. With LOOP it starts again by itself.
+- pins: GATE@-8,0  RETRIG@-8,2  ENV@8,0  -ENV@8,2
+- box: -8 -8 8 8
+- values: `a` ATTACK = 100m; `d` DECAY = 550m; `s` SUSTAIN = 600m; `r` RELEASE = 550m; `loop` LOOP = false
+
+### `eu_vca` Dual VCA Module
+Two amplifiers whose loudness a voltage sets: 0 V at CV is silence, 5 V as much as LEVEL says. With nothing at CV, LEVEL alone counts.
+- pins: IN1@-6,-2  CV1@-6,0  IN2@-6,2  CV2@-6,4  OUT1@6,-1  OUT2@6,1  MIX@6,3
+- box: -6 -8 6 8
+- values: `a` LEVEL 1 = 1; `b` LEVEL 2 = 1
+
+### `eu_fold` Wavefolder Module
+Folds the tops of a wave back down, again and again, which makes new overtones. Give it a sine or a triangle, and move FOLD with an envelope.
+- pins: IN@-8,-1  FOLD@-8,1  SHAPE@-8,3  OUT@8,1
+- box: -8 -8 8 8
+- values: `fold` FOLD = 400m; `cv` FOLD CV = 700m; `sym` SHAPE = 500m
+
+### `eu_bbd` Bucket Brigade Delay Module
+An echo from 4096 capacitors in a row that pass the signal on like buckets of water. A longer TIME is a slower clock, and a darker sound. FEEDBACK repeats it.
+- pins: IN@-8,0  TIME@-8,2  OUT@8,0  WET@8,2
+- box: -8 -8 8 8
+- values: `time` TIME = 750m; `fb` FEEDBACK = 400m; `mix` MIX = 400m
+
+### `eu_verb` Reverb Module
+A room around the sound. DECAY is how long it rings, SIZE how far the walls are, DAMP how much of the high notes they swallow.
+- pins: IN@-8,1  OUT@8,0  WET@8,2
+- box: -8 -8 8 8
+- values: `decay` DECAY = 500m; `size` SIZE = 700m; `damp` DAMP = 400m; `mix` MIX = 350m
+
+### `eu_kick` Kick Drum Module
+A sine that falls in pitch as it dies away. PITCH is how far it falls, SWEEP how fast; DRIVE makes it growl, CLICK is the beater.
+- pins: TRIG@-8,0  V/OCT@-8,2  OUT@8,1
+- box: -8 -8 8 8
+- values: `tune` TUNE = 400m; `decay` DECAY = 500m; `pitch` PITCH = 600m; `sweep` SWEEP = 400m; `drive` DRIVE = 200m; `click` CLICK = 300m
+
+### `eu_snare` Snare Drum Module
+A skin of two short tones, and the wires under it, a burst of noise. SNAP is how much of the wires is heard.
+- pins: TRIG@-8,0  V/OCT@-8,2  OUT@8,1
+- box: -8 -8 8 8
+- values: `tune` TUNE = 500m; `decay` DECAY = 600m; `snap` SNAP = 600m; `tone` TONE = 500m
+
+### `eu_hat` Hi-Hat Module
+Six squares that don’t fit together, without their low notes: metal. CLOSED is short; OPEN rings on until CLOSED cuts it off.
+- pins: CLOSED@-8,0  OPEN@-8,2  OUT@8,1
+- box: -8 -8 8 8
+- values: `tune` TUNE = 500m; `tone` TONE = 500m; `closed` CLOSED = 400m; `open` OPEN = 500m
+
+### `eu_clap` Clap Module
+Noise in three quick bursts and a tail, as hands never clap at quite the same moment. SPREAD is how far apart they are.
+- pins: TRIG@-6,1  OUT@6,1
+- box: -6 -8 6 8
+- values: `tone` TONE = 400m; `spread` SPREAD = 400m; `decay` DECAY = 500m
+
+### `eu_seq` Sequencer Module
+Eight steps, each with a knob for its note and a field to switch it off. A clock at CLOCK sets the pace; without one, TEMPO does.
+- pins: CLOCK@-18,3  RESET@-18,5  CV@18,-1  GATE@18,1  CLOCK_OUT@18,3
+- box: -18 -8 18 8
+- values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `len` GATE = 500m; `play` RUN = true; `n1` NOTE 1 = 0; `n2` NOTE 2 = 292m; `n3` NOTE 3 = 500m; `n4` NOTE 4 = 417m; `n5` NOTE 5 = 0; `n6` NOTE 6 = 292m; `n7` NOTE 7 = 625m; `n8` NOTE 8 = 500m
+
+### `eu_trig` Drum Sequencer Module
+Four rows of sixteen steps; each lit one sends a trigger. CLOCK and START keep other sequencers in step. SWING delays every second step.
+- pins: CLOCK@-18,3  RESET@-18,5  1@18,-4  2@18,-2  3@18,0  4@18,2  CLOCK_OUT@18,4  START@18,6
+- box: -18 -8 18 8
+- values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `swing` SWING = 0; `play` RUN = true
+
+### `eu_out` Output Module
+Plays what comes in through your speakers. The lights show how loud it is; red is too much.
+- pins: 1@-6,0  2@-6,2
+- box: -6 -8 6 8
+- values: `vol` VOLUME = 500m; `rlen` Render length [s] = 10
 
 ## Outputs
 

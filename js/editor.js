@@ -611,6 +611,9 @@ class Editor {
     return n;
   }
 
+  /** A part's control is being dragged: its value shows in the side tab as it goes (a keyboard's keys are no value). */
+  turned(c) { this.app.live(); if (this.sel.has(c.id) && !TYPES[c.type].shifts) this.app.refreshInspector(); }
+
   onMove(e) {
     const [sx, sy] = this.local(e);
     if (e.pointerType === 'touch') {
@@ -619,7 +622,7 @@ class Editor {
       t.x = sx; t.y = sy;
       if (this.tap && Math.hypot(t.x - t.sx, t.y - t.sy) > 8) this.tap.moved = true;
       const poked = this.pokes.get(e.pointerId);
-      if (poked) { this.dirty = true; if (TYPES[poked.type].interact(poked, 'drag', toLocal(poked, ...this.toWorld(sx, sy)), { id: e.pointerId })) this.app.live(); return; }
+      if (poked) { this.dirty = true; if (TYPES[poked.type].interact(poked, 'drag', toLocal(poked, ...this.toWorld(sx, sy)), { id: e.pointerId })) this.turned(poked); return; }
       if (this.drag?.kind === 'pinch') { this.movePinch(); return; }
     } else {
       if (e.pointerType === 'pen') this.lastPen = performance.now();
@@ -640,7 +643,7 @@ class Editor {
     if (d.id !== undefined && d.id !== e.pointerId) return;
     if (d.kind === 'poke') {
       d.moved = true;
-      if (!d.body && TYPES[d.comp.type].interact(d.comp, 'drag', toLocal(d.comp, wx, wy), { id: d.id })) this.app.live();
+      if (!d.body && TYPES[d.comp.type].interact(d.comp, 'drag', toLocal(d.comp, wx, wy), { id: d.id })) this.turned(d.comp);
       return;
     }
     if (d.kind === 'move' && d.adjust) { d.moved = true; clearTimeout(this.holdT); this.adjustMove(d, wx, wy); return; }
@@ -989,8 +992,8 @@ class Editor {
     if (e.deltaMode === 1) { dx *= 16; dy *= 16; }
     const [wx, wy] = this.toWorld(sx, sy);
     const c = this.hitComp(wx, wy);
-    if (c && TYPES[c.type].wheel && !e.ctrlKey && !e.shiftKey) {
-      if (TYPES[c.type].wheel(c, Math.sign(dy))) { this.app.live(true); this.app.refreshInspector(); this.app.commitSoon(); }
+    if (c && TYPES[c.type].wheel && !e.ctrlKey && !e.shiftKey && TYPES[c.type].wheelAt?.(c, toLocal(c, wx, wy)) !== false) {      // (wheelAt: only over its knobs)
+      if (TYPES[c.type].wheel(c, Math.sign(dy), toLocal(c, wx, wy))) { this.app.live(true); this.app.refreshInspector(); this.app.commitSoon(); }
       return;
     }
     const mouseWheel = e.deltaMode !== 0 || (dx === 0 && Number.isInteger(dy) && Math.abs(dy) >= 50) || (e.shiftKey && dy === 0 && Math.abs(dx) >= 40);

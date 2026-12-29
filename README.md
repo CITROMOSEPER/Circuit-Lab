@@ -24,6 +24,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **Over 160 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
   - *Basics*: resistor, potentiometer (single and dual), capacitor, inductor, transformers, lamp, ground.
   - *Synthesizer*: keyboard (1 V an octave, with a sequencer), oscillator (VCO), filter (VCF), envelope generator, gain cell (VCA), knobs for a front panel: what analog synthesizers are built from.
+  - *Eurorack modules*: VCO, LFO, noise and sample & hold, mixer, VCF, ADSR, dual VCA, wavefolder, bucket brigade delay, reverb, kick, snare, hi-hat, clap, two sequencers and an output, to be patched with wires; and examples of what is inside such modules.
   - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
     controlled sources, and a sound file that plays into the circuit. *Switches*: switch, push buttons, changeover, relay.
   - *Semiconductors*: diode, Zener, LED, NPN/PNP, N/P-MOSFET, N/P-JFET, op-amp, voltage regulators (7805 and 7905, 5 to 24 V), optocoupler, vactrol.
@@ -64,6 +65,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **Wiring by clicks**: click a terminal, click to put corners down, click a connection to finish; holding still
   puts a corner down too (Settings). With a finger, a drag on the board selects (two fingers move it), a long
   press opens the menu (or stops putting parts down), and a tap with another finger resting toggles selection.
+- **The maths** (the play button's menu too): the matrix the simulator solves at every step, the equations written out, and how they are solved, live. For the AC phasors it shows them in complex numbers, as amplitude and angle or as a + bj.
 - **Analyses** (the play button's menu): time domain, DC operating point and AC phasors (voltages, currents and
   their arrows on the circuit itself, and for phasors each part's complex impedance), DC sweep and AC sweep (Bode plot, also in straight lines as drawn by hand, small-signal around the operating
   point), plotting the oscilloscope's probes, which can be wires too. **Parameter sweep**: any of them again for each value of a

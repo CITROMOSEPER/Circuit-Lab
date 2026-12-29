@@ -48,7 +48,8 @@ function roundRate(r) {
 
 class App {
   constructor() {
-    const saved = safeJSON(localStorage.getItem(LS_SETTINGS)) || {};
+    const saved = (!pretending() && safeJSON(localStorage.getItem(LS_SETTINGS))) || {};
+    if (saved.asked === undefined && Object.keys(saved).length) saved.asked = true;      // (here before there were questions for the first visit)
     this.settings = { ...DEFAULT_SETTINGS, ...saved };
     if (this.settings.theme === 'auto') this.settings.theme = 'system';
     if (saved.grid === false && !saved.gridStyle) this.settings.gridStyle = 'none';
@@ -92,11 +93,12 @@ class App {
     this.initTips();
     this.initModules();
     this.initShake();
+    this.initDeveloper();
     this.sim.each = (t) => this.scope.sample(t);
     this.loadPartsLibrary().catch((e) => console.warn('the parts library', e));
     this.load()
       .catch((e) => { window.__loadError = e; console.error('restoring the circuit', e); })
-      .then(() => requestAnimationFrame((t) => { this.last = t; this.loop(t); requestAnimationFrame(() => document.body.classList.add('ready')); }));
+      .then(() => requestAnimationFrame((t) => { this.last = t; this.loop(t); requestAnimationFrame(() => { document.body.classList.add('ready'); this.firstVisit(); }); }));
   }
 
   /* ================= circuit model ================= */
@@ -1075,8 +1077,12 @@ class App {
     // Phasors as amplitude and angle, or as complex numbers: here for the circuit (the table has both).
     const form = $('#res-form');
     form.hidden = $('#res-f').hidden; form.textContent = '';
-    form.appendChild(InstrPanel.prototype.seg([{ v: 'polar', label: 'A∠φ', title: 'Amplitude and angle' }, { v: 'complex', label: 'a+bj', title: 'Complex form' }], this.settings.phasorForm === 'complex' ? 'complex' : 'polar',
-      (v) => { this.settings.phasorForm = v; this.saveSettings(); this.renderResBar(); this.editor.dirty = true; }));
+    form.appendChild(this.phasorSeg());
+  }
+  /** The switch between A∠φ and a+bj, which counts for the circuit and for the maths window. */
+  phasorSeg() {
+    return InstrPanel.prototype.seg([{ v: 'polar', label: 'A∠φ', title: 'Amplitude and angle' }, { v: 'complex', label: 'a+bj', title: 'Complex form' }], this.settings.phasorForm === 'complex' ? 'complex' : 'polar',
+      (v) => { this.settings.phasorForm = v; this.saveSettings(); this.renderResBar(); this.editor.dirty = true; });
   }
   initResBar() {
     $('#res-close').innerHTML = ICONS.close;
@@ -1113,6 +1119,10 @@ class App {
       b.onclick = () => { this.closeMenus(); this.setAnalysis(a.v); };
       m.appendChild(b);
     }
+    // not an analysis, but what all of them are made of
+    const s = document.createElement('hr'), b = document.createElement('button'); b.className = 'mi'; b.setAttribute('role', 'menuitem');
+    b.innerHTML = '<span class="mi-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5v16h3M16 4h3v16h-3M9.5 9h.01M14.5 9h.01M9.5 15h.01M14.5 15h.01"/></svg></span><span class="mi-t"><b>The maths</b><small>The matrix and the equations, live</small></span>';
+    b.onclick = () => { this.closeMenus(); this.openMaths(); }; m.append(s, b);
   }
   setRunning(on) {
     if (this.analysisCfg().mode !== 'tran') on = false;          // (another analysis is chosen: nothing runs in time)
@@ -1793,7 +1803,7 @@ class App {
     host.innerHTML = '';
     let first = true;
     const sep = (cat) => { if (!first) { const s = document.createElement('span'); s.className = 'psep'; s.title = cat; host.appendChild(s); } first = false; };
-    const inDock = (d) => this.partFits(d) && d.type !== 'text' && d.type !== 'netlabel' && !d.dockTool && !d.hidden;
+    const inDock = (d) => this.partFits(d) && d.type !== 'text' && d.type !== 'netlabel' && !d.dockTool && !d.hidden && this.showsPart(d);
     for (const cat of CATEGORIES) {
       const types = Object.values(TYPES).filter((d) => d.cat === cat && inDock(d) && !d.custom);
       if (!types.length) continue;
@@ -1946,7 +1956,7 @@ class App {
     this.findQ = q; host.innerHTML = ''; host.scrollTop = 0;
     // In the dock's order, under their categories' headings (as in the parts browser); your own parts last.
     const tr = (t) => (WB.l10n ? WB.l10n.t(t) : t);
-    const hit = (d) => !d.hidden && this.partFits(d) && (!q || d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q)
+    const hit = (d) => !d.hidden && this.partFits(d) && this.showsPart(d) && (!q || d.name.toLowerCase().includes(q) || d.cat.toLowerCase().includes(q) || (d.desc || '').toLowerCase().includes(q)
       || tr(d.name).toLowerCase().includes(q) || tr(d.cat).toLowerCase().includes(q));
     const groups = new Map();
     for (const cat of CATEGORIES) groups.set(cat, []);
@@ -1963,6 +1973,7 @@ class App {
       host.appendChild(h);
       for (const d of list) host.appendChild(this.partButton(d));
     }
+    this.hiddenNote(host);
     if (!q) host.scrollTop = this.findAt || 0;
     requestAnimationFrame(() => { for (const el of host.querySelectorAll('.part')) Editor.drawIcon(el.querySelector('canvas'), el.dataset.type, this.editor.colors); });
   }
@@ -2845,7 +2856,7 @@ class App {
   openExamples() {
     const host = $('#ex-grid');
     host.innerHTML = '';
-    for (const [ex, first] of EXAMPLE_GROUPS.flatMap((g) => EXAMPLES.filter((e) => e.group === g).map((e, i) => [e, !i && g]))) {
+    for (const [ex, first] of EXAMPLE_GROUPS.filter((g) => this.showsGroup(g)).flatMap((g) => EXAMPLES.filter((e) => e.group === g).map((e, i) => [e, !i && g]))) {
       if (first) { const h = document.createElement('h3'); h.textContent = first; host.appendChild(h); }
       const tile = document.createElement('div'); tile.className = 'g-tile';
       const icon = document.createElement('button'); icon.className = 'g-icon'; icon.setAttribute('aria-label', 'Open: ' + ex.name);
@@ -2856,6 +2867,7 @@ class App {
       tile.append(icon, name, desc);
       host.appendChild(tile);
     }
+    this.hiddenNote(host);
     this.openSheet('#examples');
   }
   loadExample(ex) {
@@ -3242,6 +3254,7 @@ class App {
     nick.value = s.nick || '';
     nick.onchange = () => this.setNickname(nick.value);
     nick.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') nick.blur(); };
+    this.renderTopics();
     this.initAi();
     this.initLang();
   }
@@ -3618,9 +3631,10 @@ class App {
 
   /* ================= persistence ================= */
 
-  saveSettings() { try { localStorage.setItem(LS_SETTINGS, JSON.stringify(this.settings)); } catch { /* ignore */ } }
+  saveSettings() { if (pretending()) return; try { localStorage.setItem(LS_SETTINGS, JSON.stringify(this.settings)); } catch { /* ignore */ } }
 
   autosave() {
+    if (pretending()) return;
     clearTimeout(this.saveT);
     this.saveT = setTimeout(() => {
       Store.kv.set('autosave', { file: this.serialize(), refPath: WB.gallery.refPath ? WB.gallery.refPath() : null, unsaved: this.unsaved });
@@ -3630,13 +3644,14 @@ class App {
   async load() {
     const p = Share.parseHash(location.hash);
     if (p.c || p.r) {
+      this.fromLink = true;
       history.replaceState(null, '', location.pathname + location.search);
       await this.openLinkParts(p);
       this.history = []; this.hIndex = -1; this.updateUndo();
       return;
     }
     let data = null, refPath = null;
-    const saved = await Store.kv.get('autosave');
+    const saved = pretending() ? null : await Store.kv.get('autosave');
     if (saved && saved.file && Array.isArray(saved.file.components)) { data = saved.file; refPath = saved.refPath || null; this.unsaved = !!saved.unsaved; }
     if (!data) data = this.exampleData(EXAMPLES.find((e) => e.name === FIRST_EXAMPLE));
     this.setCircuit(data, { fit: false });
@@ -3953,6 +3968,9 @@ Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(NetMixin
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(CodeMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PlcMixin));
 Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(FbdMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(TopicsMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(DevMixin));
+Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(MathsMixin));
 if (typeof PartsMixin !== 'undefined') Object.defineProperties(App.prototype, Object.getOwnPropertyDescriptors(PartsMixin));
 window.app = new App();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {

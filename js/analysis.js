@@ -206,6 +206,7 @@ const Analysis = {
     const x = this.solveAt(n, L.A0, L.Cm, L.Lm, w, er, ei, L.at(w));
     if (!x) { S.mode = 'dc'; S.acx = 0; return { mode, error: 'The circuit can’t be solved at this frequency.' }; }
     res.volts = (k) => (k > 0 ? [x[k - 1], x[n + k - 1]] : [0, 0]);
+    res.maths = { n, w, A0: L.A0, Cm: L.Cm, Lm: L.Lm, X: L.at(w), er, ei, x };      // (what was solved, to be looked at: js/maths.js)
     // What flows into a part: what it alone adds to its nodes' equations.
     for (const el of sim.net.elements) {
       if (el.internal || !el.n || !el.def.stamp || !ANALOG.has(el.def.cat)) continue;
