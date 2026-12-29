@@ -886,7 +886,7 @@ class App {
     this.editor.frame(dt);
     if (this.settings.scope && this.scope.dirty) { this.scope.render(); this.scope.dirty = false; }
     this.scopeSheet?.step(dt);
-    if (Instruments.panels.size) Instruments.update();         // the instruments' front panels
+    this.showHz(); if (Instruments.panels.size) Instruments.update();         // the instruments' front panels
     Sound.update(this);                                         // buzzers
     if (ts - (this.lastUi || 0) > 120) { this.lastUi = ts; this.updateLive(); }
     this.drawMs = (this.drawMs || 6) * 0.9 + 0.1 * Math.min(30, performance.now() - t0 - this.simMs);       // (what a frame takes besides)
@@ -2500,6 +2500,9 @@ class App {
     const showSpec = () => { spec.setAttribute('aria-pressed', String(!!this.scope.spec)); };
     spec.onclick = () => { this.scope.spec = !this.scope.spec; this.scope.dirty = true; showSpec(); this.autosave(); };
     this.showScopeSpec = showSpec; showSpec();
+    const count = $('#scope-count'); count.innerHTML = ICONS.counter;
+    this.showScopeCount = () => { count.setAttribute('aria-pressed', String(!!this.scope.count)); $('#scope-traces').classList.toggle('count', !!this.scope.count); };
+    count.onclick = () => { this.scope.count = !this.scope.count; for (const t of this.scope.traces) t.hz = null; this.showScopeCount(); this.showHz(true); this.autosave(); }; this.showScopeCount();
     const split = $('#scope-split');
     split.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 7.5c2-3 4-3 6 0s4 3 6 0 4-3 6 0M3 16.5c2-3 4-3 6 0s4 3 6 0 4-3 6 0"/><path d="M3 12h18" stroke-dasharray="2 2.5"/></svg>';
     const showSplit = () => split.setAttribute('aria-pressed', String(!!this.scope.split));
@@ -2590,11 +2593,16 @@ class App {
     this.scope.traces.forEach((t, i) => {
       const chip = document.createElement('span');
       chip.className = 'chip';
-      chip.innerHTML = `<i style="background:${t.color}"></i>${escapeHtml(this.scope.labelOf(t))}<button title="Remove">${ICONS.close}</button>`;
+      chip.innerHTML = `<i style="background:${t.color}"></i>${escapeHtml(this.scope.labelOf(t))}<b class="hz" data-l10n="off">—</b><button title="Remove">${ICONS.close}</button>`;
       chip.querySelector('button').onclick = () => { this.scope.remove(i); this.renderScopeChips(); this.refreshInspector(true); this.autosave(); };
       host.appendChild(chip);
     });
-    $('#scope-tdiv').setValue?.(this.scope.timeDiv);
+    $('#scope-tdiv').setValue?.(this.scope.timeDiv); this.showHz(true);
+  }
+  /** The frequency counter's readings, on the traces' names. */
+  showHz(now) {
+    const s = this.scope; if (!s.count || !this.settings.scope) return; if (!now) { if (performance.now() - (this.hzAt || 0) < 240) return; this.hzAt = performance.now(); s.reckon(); }
+    $('#scope-traces').querySelectorAll('.hz').forEach((b, i) => { const f = s.traces[i]?.hz?.f, t = f ? fmtSI(f, 'Hz', 5) : '— Hz'; if (b.textContent !== t) b.textContent = t; });
   }
 
   /* ================= context menu ================= */

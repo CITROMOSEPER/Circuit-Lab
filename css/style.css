@@ -305,10 +305,19 @@ body.scope-open #scope { transform: none; opacity: 1; pointer-events: auto; }
 .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 3px 0 10px; border-radius: 13px; corner-shape: round; background: var(--fill); font-size: 0.75rem; white-space: nowrap; }
 .chip i { width: 8px; height: 8px; border-radius: 50%; corner-shape: round; }
+.chip .hz { display: none; min-width: 62px; margin-left: 2px; text-align: right; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.chips.count .hz { display: inline-block; }
 .chip button { width: 20px; height: 20px; border-radius: 50%; corner-shape: round; display: grid; place-items: center; color: var(--ink-2); }
 .chip button:hover { background: var(--fill-strong); }
 .chip button svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 #scope-tdiv { width: auto; height: 32px; font-size: 0.75rem; flex: none; }
+/* narrow: no title, and the traces' names in a row of their own */
+@media (max-width: 600px) {
+  .scope-head { flex-wrap: wrap; gap: 4px 2px; padding: 0 6px 4px 8px; }
+  .scope-head .stitle { display: none; }
+  #scope-traces { order: 1; flex: 1 0 100%; }
+  #scope-traces:empty { display: none; }
+}
 #scope-canvas { flex: 1; width: 100%; min-height: 0; display: block; cursor: crosshair; touch-action: none; }
 
 /* ---------- Context menu, examples ---------- */

@@ -3,6 +3,7 @@
 
 
 const PALETTE = ['#ff9f0a', '#0a84ff', '#30d158', '#ff375f', '#bf5af2', '#64d2ff', '#ffd60a', '#ac8e68'];
+const HZ_SLACK = 0.15;
 const SCOPE_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
 
 class Scope {
@@ -34,14 +35,14 @@ class Scope {
     return true;
   }
   remove(i) { this.traces.splice(i, 1); this.dirty = true; }
-  clear() { this.un = 0; this.ut = undefined; this.n = 0; this.head = 0; this.lastT = -Infinity; this.b0 = undefined; for (const t of this.traces) t.data.fill(0); this.dirty = true; }
+  clear() { for (const t of this.traces) t.hz = null; this.un = 0; this.ut = undefined; this.n = 0; this.head = 0; this.lastT = -Infinity; this.b0 = undefined; for (const t of this.traces) t.data.fill(0); this.dirty = true; }
 
-  serialize() { return { timeDiv: this.timeDiv, ...(this.split ? { split: true } : {}), ...(this.spec ? { spec: true } : {}), traces: this.traces.map((t) => ({ id: t.id, kind: t.kind })) }; }
+  serialize() { return { timeDiv: this.timeDiv, ...(this.split ? { split: true } : {}), ...(this.spec ? { spec: true } : {}), ...(this.count ? { count: true } : {}), traces: this.traces.map((t) => ({ id: t.id, kind: t.kind })) }; }
   load(s) {
     this.traces = [];
     if (!s) return;
     if (s.timeDiv) this.timeDiv = s.timeDiv;
-    this.split = !!s.split; this.spec = !!s.spec; this.app.showScopeSpec?.();
+    this.split = !!s.split; this.spec = !!s.spec; this.count = !!s.count; this.app.showScopeSpec?.(); this.app.showScopeCount?.();
     this.app.showScopeSplit?.();
     const dd = document.getElementById('scope-tdiv');
     if (dd && dd.setValue) dd.setValue(this.timeDiv);
@@ -83,7 +84,7 @@ class Scope {
      isn't there. */
   sample(time) {
     if (this.frozen || !this.traces.length) return;
-    this.evenly(time);
+    this.evenly(time); if (this.count) for (const tr of this.traces) this.tally(tr, time, tr.uv);
     const bin = (this.timeDiv * 10) / (this.cap * 0.45);
     if (time < this.lastT) { this.lastT = -Infinity; this.b0 = undefined; }
     if (time - this.lastT < bin / 12) return;                  // (a dozen looks at each moment are plenty)
@@ -131,6 +132,29 @@ class Scope {
     }
     this.traces.forEach((tr, k) => { const a = time > this.ul ? tr.uv + ((vals[k] - tr.uv) * (from - this.ul)) / (time - this.ul) : vals[k]; tr.us = (tr.us || 0) + ((a + vals[k]) / 2) * (time - from); tr.uv = vals[k]; });
     this.ul = time;
+  }
+  /* The frequency counter: at every step of the simulation, whatever the screen shows, it looks for the moments a trace rises through the middle of its wave, between two steps by a
+     straight line. It counts again only after the wave was well below the middle (HZ_SLACK of its height), so that a ripple on it doesn't count. The height is that of the last two waves. */
+  tally(tr, t, v) {
+    let q = tr.hz; if (!q || t < q.t) { tr.hz = { t, v, lo: v, hi: v, clo: v, chi: v, plo: Infinity, phi: -Infinity, low: false, k: 0, last: NaN, a: null, b: null, idle: 0, wait: 4, f: null }; return; } if (t === q.t) return;
+    if (v < q.lo) q.lo = v; if (v > q.hi) q.hi = v; if (v < q.clo) q.clo = v; if (v > q.chi) q.chi = v;
+    const mid = (q.lo + q.hi) / 2;
+    if (v < mid - HZ_SLACK * (q.hi - q.lo)) q.low = true;
+    else if (q.low && v >= mid) {
+      q.last = q.v < mid ? q.t + ((mid - q.v) / (v - q.v)) * (t - q.t) : t; q.low = false; q.k++; q.idle = 0;
+      if (q.k > 1) { q.lo = Math.min(q.clo, q.plo); q.hi = Math.max(q.chi, q.phi); q.plo = q.clo; q.phi = q.chi; } q.clo = q.chi = v; if (!q.a || q.k < 3) q.a = q.b = { t: q.last, k: q.k };      // (the first waves only show how high it is)
+    }
+    q.t = t; q.v = v;
+  }
+  /** Several times a second: the frequency of each trace since the reading before last (at least one whole wave), or null. */
+  reckon() {
+    for (const tr of this.traces) {
+      const q = tr.hz; if (!q) continue; if (q.t === q.seen) continue; q.seen = q.t;                      // (paused: it stays as it is)
+      const n = q.a ? q.k - q.a.k : 0, T = n > 0 ? (q.last - q.a.t) / n : 0, big = Math.max(Math.abs(q.lo), Math.abs(q.hi)), flat = !(q.hi - q.lo > 2e-5 * big + (tr.kind === 'v' ? 1e-7 : 1e-11));
+      if (n > 0) { q.per = T; q.wait = 4; } if (flat || (q.per && q.t - q.last > 3 * q.per)) q.f = null; else if (n > 0) q.f = 1 / T;
+      if (q.b && q.k > q.b.k) { q.a = q.b; q.b = { t: q.last, k: q.k }; }
+      if (++q.idle > q.wait && !(q.per && q.t - q.last <= 3 * q.per)) { q.lo = q.hi = q.clo = q.chi = q.v; q.plo = Infinity; q.phi = -Infinity; q.low = false; q.k = 0; q.a = q.b = null; q.per = 0; q.idle = 0; q.wait = Math.min(240, q.wait * 2); }      // (nothing came: it may be a smaller wave than there was, or a very slow one)
+    }
   }
   push(time, of) {
     const i = this.head;

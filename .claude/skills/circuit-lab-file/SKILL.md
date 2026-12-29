@@ -120,7 +120,7 @@ be written `"10k"`. `of`: the nets or parts to look at (`"OUT"`, `"R1 i"`).
   a number or an equation there lights up its nodes and parts in the circuit.
 
 A file doesn't remember an analysis: tell the user to choose it in the menu beside the play button (**Loop analysis**, **AC sweep**…) to see it there; the scope's
-traces are what the sweeps draw, so put those nets in `scope`. The scope's own spectrum is a button on it.
+traces are what the sweeps draw, so put those nets in `scope`. The scope's own spectrum is a button on it, and so is a frequency counter, which shows each trace's frequency beside its name.
 
 ### Sheets: a circuit in a block
 

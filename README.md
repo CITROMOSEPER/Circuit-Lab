@@ -80,7 +80,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **14 languages**, Whiteboard's: Arabic (right to left), Chinese, English, French, German, Hindi, Hungarian,
   Italian, Japanese, Portuguese, Russian, Spanish, Turkish and Ukrainian (Settings → Language).
 - **Visualisation**: voltage-colored wires, animated current flow, glowing LEDs and lamps, hover probes (on a board’s pin also what it can do, as on its pinout diagram),
-  live readouts (V, I, P, transistor operating region), and an oscilloscope with multiple traces.
+  live readouts (V, I, P, transistor operating region), and an oscilloscope with multiple traces, their spectrum, and a frequency counter for each.
 - **Built for touch, great with mouse and keyboard** (gestures from Whiteboard): one finger moves parts, draws
   wires from terminals or pans the board (with momentum); pinch to zoom; double-tap a part to edit it, the
   board to paste; press and hold for menus or box selection; tap a second finger while dragging to rotate;
