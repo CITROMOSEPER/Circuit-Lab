@@ -146,6 +146,7 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
     cv.addEventListener('pointermove', (e) => this.peMove(e));
     cv.addEventListener('pointerup', (e) => this.peUp(e));
     cv.addEventListener('pointercancel', () => { pe.drag = null; this.peDraw(); });
+    cv.addEventListener('click', (e) => { if (pe.right === 'try') this.peTap(...this.peAt(e), (matchMedia('(pointer: coarse)').matches ? 10 : 3) / pe.view.s); });      // (not when it goes down: a field that opens would lose the keyboard again)
     cv.addEventListener('dblclick', () => this.peFinish());
     cv.addEventListener('keydown', (e) => this.peKey(e));
     new ResizeObserver(() => { if (sheet.classList.contains('open')) this.peDraw(); }).observe(cv);
@@ -617,7 +618,7 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
     if (e.button > 0 || !pe.view) return;
     cv.focus({ preventScroll: true });
     const [x, y] = this.peAt(e), G = pe.r.def.geo, tol = (e.pointerType === 'touch' ? 16 : 9) / pe.view.s, snap = (q) => Math.round(q * 2) / 2;
-    if (pe.right === 'try') { this.peTap(x, y, tol * 1.6); return; }
+    if (pe.right === 'try') return;
     e.preventDefault();
     cv.setPointerCapture?.(e.pointerId);
     if (pe.tool === 'pin') { const p = this.peSide(x, y, G); this.peTool('select'); this.peAddPin(p.side, p.pos); return; }
@@ -640,7 +641,8 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
   },
   peMove(e) {
     const pe = this.pe, d = pe.drag;
-    if (!pe.view || pe.right === 'try') return;
+    if (!pe.view) return;
+    if (pe.right === 'try') { $('#pe-canvas').style.cursor = this.peChip(...this.peAt(e), 3 / pe.view.s) ? 'pointer' : 'default'; return; }
     const [x, y] = this.peAt(e), fine = e.altKey ? 20 : 2, snap = (q) => Math.round(q * fine) / fine, put = (s) => this.peSet(PartText.set(pe.text, pe.sel, s), 'draw', 'drag' + pe.sel);
     pe.hover = [snap(x), snap(y)]; pe.hoverPin = pe.tool === 'pin' ? this.peSide(x, y, pe.r.def.geo) : null;
     if (!d) { if (pe.tool !== 'select') this.peDraw(); return; }
@@ -745,7 +747,7 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
 
   /* ================= trying it out ================= */
   peBench() {
-    const pe = this.pe, def = pe.r.def;
+    const pe = this.pe, def = pe.r.def; pe.field?.done(false);
     for (const p of pe.bench?.pins || []) pe.drives.set(p.name, p.drive);
     const was = pe.bench?.comp.props;
     TYPES[BENCH_TYPE] = def;
@@ -753,10 +755,12 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
     const drives = new Map();
     def.geo.pins.forEach((p, k) => {
       const kept = pe.drives.get(p.name), usual = PartBench.usual(p);
-      drives.set(p.name, kept && (p.w > 1) === (kept.w > 1) ? kept : usual.kind === 'open' && def.parts.logic && !def.driven.has(k) ? { kind: 'logic', v: 0, w: p.w } : usual);
+      drives.set(p.name, kept && (p.w > 1) === (kept.w > 1) ? kept : usual.kind === 'open' && def.digits.has(k) && !def.driven.has(k) ? { kind: 'logic', v: 0, w: p.w } : usual);
     });
     // (two pins and nothing said of them: 5 V across them)
     if (drives.size === 2 && !pe.drives.size && [...drives.values()].every((d) => d.kind === 'open')) { const [a, b] = drives.keys(); drives.set(a, { kind: 'volts', v: 5 }); drives.set(b, { kind: 'ground' }); }
+    // (an output has what the part gives it: at most a resistor hangs on it)
+    def.geo.pins.forEach((p, k) => { if (def.outs.has(k) && !['open', 'load'].includes(drives.get(p.name)?.kind)) drives.set(p.name, { kind: 'open' }); });
     try {
       pe.bench = new PartBench(def, { drives });
       pe.bench.sim.dt = pe.span / 1000;
@@ -787,7 +791,7 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
     for (const p of B.pins) {
       const r = document.createElement('div'); r.className = 'pe-row try';
       const n = document.createElement('b'); n.dataset.l10n = 'off'; n.textContent = p.name;
-      const kinds = p.w > 1 ? [['open', 'Not connected'], ['logic', 'Number']] : [['open', 'Not connected'], ['logic', 'Logic level'], ['volts', 'Voltage'], ['ground', 'Ground'], ['clock', 'Clock'], ['sine', 'Sine'], ['load', 'Resistor to ground'], ['pull', 'Resistor to 5 V'], ['amps', 'Current']];
+      const out = pe.r.def.outs.has(p.k), kinds = out ? [['open', 'Output'], ...(p.w > 1 ? [] : [['load', 'Resistor to ground'], ['pull', 'Resistor to 5 V']])] : p.w > 1 ? [['open', 'Not connected'], ['logic', 'Number']] : [['open', 'Not connected'], ['logic', 'Logic level'], ['volts', 'Voltage'], ['ground', 'Ground'], ['clock', 'Clock'], ['sine', 'Sine'], ['load', 'Resistor to ground'], ['pull', 'Resistor to 5 V'], ['amps', 'Current']];
       const d = p.drive, val = document.createElement('span'); val.className = 'pe-val';
       const num = (v, unit, f, o) => val.append(this.numberInput(v, unit, f, o));
       if (d.kind === 'logic' && p.w > 1) { const i = document.createElement('input'); i.className = 'field mono'; i.type = 'text'; i.value = '0x' + (d.v || 0).toString(16).toUpperCase(); i.setAttribute('aria-label', 'Number'); i.onchange = () => { const v = Number(i.value); if (v >= 0 && Number.isInteger(v)) set(p, { ...p.drive, v: v % 2 ** p.w }); i.value = '0x' + p.drive.v.toString(16).toUpperCase(); }; i.onkeydown = (e) => { if (e.key === 'Enter') i.blur(); }; val.append(i); }
@@ -828,22 +832,42 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
     for (const f of pe.reads || []) f();
     const e = $('#pe-try-error'); e.hidden = !B.sim.error; e.textContent = B.sim.error || '';
   },
-  /** A tap on a pin in the picture turns its level over. */
-  peTap(x, y, tol) {
-    const pe = this.pe, B = pe.bench;
-    if (!B) return;
-    let best = tol, hit = null;
-    for (const p of pe.r.def.geo.pins) { const d = Math.min(Math.hypot(p.x - x, p.y - y), p.side === 'at' ? Infinity : Math.hypot((p.x + p.ex) / 2 - x, (p.y + p.ey) / 2 - y)); if (d < best) { best = d; hit = p; } }
-    const p = hit && B.pin(hit.name);
-    if (!p || p.w > 1 || (p.drive.kind !== 'logic' && p.drive.kind !== 'open')) return;
-    if (p.drive.kind === 'open' && pe.r.def.driven.has(p.k)) return;                      // (an output)
-    const again = p.drive.kind === 'open';
-    B.set(p.name, { kind: 'logic', v: again ? 1 : 1 - p.drive.v }); pe.drives.set(p.name, B.pin(p.name).drive);
-    this.pePins();
+  /** What a click on a pin's value does: 'turn' (a level: over), 'type' (another value is written), or nothing (an output: that is up to the part). */
+  peAct(p) {
+    const { def } = this.pe.r, d = p.drive; if (def.outs.has(p.k)) return null;
+    if (p.w > 1) return 'type'; return d.kind === 'logic' || (d.kind === 'open' && def.digits.has(p.k)) ? 'turn' : 'type';
+  },
+  /** The value beside a pin that is at a place of the picture, if it can be changed: { p, x, y, w, h }. slack: how far beside it still counts. */
+  peChip(x, y, slack = 0) {
+    const away = (c) => Math.hypot(x - c.x - c.w / 2, y - c.y - c.h / 2);
+    return (this.pe.chips || []).filter((c) => x > c.x - slack && x < c.x + c.w + slack && y > c.y - slack && y < c.y + c.h + slack && this.peAct(c.p)).sort((a, b) => away(a) - away(b))[0] || null;
+  },
+  /** A click on a pin's value: a level is turned over, anything else can be written there. */
+  peTap(x, y, slack) {
+    const pe = this.pe, B = pe.bench, c = B && this.peChip(x, y, slack); if (!c) return;
+    if (this.peAct(c.p) === 'type') { this.peWrite(c); return; }
+    this.pePut(c.p, { kind: 'logic', v: c.p.drive.kind === 'open' ? 1 : 1 - c.p.drive.v }); this.pePins();
+  },
+  pePut(p, d) { const { bench: B, drives } = this.pe; B.set(p.name, { ...d, w: p.w }); drives.set(p.name, B.pin(p.name).drive); },
+  /** A field over a pin's value: of what is on it already, or a voltage where there is nothing yet. Enter keeps it, Escape doesn't. */
+  peWrite(c) {
+    const pe = this.pe, v = pe.view, p = c.p, d = p.drive, bus = p.w > 1, was = bus ? (d.kind === 'logic' ? '0x' + (d.v || 0).toString(16).toUpperCase() : '')
+      : { volts: () => fmtSI(d.v, 'V', 6), amps: () => fmtSI(d.v, 'A', 6), load: () => fmtSI(d.r, 'Ω', 6), clock: () => fmtSI(d.f, 'Hz', 6), sine: () => fmtSI(d.amp, 'V', 6), ground: () => '0 V' }[d.kind]?.() ?? '';
+    const f = pe.field = document.createElement('input'), stage = $('#pe-canvas').parentElement, W = Math.max(84, c.w * v.s + 20), H = Math.max(28, c.h * v.s);
+    f.type = 'text'; f.className = 'seq-name pe-value'; f.value = was; f.spellcheck = false; f.autocomplete = 'off'; f.placeholder = bus ? '0x0' : '5 V'; f.setAttribute('aria-label', bus ? 'Number' : 'Value');
+    Object.assign(f.style, { width: W + 'px', height: H + 'px', left: clamp(v.x + (c.x + c.w / 2) * v.s - W / 2, 4, Math.max(4, stage.clientWidth - W - 4)) + 'px', top: clamp(v.y + (c.y + c.h / 2) * v.s - H / 2, 4, Math.max(4, stage.clientHeight - H - 4)) + 'px' });
+    const read = () => { const t = f.value.trim(), n = bus ? (t ? Number(t) : NaN) : parseSI(t); return Number.isFinite(n) && (!bus || (n >= 0 && Number.isInteger(n))) && !(d.kind === 'load' && n < 1e-3) && !(d.kind === 'clock' && n < 1e-6) ? n : null; };
+    f.done = (keep) => {
+      if (pe.field !== f) return; pe.field = null; const n = keep && f.value.trim() !== was ? read() : null; f.remove(); if (n === null || !pe.bench || pe.bench.pin(p.name) !== p) return;
+      this.pePut(p, bus ? { kind: 'logic', v: n % 2 ** p.w } : d.kind === 'amps' ? { ...d, v: n } : d.kind === 'load' ? { ...d, r: n } : d.kind === 'clock' ? { ...d, f: n } : d.kind === 'sine' ? { ...d, amp: n } : { kind: 'volts', v: n }); this.pePins();
+    };
+    f.oninput = () => f.classList.toggle('bad', !!f.value.trim() && read() === null);
+    f.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); f.done(false); } else if (e.key === 'Enter') { if (f.value.trim() && read() === null) { f.classList.add('shake'); setTimeout(() => f.classList.remove('shake'), 400); } else f.done(true); } });
+    f.addEventListener('blur', () => f.done(true)); stage.appendChild(f); f.focus(); f.select();
   },
   /** The levels beside the pins, in the picture. */
   peLive(ctx, v, ink, accent, dark) {
-    const pe = this.pe, B = pe.bench;
+    const pe = this.pe, B = pe.bench; pe.chips = [];
     for (const q of pe.r.def.geo.pins) {
       const p = B.pin(q.name);
       const driven = p.drive.kind !== 'open', text = p.w > 1 ? B.text(p.name) : p.drive.kind === 'logic' ? String(p.drive.v) : fmtSI(Math.abs(B.V(p.name)) < 5e-4 ? 0 : B.V(p.name), 'V');
@@ -851,8 +875,8 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
       const side = q.side === 'at' ? (q.x < pe.r.def.geo.W / 2 ? 'left' : 'right') : q.side;
       const x = side === 'left' ? q.x - w - 0.35 : side === 'right' ? q.x + 0.35 : q.x - w / 2, y = side === 'top' ? q.y - h - 0.25 : side === 'bottom' ? q.y + 0.25 : q.y - h / 2;
       this.peDot(ctx, v, q.x, q.y, 3, ink.fg);
-      ctx.beginPath(); ctx.roundRect(x, y, w, h, 0.32);
-      ctx.fillStyle = on ? accent : driven ? (dark ? '#48484a' : '#e5e5ea') : 'transparent'; ctx.fill();
+      pe.chips.push({ p, x, y, w, h }); ctx.beginPath(); ctx.roundRect(x, y + 0.04, w, h - 0.08, 0.32);
+      ctx.fillStyle = on ? accent : driven ? (dark ? '#48484a' : '#e5e5ea') : 'transparent'; ctx.fill(); if (this.peAct(p)) { ctx.strokeStyle = on ? accent : ink.muted; ctx.lineWidth = 1 / v.s; ctx.stroke(); }      // (an edge: it can be clicked)
       ctx.font = `600 0.62px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = on ? '#fff' : ink.fg;
       ctx.fillText(text, x + w / 2, y + h / 2 + 0.03);
     }

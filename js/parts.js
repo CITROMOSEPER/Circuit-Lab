@@ -801,6 +801,19 @@ function compilePart(text, opt = {}) {
   }
   line = 0;
 
+  /* Its outputs: the pins whose value the part alone decides (on the bench, nothing can be set there). Those it drives by logic, by a voltage or by the output of a part inside it, and those
+     that are called outputs; but not one that it lets go of (z) and reads as well, nor one called an input, a supply or bidirectional. */
+  const outs = new Set(), wordsOf = (s) => new Set((s.match(/`[^`]+`|[A-Za-z_~][\w~]*|\d+[A-Za-z_]\w*/g) || []).map(unquote)), loose = new Set(['z']), looked = new Set(); read.forEach((q) => { for (const w of wordsOf(q.rhs)) looked.add(w); });
+  for (let go = true; go;) { go = false; for (const q of read) if ([...wordsOf(q.rhs)].some((w) => loose.has(w))) for (const t of q.ts) { const n = t.value ?? pins[t.pin]?.name; if (n && !loose.has(n)) { loose.add(n); go = true; } } }
+  for (const k of assigned) if (!(loose.has(pins[k].name) && looked.has(pins[k].name))) outs.add(k);
+  for (const q of eqs) if (q.kind === 'V') outs.add(q.a);
+  for (const n of nets) {
+    let o = []; try { o = n.d.custom ? [...(n.d.outs || [])] : n.d.type === 'opamp' ? [2] : n.d.digital && !/^(tri|ram|splitter)/.test(n.d.type) ? n.d.outPins({ type: n.d.type, props: { ...defaultProps(n.d.type), ...Object.fromEntries(n.vals.map((v) => [v.k, v.fn({ param: (k) => paramValue(props.find((p) => p.key === k)?.def) })])) } }) : []; } catch { /* it isn't known */ }
+    for (const k of o) if (pinIx.has(n.nodes[k])) outs.add(pinIx.get(n.nodes[k]));
+  }
+  pins.forEach((p, k) => { if (p.kind === 'output') outs.add(k); else if (['input', 'power', 'bidirectional'].includes(p.kind)) outs.delete(k); });
+
+  // (digits: the pins its logic reads or drives; what only its equations or its netlist use is a voltage)
   const labelTpl = meta.label || '';
   const def = {
     type, name, custom: true, partId: id, source: String(text),
@@ -813,7 +826,7 @@ function compilePart(text, opt = {}) {
     nonlinear: eqs.some((q) => q.deps.length) || nets.some((n) => n.d.nonlinear),
     vsrc: eqs.filter((q) => q.kind === 'V').length,
     // (for the editor and the bench: where everything is in the file)
-    geo: { pins, cmds, W, H, ox, oy, sized: !!sz }, parts: { logic: logic.length, nets: nets.length, eqs: eqs.length }, driven: assigned, uses, tests: sections.tests || [],
+    geo: { pins, cmds, W, H, ox, oy, sized: !!sz }, parts: { logic: logic.length, nets: nets.length, eqs: eqs.length }, driven: assigned, outs, digits: new Set([...pins.keys()].filter((k) => looked.has(pins[k].name) || assigned.has(k) || pins[k].w > 1)), uses, tests: sections.tests || [],
     draw(g, c, el, S) { drawPart(g, c, { pins, cmds, W, H, ox, oy, name, pinNums: true }); },
     paths: () => pins.filter((p) => p.side !== 'at' && p.w === 1).map((p) => ({ pts: [[p.x - ox, p.y - oy], [p.ex - ox, p.ey - oy]], k: pins.indexOf(p) })),
   };

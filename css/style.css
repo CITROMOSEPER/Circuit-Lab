@@ -189,7 +189,7 @@ body.no-inspector #inspector { opacity: 0; transform: translateX(var(--hx, -12px
 .inum input { padding-right: 28px; font-variant-numeric: tabular-nums; }
 .inum .unit { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--ink-2); pointer-events: none; font-size: 0.8125rem; }
 .inum.invalid input { outline: 2px solid #ff3b30; }
-.inum.shake { animation: shake 360ms var(--ease-out); }
+.inum.shake, .pe-value.shake { animation: shake 360ms var(--ease-out); }
 @keyframes shake { 20% { transform: translateX(-4px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
 .readouts { padding: 0 4px; }
 .readouts .ro { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 0.875rem; }
@@ -694,6 +694,9 @@ canvas.instr-screen { touch-action: none; }
 .seq-roll .instr-screen { position: sticky; top: 0; left: 0; border-radius: 0; background: none; box-shadow: none; }
 .instr.full { left: 8px !important; top: 8px !important; right: 8px; bottom: 8px; width: auto; max-height: none; z-index: 60 !important; }
 .seq-name { position: absolute; z-index: 2; box-sizing: border-box; margin: 0; padding: 0 8px; border: 0; outline: 2px solid var(--accent); background: var(--solid); color: var(--ink); font-family: inherit; font-size: 11.5px; font-weight: 600; user-select: text; -webkit-user-select: text; border-radius: calc(7px * var(--sq)); corner-shape: squircle; }
+/* the value of a pin, on the part editor's bench */
+.pe-value { text-align: center; font-size: 13px; direction: ltr; }
+.pe-value.bad { outline-color: #ff3b30; }
 @media (pointer: coarse) { .seq-name { font-size: 16px; } }
 .seq-big .out, .instr.full .seq-big .in { display: none; }
 .instr.full .seq-big .out { display: block; }
