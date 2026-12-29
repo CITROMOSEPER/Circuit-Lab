@@ -29,6 +29,12 @@ Two equal potentiometers turned by one knob, as in stereo volume controls and tu
 - box: -5 -2 5 0.6
 - values: `r` Resistance [Ω] = 10k; `pos` Wiper = 500m; `taper` Taper: linear / log / antilog = linear
 
+### `analogstick` Analog Joystick
+Drag its knob: X and Y go from the voltage on GND to the one on VCC (halfway when let go). Hold its small button and SW is joined to GND, as when the knob of a real one is pressed: it needs a pull-up resistor.
+- pins: VCC@0,-4  X@4,-2  Y@4,0  SW@4,2  GND@0,4
+- box: -2.6 -4 4 4
+- values: `r` Resistance [Ω] = 10k; `spring` Springs back = true; `square` Circle correction = false
+
 ### `capacitor` Capacitor
 
 - pins: 1@-2,0  2@2,0
@@ -231,7 +237,7 @@ Junction FET: conducts with its gate at the source, and shuts as the gate is rev
 Op-amp with a real one’s limits: its gain falls with frequency, its output moves no faster than its slew rate and stays within its rails.
 - pins: -@-3,-1  +@-3,1  out@3,0
 - box: -3 -2 3 2
-- values: `gain` Open-loop gain = 100k; `gbw` Gain-bandwidth (0: no limit) [Hz] = 1M; `sr` Slew rate (0: no limit) [V/s] = 500k; `vmax` Positive rail [V] = 15; `vmin` Negative rail [V] = -15
+- values: `gain` Open-loop gain = 100k; `gbw` Gain-bandwidth (0: no limit) [Hz] = 1M; `sr` Slew rate (0: no limit) [V/s] = 500k; `supply` Supply pins = false; `vmax` Positive rail [V] = 15; `vmin` Negative rail [V] = -15; `iq` Supply current [A] = 1m
 
 ### `reg78` Positive Regulator (7805)
 Makes a steady 5 V (or another voltage) out of a higher one. Its input has to be about 2 V above its output.

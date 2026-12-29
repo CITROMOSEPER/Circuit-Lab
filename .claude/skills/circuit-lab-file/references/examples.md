@@ -53,6 +53,16 @@ C1 capacitor 1=N3 2=GND c=10µ
 ```
 settings: dt 0.000002, rate 0.0048
 
+### A circle from two sines (Basics)
+Two sine waves 90° apart, one across and one up on the oscilloscope (X–Y), draw a circle.
+```
+V1 ac +=N1 -=GND f=100
+R1 resistor 1=N1 2=GND r=1k
+V2 ac +=N2 -=GND f=100 phase=90
+R2 resistor 1=N2 2=GND r=1k
+```
+settings: dt 0.00002, rate 0.05
+
 ### Half-wave rectifier (Power)
 A diode and a smoothing capacitor turn AC into DC.
 ```
@@ -1363,6 +1373,20 @@ The two analog outputs (DACs) on pins 25 and 26 draw a sine and a sawtooth, step
 A1 esp32 IO25=N1 IO26=N2 GND=GND GND=GND
 R1 resistor 1=N1 2=GND r=10k
 R2 resistor 1=N2 2=GND r=10k
+```
+settings: dt 0.00005, rate 0.1
+
+### ESP32 draws figures (ESP32, code)
+Its two DACs draw on the oscilloscope (X–Y): circle, ellipses, Lissajous figures, cardioid, rose. The button brings the next one, the knob changes it, and the screen shows what it should look like.
+```
+A1 esp32 IO34=N1 IO25=N2 IO26=N3 GND=GND IO22=SCL IO21=SDA IO18=N4 GND=GND 3V3=3V3
+RV1 pot 1=GND 2=3V3 W=N1
+R1 resistor 1=X 2=N2 r=1k
+C1 capacitor 1=X 2=GND c=22n
+R2 resistor 1=Y 2=N3 r=1k
+C2 capacitor 1=Y 2=GND c=22n
+OLED1 oled GND=GND VCC=3V3 SCL=SCL SDA=SDA
+S1 button 1=N4 2=GND latch=0
 ```
 settings: dt 0.00005, rate 0.1
 

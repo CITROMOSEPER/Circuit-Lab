@@ -1,7 +1,7 @@
 'use strict';
 // The examples of what came later: signals and control, PLCs, power (js/examples.js has the others, and how one is made).
 const EXAMPLE_ORDER = {
-  Basics: ['LED and switch', 'Voltage divider', 'Wheatstone bridge', 'RC charge & discharge', 'RLC ringing'],
+  Basics: ['LED and switch', 'Voltage divider', 'Wheatstone bridge', 'RC charge & discharge', 'RLC ringing', 'A circle from two sines'],
   Power: ['Half-wave rectifier', 'Bridge rectifier', 'Zener regulator'],
   'Power converters': ['Linear ±5 V supply', 'Buck converter', 'Boost converter', 'Buck-boost converter', 'Wall adapter'],
   Transistors: ['Relay driver', 'MOSFET switch', 'Common-emitter amplifier', 'JFET amplifier', 'Differential pair', 'Push-pull output stage', 'CMOS inverter'],
@@ -19,7 +19,7 @@ const EXAMPLE_ORDER = {
   'Mega in blocks': ['Chasing lights', 'Crossroads', 'Scoreboard'],
   'Raspberry Pi Pico': ['Pico dimmer', 'Pico rainbow', 'Pico weather station'],
   'Pico in blocks': ['Pico traffic light', 'Pico color knob', 'Pico parking sensor', 'Pico thermometer'],
-  ESP32: ['ESP32 waveforms', 'ESP32 web switch', 'Internet weather clock', 'ESP-NOW remote', 'Bluetooth dimmer'],
+  ESP32: ['ESP32 waveforms', 'ESP32 draws figures', 'ESP32 web switch', 'Internet weather clock', 'ESP-NOW remote', 'Bluetooth dimmer'],
   'ESP32 in blocks': ['Knob to voltage', 'Web page in blocks', 'ESP-NOW doorbell', 'Outdoor thermometer'],
   'FPGA as a schematic': ['Adder from gates', 'Adder from sheets', 'Running light', 'Counting digit', 'Two lights fading', 'Electronic dice'],
   FPGA: ['Binary counter', 'Breathing light', 'Traffic light', 'Stopwatch', 'Parking sensor'],

@@ -485,7 +485,7 @@
     app.recompile();
     const traces = [];
     for (const t of list(r.scope?.traces || (Array.isArray(r.scope) || typeof r.scope === 'string' ? r.scope : []))) { const p = probe(t, nets); if (p) traces.push(p); else bad(`scope: there is no part or drawn net “${String(t).split(/\s+/)[0]}”`); }
-    if (traces.length || r.scope) app.scope.load({ timeDiv: +r.scope?.timeDiv || +r.timeDiv || Math.max(1e-6, simRate(circ.settings) / 5), split: !!r.scope?.split, traces });
+    if (traces.length || r.scope) app.scope.load({ timeDiv: +r.scope?.timeDiv || +r.timeDiv || Math.max(1e-6, simRate(circ.settings) / 5), split: !!r.scope?.split, xy: !!r.scope?.xy, traces });
     for (const c of circ.components) { delete c._pressed; delete c._btn; delete c._latched; }
     if (r.title) app.title = String(r.title).slice(0, 80);
     tolerances(circ, r);

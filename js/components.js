@@ -127,18 +127,33 @@ function diodeI(v, Is, nVt, vz, rs) {
   return i;
 }
 
+/* Where a junction was looked at last, and what came of it: where its voltage is the same to the last bit (the first pass of a step, after a
+   step's answer was taken; a circuit at rest), its exponentials and logarithms need not be worked out again. Only then: "nearly the same" would
+   save more, and make an error (SPICE's bypass). It is forgotten whenever the circuit is put together (Simulator.setNetlist), as each change of a value does.
+   of(c): its fixed numbers { Is, nVt, vz, rs, and cj, vj, m, tt where it has charges }. Gives { v, i, g, q, c }: current, slope, charge, capacitance. */
+function junctionOf(el, v, of) {
+  const M = el.mem || (el.mem = { ...of(el.c), v: NaN, i: 0, g: 0, q: 0, c: 0 });
+  if (M.v === v) return M;
+  junctionAt(v, M.Is, M.nVt, M.vz, M.rs);
+  M.i = JI; M.g = JG;
+  if (M.cj !== undefined) { const q = M.tt * JI, c = M.tt * JG; depletion(v, M.cj, M.vj, M.m); M.q = QQ + q; M.c = QC + c; }
+  M.v = v;
+  return M;
+}
+
 /* Where a breakdown at v volts starts in the exponential above, so that it is really v at the current it is
    given for (a Zener at 5 mA, as its datasheet has it). */
 const breakAt = (v, i, Is, nVt) => (v > 0 ? Math.max(v - nVt * Math.log(i / Is + 1), 0.05) : 0);
 const zenerV = (c) => breakAt(+c.props.vz, 5e-3, 1e-14, VT);
 
-function diodeStamp(el, S, Is, nVt, vz, rs) {
+function diodeStamp(el, S, of) {
   const st = el.st;
   const [a, c] = el.n;
   let v = S.V(a) - S.V(c);
+  const M = el.mem || junctionOf(el, v, of), { Is, nVt, vz, rs } = M;
   if (rs) {
-    junctionAt(v, Is, nVt, vz, rs);
-    const i = JI, g = JG + 1e-12;
+    junctionOf(el, v, of);
+    const i = M.i, g = M.g + 1e-12;
     st.vd = v; st.ip = i; st.gp = g;
     S.G(a, c, g); S.Isrc(a, c, i - g * v);
     return;
@@ -803,26 +818,20 @@ def('diode', {
   init(el) { el.st.vd = 0; chargeInit(el.st, 1); },
   rs: (c) => (Number.isFinite(c.props.rs) ? c.props.rs : DIODE_RS),
   vb: (p) => breakAt(p.bv || 0, 1e-3, p.is, p.n * VT),
-  /** Its charge at v (QQ, QC). */
-  charge(c, v) {
-    const p = c.props, nv = p.n * VT;
-    junctionAt(v, p.is, nv, this.vb(p), this.rs(c));
-    const q = p.tt * JI, cd = p.tt * JG;
-    depletion(v, p.cj, p.vj, p.m); QQ += q; QC += cd;
-  },
+  of(c) { const p = c.props, d = TYPES.diode; return { Is: p.is, nVt: p.n * VT, vz: d.vb(p), rs: d.rs(c), cj: p.cj ?? 0, vj: p.vj, m: p.m, tt: p.tt }; },
   stamp(el, S) {
     const p = el.c.props, st = el.st;
-    diodeStamp(el, S, p.is, p.n * VT, this.vb(p), this.rs(el.c));
+    diodeStamp(el, S, this.of);
     if (S.mode !== 'tran' || !(p.cj > 0 || p.tt > 0)) return;
-    const v = st.vd;
-    this.charge(el.c, v); chargeI(st, S, 0, QQ, QC);
+    const v = st.vd, M = junctionOf(el, v, this.of);
+    chargeI(st, S, 0, M.q, M.c);
     S.G(el.n[0], el.n[1], CG); S.Isrc(el.n[0], el.n[1], CI - CG * v);
   },
-  acStamp(el, c) { this.charge(el.c, el.st.vd); c.G(el.n[0], el.n[1], QC); },
+  acStamp(el, c) { c.G(el.n[0], el.n[1], junctionOf(el, el.st.vd, this.of).c); },
   accept(el, S) {
-    const p = el.c.props, v = S.V(el.n[0]) - S.V(el.n[1]);
-    let i = diodeI(v, p.is, p.n * VT, this.vb(p), this.rs(el.c));
-    if (S.mode === 'tran') { this.charge(el.c, v); i += chargeTake(el.st, S, 0, QQ); }
+    const v = S.V(el.n[0]) - S.V(el.n[1]), M = junctionOf(el, v, this.of);
+    let i = M.rs ? M.i : diodeI(v, M.Is, M.nVt, M.vz, 0);
+    if (S.mode === 'tran') i += chargeTake(el.st, S, 0, M.q);
     put2(el, i);
     const st = el.st, a = Math.abs(i); st.avg = S.mode === 'tran' && Number.isFinite(st.avg) ? st.avg + (a - st.avg) * (1 - Math.exp(-S.dt / DIODE_WARM)) : S.mode === 'tran' ? 0 : a;
   },
@@ -836,8 +845,9 @@ def('zener', {
   label: (c) => fmtSI(c.props.vz, 'V'),
   draw(g) { diodeSymbol(g); g.poly([[0.32, -0.88], [0.6, -0.7], [0.6, 0.7], [0.88, 0.88]], g.fg); },
   init(el) { el.st.vd = 0; },
-  stamp(el, S) { diodeStamp(el, S, 1e-14, VT, zenerV(el.c), DIODE_RS); },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), 1e-14, VT, zenerV(el.c), DIODE_RS); put2(el, i); el.st.p = Math.abs(i * (S.V(el.n[0]) - S.V(el.n[1]))); },
+  of: (c) => ({ Is: 1e-14, nVt: VT, vz: zenerV(c), rs: DIODE_RS }),
+  stamp(el, S) { diodeStamp(el, S, this.of); },
+  accept(el, S) { const i = junctionOf(el, S.V(el.n[0]) - S.V(el.n[1]), this.of).i; put2(el, i); el.st.p = Math.abs(i * (S.V(el.n[0]) - S.V(el.n[1]))); },
   over: (el) => (el.st.p || 0) > ZENER_PMAX,
   ...TWO_TERM,
 });
@@ -877,12 +887,12 @@ def('led', {
     }
   },
   paths: () => [{ pts: [[-2, 0], [-0.6, 0]], k: 0 }, { pts: [[2, 0], [0.6, 0]], k: 1 }],          // (dots on its leads only: they would hide how bright it is)
-  isOf: (c) => ledIs(+c.props.vf),
+  of: (c) => ({ Is: ledIs(+c.props.vf), nVt: 2 * VT, vz: 0, rs: LED_RS }),
   init(el) { el.st.vd = 0; },
-  stamp(el, S) { diodeStamp(el, S, this.isOf(el.c), 2 * VT, 0, LED_RS); },
+  stamp(el, S) { diodeStamp(el, S, this.of); },
   /** After a pass: was the straight line it was taken for right where it ended up (to a microvolt)? (See newton, js/sim.js.) */
-  right(el, S) { const st = el.st, v = S.V(el.n[0]) - S.V(el.n[1]); junctionAt(v, this.isOf(el.c), 2 * VT, 0, LED_RS); return Math.abs(JI + 1e-12 * v - st.ip - 1e-12 * st.vd - st.gp * (v - st.vd)) <= 1e-13 + 1e-6 * st.gp; },
-  accept(el, S) { const i = diodeI(S.V(el.n[0]) - S.V(el.n[1]), this.isOf(el.c), 2 * VT, 0, LED_RS); put2(el, i); },
+  right(el, S) { const st = el.st, v = S.V(el.n[0]) - S.V(el.n[1]); return Math.abs(junctionOf(el, v, this.of).i + 1e-12 * v - st.ip - 1e-12 * st.vd - st.gp * (v - st.vd)) <= 1e-13 + 1e-6 * st.gp; },
+  accept(el, S) { put2(el, junctionOf(el, S.V(el.n[0]) - S.V(el.n[1]), this.of).i); },
   over: (el) => (el.ti?.[0] || 0) > LED_IMAX,
   ...TWO_TERM,
 });
@@ -1161,30 +1171,52 @@ function jfet(pch) {
 def('njf', jfet(false));
 def('pjf', jfet(true));
 
+/* An op-amp's rails (RP, RN): its two values, or with supply pins the voltages on them. What its output gives comes out of V+, what it takes goes
+   into V−, bending from one to the other within OP_AB (both halves of a class AB stage conduct a little); what it needs for itself flows from V+ to V−. */
+let RP = 0, RN = 0;
+let OSAT = 1, OY = 0, OD = 1;          // (of what after() gave last, for follows(): the slope and the place at the rail, the divisor)
+const OP_AB = 5e-5, softplus = (x) => (x > 0 ? x : 0) + Math.log1p(Math.exp(-Math.abs(x)));
+const OP_PINS = [[-3, -1], [-3, 1], [3, 0], [0, -2], [0, 2]];
 def('opamp', {
-  name: 'Op-Amp', cat: 'Semiconductors', key: 'o', prefix: 'U', terms: [[-3, -1], [-3, 1], [3, 0]], box: [-3, -2, 3, 2], labelOff: [0.6, -1.5], nonlinear: true, vsrc: 1,
+  name: 'Op-Amp', cat: 'Semiconductors', key: 'o', prefix: 'U', terms: [[-3, -1], [-3, 1], [3, 0]], box: [-3, -2, 3, 2], labelOff: (c) => (c.props?.supply ? [1.8, -1.5] : [0.6, -1.5]), nonlinear: true, vsrc: 1,
   desc: 'Op-amp with a real one’s limits: its gain falls with frequency, its output moves no faster than its slew rate and stays within its rails.',
-  termNames: ['−', '+', 'out'],
+  termNames: ['−', '+', 'out'], termNameOf: (c, k) => ['−', '+', 'out', 'V+', 'V−'][k], termsOf: (c) => (c.props?.supply ? OP_PINS : TYPES.opamp.terms),
   props: [
     { key: 'gain', label: 'Open-loop gain', def: 1e5, min: 1 },
     { key: 'gbw', label: 'Gain-bandwidth (0: no limit)', unit: 'Hz', def: 1e6, min: 0 },
     { key: 'sr', label: 'Slew rate (0: no limit)', unit: 'V/s', def: 5e5, min: 0 },
-    { key: 'vmax', label: 'Positive rail', unit: 'V', def: 15 },
-    { key: 'vmin', label: 'Negative rail', unit: 'V', def: -15 },
+    { key: 'supply', label: 'Supply pins', type: 'bool', def: false, pins: true },
+    { key: 'vmax', label: 'Positive rail', unit: 'V', def: 15, when: (p) => !p.supply },
+    { key: 'vmin', label: 'Negative rail', unit: 'V', def: -15, when: (p) => !p.supply },
+    { key: 'iq', label: 'Supply current', unit: 'A', def: 1e-3, min: 0, when: (p) => p.supply },
   ],
   label: () => '',
-  draw(g) {
+  draw(g, c) {
     const f = g.fg;
+    if (c?.props?.supply) {
+      g.line(0, -2, 0, -1, g.tc(3)); g.line(0, 1, 0, 2, g.tc(4));
+      plus(g, 0.45, -1.6, 0.2, g.muted); minus(g, 0.45, 1.6, 0.2, g.muted);
+    }
     g.line(-3, -1, -2, -1, g.tc(0)); g.line(-3, 1, -2, 1, g.tc(1)); g.line(2, 0, 3, 0, g.tc(2));
     g.poly([[-2, -2], [-2, 2], [2, 0]], f, true, g.bg);
     minus(g, -1.45, -1, 0.25, f); plus(g, -1.45, 1, 0.25, f);
   },
-  paths: () => [{ pts: [[3, 0], [2, 0]], k: 2 }],
+  paths: (c) => [{ pts: [[3, 0], [2, 0]], k: 2 }, ...(c?.props?.supply ? [{ pts: [[0, -2], [0, -1]], k: 3 }, { pts: [[0, 2], [0, 1]], k: 4 }] : [])],
+  rails(el, S) { const p = el.c.props; if (p.supply) { RP = S.V(el.n[3]); RN = S.V(el.n[4]); } else { RP = p.vmax; RN = p.vmin; } },
   f(c, vd) {
-    const { gain, vmax, vmin } = c.props;
+    const { gain } = c.props, vmax = RP, vmin = RN;
     const mid = (vmax + vmin) / 2, half = Math.max((vmax - vmin) / 2, 1e-3);
     const th = Math.tanh((gain * vd - mid) / half);
     return [mid + half * th, gain * (1 - th * th)];
+  },
+  /* How much of a rail's change the output follows, [by V+, by V−]: of f (moves false), or of what after() gave last. */
+  follows(c, vd, moves) {
+    const wide = RP - RN > 2e-3, mid = (RP + RN) / 2, half = Math.max((RP - RN) / 2, 1e-3);
+    let m, h;
+    if (moves) { const sat = OSAT, y = OY, d = OD, a = Math.abs(y); m = (1 - sat) / d; h = a > 0.98 ? (Math.sign(y) * (0.98 + 0.02 * Math.tanh((a - 0.98) / 0.02)) - sat * y) / d : 0; }
+    else { const u = (c.props.gain * vd - mid) / half, th = Math.tanh(u); m = th * th; h = th === 1 || th === -1 ? th : th - (1 - th * th) * u; }
+    if (!wide) h = 0;
+    return [(m + h) / 2, (m - h) / 2];
   },
   /* Inside, the gain is that of an integrator: the output follows the input difference at a rate of
      2π·GBW volts a second for each volt of it, never faster than the slew rate, and leaks back at the rate
@@ -1193,14 +1225,14 @@ def('opamp', {
      difference vd: [the output, its slope by vd, the rate it moves at]. */
   moves: (c) => c.props.gbw > 0,
   after(c, st, S, vd) {
-    const { gain, gbw, sr, vmax, vmin } = c.props, G = 2 * Math.PI * gbw, wp = G / gain, th = S.trap ? THETA : 1, h = S.dt;
+    const { gain, gbw, sr } = c.props, vmax = RP, vmin = RN, G = 2 * Math.PI * gbw, wp = G / gain, th = S.trap ? THETA : 1, h = S.dt;
     const mid = (vmax + vmin) / 2, half = Math.max((vmax - vmin) / 2, 1e-3), from = st.vo + h * (1 - th) * st.s;
-    let lo = mid - half, hi = mid + half, vo = clamp(st.vo, lo, hi), s = 0, ds = 1, sat = 1, d = 1;
+    let lo = mid - half, hi = mid + half, vo = clamp(st.vo, lo, hi), s = 0, ds = 1, sat = 1, d = 1, y = 0;
     for (let k = 0; k < 40; k++) {
       const u = G * vd - wp * vo;
       if (sr > 0) { const t = Math.tanh(u / sr); s = sr * t; ds = 1 - t * t; } else s = u;
       // within the rails, the last 2% of the way to them ever more slowly
-      const x = from + h * th * s, y = (x - mid) / half, a = Math.abs(y);
+      const x = from + h * th * s; y = (x - mid) / half; const a = Math.abs(y);
       let v = x; sat = 1;
       if (a > 0.98) { const t = Math.tanh((a - 0.98) / 0.02); v = mid + half * Math.sign(y) * (0.98 + 0.02 * t); sat = 1 - t * t; }
       d = 1 + sat * h * th * ds * wp;
@@ -1210,10 +1242,11 @@ def('opamp', {
       vo += e / d;
       if (!(vo > lo && vo < hi)) vo = (lo + hi) / 2;
     }
+    OSAT = sat; OY = y; OD = d;
     return [vo, (sat * h * th * G * ds) / d, sat < 1 ? 0 : s];
   },
   /* (It starts a microvolt off: a real one is never perfectly balanced, and an oscillator needs something to grow from.) */
-  init(el) { el.st.vo = clamp(1e-6, +el.c.props.vmin, Math.max(+el.c.props.vmax, +el.c.props.vmin)); el.st.s = 0; },
+  init(el) { if (el.c.props.supply) { el.st.vo = 1e-6; el.st.s = 0; return; } el.st.vo = clamp(1e-6, +el.c.props.vmin, Math.max(+el.c.props.vmax, +el.c.props.vmin)); el.st.s = 0; },
   /* For the frequency analysis: the same fall, as V_out·(1 + jω/ω_p) = gain·V_d. */
   acStamp(el, c) { const p = el.c.props; if (p.gbw > 0 && el.n[2] > 0) c.M(el.vrow, el.n[2] - 1, p.gain / (2 * Math.PI * p.gbw)); },
   stamp(el, S) {
@@ -1224,11 +1257,12 @@ def('opamp', {
        the answer lies above it, where for less, below; a step that would leave the bracket goes to its
        middle instead (on a scale that is fine near the linear region and coarse far from it). */
     const st = el.st, p = el.c.props;
+    this.rails(el, S);
     let vd = S.V(np) - S.V(nm);
     if (S.iter === 0 || S.mode === 'ac') { st.lo = -Infinity; st.hi = Infinity; st.same = 0; }
     else {
-      const half = Math.max((p.vmax - p.vmin) / 2, 1e-3), G = 2 * Math.PI * p.gbw;
-      const w = moves ? Math.min(half / Math.min(p.gain, S.dt * G), p.sr > 0 ? p.sr / G : Infinity) : half / p.gain, c0 = moves ? st.vo / p.gain : (p.vmax + p.vmin) / 2 / p.gain, used = st.vd ?? 0, tol = 1e-3 * w;
+      const half = Math.max((RP - RN) / 2, 1e-3), G = 2 * Math.PI * p.gbw;
+      const w = moves ? Math.min(half / Math.min(p.gain, S.dt * G), p.sr > 0 ? p.sr / G : Infinity) : half / p.gain, c0 = moves ? st.vo / p.gain : (RP + RN) / 2 / p.gain, used = st.vd ?? 0, tol = 1e-3 * w;
       if (vd > used) st.lo = Math.max(st.lo, used); else if (vd < used) st.hi = Math.min(st.hi, used);
       if (st.hi - st.lo < tol) { st.lo = -Infinity; st.hi = Infinity; }      // (the rest of the circuit moved meanwhile: start over)
       const u = (x) => Math.asinh((x - c0) / w), lo = Number.isFinite(st.lo) ? u(st.lo) : null, hi = Number.isFinite(st.hi) ? u(st.hi) : null;
@@ -1240,30 +1274,57 @@ def('opamp', {
     }
     st.vd = vd;
     let [fv, fp] = moves ? this.after(el.c, st, S, vd) : this.f(el.c, vd);
-    if (S.mode === 'ac' && Math.abs(2 * fv - p.vmax - p.vmin) < 0.98 * (p.vmax - p.vmin)) fp = p.gain;      // (within its rails, the whole of its gain)
+    if (S.mode === 'ac' && Math.abs(2 * fv - RP - RN) < 0.98 * (RP - RN)) fp = p.gain;      // (within its rails, the whole of its gain)
     st.fv = fv; st.fp = fp;
     if (no > 0) { S.M(no - 1, r, 1); S.M(r, no - 1, 1); }
     if (np > 0) S.M(r, np - 1, -fp);
     if (nm > 0) S.M(r, nm - 1, fp);
     S.R(r, fv - fp * vd);
+    if (p.supply) this.feed(el, S, vd, moves);
+  },
+  /** With supply pins: the output follows the rails it is at, and what it gives and takes comes from them. */
+  feed(el, S, vd, moves) {
+    const st = el.st, r = el.vrow, vp = el.n[3], vn = el.n[4], i = S.I(r), [gp, gn] = this.follows(el.c, vd, moves), iq = +el.c.props.iq || 0, th = Math.tanh(RP - RN), g = iq * (1 - th * th) + 1e-12;
+    if (vp > 0) S.M(r, vp - 1, -gp);
+    if (vn > 0) S.M(r, vn - 1, -gn);
+    S.R(r, -gp * RP - gn * RN);
+    const sg = 1 / (1 + Math.exp(-i / OP_AB)), a = OP_AB * softplus(-i / OP_AB), b = -OP_AB * softplus(i / OP_AB);      // (into V+, into V−; together −i)
+    if (vp > 0) { S.M(vp - 1, r, sg - 1); S.R(vp - 1, (sg - 1) * i - a); }
+    if (vn > 0) { S.M(vn - 1, r, -sg); S.R(vn - 1, -sg * i - b); }
+    S.G(vp, vn, g); S.Isrc(vp, vn, iq * th - g * (RP - RN));
+    st.at = [RP, RN, gp, gn, i, a, sg - 1];
   },
   /** After a pass: was the straight line it was taken for right where it ended up? */
   right(el, S) {
     if (!this.moves(el.c)) return false;
-    const st = el.st, v = S.V(el.n[1]) - S.V(el.n[0]), f = this.after(el.c, st, S, v)[0];
+    this.rails(el, S);
+    const st = el.st, v = S.V(el.n[1]) - S.V(el.n[0]), o = this.after(el.c, st, S, v), f = o[0];
+    // (taken as it is, the step needs the same once more: accept. What it starts from only changes there.)
+    const L = el.seen || (el.seen = { v: NaN, dt: 0, trap: false, p: 0, n: 0, s: 0 }); L.v = v; L.dt = S.dt; L.trap = S.trap; L.p = RP; L.n = RN; L.s = o[2];
+    if (el.c.props.supply) {
+      const [p, n, gp, gn, i0, a, da] = st.at, i = S.I(el.vrow), sup = RP - RN, iq = +el.c.props.iq || 0, t0 = Math.tanh(p - n);
+      return Math.abs(f - st.fv - st.fp * (v - st.vd) - gp * (RP - p) - gn * (RN - n)) <= 1e-7 + 1e-6 * Math.abs(f) && Math.abs(OP_AB * softplus(-i / OP_AB) - a - da * (i - i0)) <= 1e-9 + 1e-6 * Math.abs(i)
+        && iq * Math.abs(Math.tanh(sup) - t0 - (1 - t0 * t0) * (sup - p + n)) <= 1e-9;
+    }
     return Math.abs(f - st.fv - st.fp * (v - st.vd)) <= 1e-7 + 1e-6 * Math.abs(f);
   },
   accept(el, S) {
     if (S.mode === 'tran') {
       const st = el.st;
-      if (this.moves(el.c)) st.s = this.after(el.c, st, S, S.V(el.n[1]) - S.V(el.n[0]))[2];
+      if (this.moves(el.c)) {
+        this.rails(el, S); const v = S.V(el.n[1]) - S.V(el.n[0]), L = el.seen;
+        if (L && L.v === v && L.dt === S.dt && L.trap === S.trap && L.p === RP && L.n === RN) st.s = L.s; else st.s = this.after(el.c, st, S, v)[2];
+        if (L) L.v = NaN;
+      }
       st.vo = S.V(el.n[2]);
     }
-    el.ti = [0, 0, S.I(el.vrow)];
+    const i = S.I(el.vrow);
+    if (el.c.props.supply) { const q = (+el.c.props.iq || 0) * Math.tanh(S.V(el.n[3]) - S.V(el.n[4])); el.ti = [0, 0, i, OP_AB * softplus(-i / OP_AB) + q, -OP_AB * softplus(i / OP_AB) - q]; } else el.ti = [0, 0, i];
   },
   measure(el, S) { return { v: S.V(el.n[2]), i: el.ti ? -el.ti[2] : 0 }; },
   readout(el, S) {
-    return [['V_out', fmtSI(S.V(el.n[2]), 'V')], ['V+ − V−', fmtSI(S.V(el.n[1]) - S.V(el.n[0]), 'V')], ['I_out', fmtSI(el.ti ? -el.ti[2] : 0, 'A')]];
+    return [['V_out', fmtSI(S.V(el.n[2]), 'V')], [el.c.props.supply ? 'V_diff' : 'V+ − V−', fmtSI(S.V(el.n[1]) - S.V(el.n[0]), 'V')], ['I_out', fmtSI(el.ti ? -el.ti[2] : 0, 'A')],
+      ...(el.c.props.supply ? [['Supply', fmtSI(S.V(el.n[3]) - S.V(el.n[4]), 'V')], ['Supply current', fmtSI(el.ti?.[3] ?? 0, 'A')]] : [])];
   },
 });
 

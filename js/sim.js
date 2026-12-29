@@ -428,7 +428,7 @@ class SparseLU {
 /* Parts with nothing to remember from a step but their currents. */
 /* Parts that put the same into the matrix at every step, as long as nobody changes them (and then the circuit is put together anew: setNetlist). */
 const SAME = { has: (el) => el.type === 'resistor' || el.type === 'pot' || el.type === 'dualpot' || !!el.def.same?.(el) };
-const LATER = new Set(['rotary', 'resistor', 'pot', 'dualpot', 'dc', 'ac', 'iac', 'isrc', 'rail', 'switch', 'button', 'button_nc', 'spdt', 'zener', 'ammeter']);
+const LATER = new Set(['rotary', 'resistor', 'pot', 'dualpot', 'analogstick', 'dc', 'ac', 'iac', 'isrc', 'rail', 'switch', 'button', 'button_nc', 'spdt', 'zener', 'ammeter']);
 /* Nonlinear parts whose curves bend gently on the scale of a tenth of a millivolt (see newton). */
 const SMOOTH = new Set(['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'rgbled', 'seg7', 'ledmatrix', 'optocoupler']);
 
@@ -441,7 +441,14 @@ const WATCH = {
   cttransformer: [0, 1, 2].map((k) => (el, S) => { const n = el.n, v = [S.V(n[0]) - S.V(n[1]), S.V(n[2]) - S.V(n[3]), S.V(n[3]) - S.V(n[4])]; return el.m.G[k].reduce((s, g, j) => s + g * v[j], el.m.ih[k]); }),
   relay: (el, S) => el.rl.g * (S.V(el.n[0]) - S.V(el.n[1])) + el.rl.ih,
   motor: (el, S) => el.rl.g * (S.V(el.n[0]) - S.V(el.n[1])) + el.rl.ih,
-  opamp: (el, S) => S.V(el.n[2]),
+  // (the last bit of the way to its rails says nothing about its course: watched, it would hold the step at its smallest, where the output rests a little short of the rail)
+  opamp: (el, S) => {
+    const v = S.V(el.n[2]); let q = el.edge;                 // (its values' rails, less that; worked out once for a circuit put together)
+    if (q === undefined) { const c = el.c.props, m = 0.01 * (c.vmax - c.vmin); q = el.edge = c.supply || !(c.gbw > 0) || !(m > 0) ? null : [+c.vmin + m, c.vmax - m]; }
+    if (q) return v < q[0] ? q[0] : v > q[1] ? q[1] : v;
+    if (!el.c.props.supply) return v;
+    const p = S.V(el.n[3]), n = S.V(el.n[4]), m = 0.01 * (p - n); return m > 0 ? clamp(v, n + m, p - m) : v;
+  },
   npn: (el, S) => S.V(el.n[0]) - S.V(el.n[1]), pnp: (el, S) => S.V(el.n[0]) - S.V(el.n[1]),
   nmos: (el, S) => S.V(el.n[0]) - S.V(el.n[1]), pmos: (el, S) => S.V(el.n[0]) - S.V(el.n[1]),
   njf: (el, S) => S.V(el.n[0]) - S.V(el.n[1]), pjf: (el, S) => S.V(el.n[0]) - S.V(el.n[1]),
@@ -511,7 +518,7 @@ class Simulator {
     let nonlinear = false, kept = 0;
     for (const el of net.elements) {
       live.add(el.id);
-      el.vrow = rows;
+      el.vrow = rows; el.mem = null; el.edge = undefined; el.seen = null;                          // (what a junction remembers of its last look: js/components.js)
       const k = typeof el.def.vsrc === 'function' ? el.def.vsrc(el.c) : (el.def.vsrc || 0);
       rows += k;
       if (el.def.nonlinear) nonlinear = true;

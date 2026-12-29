@@ -1255,11 +1255,45 @@ def('ohmmeter', {
   readout(el, S) { const r = ohmsOf(el, S); return [['Resistance', Number.isFinite(r) ? fmtSI(r, 'Ω') : 'OL (open)'], ['Test current', fmtSI(el.ti ? -el.ti[0] : 0, 'A')]]; },
 });
 
+/* An analog joystick, as the modules for microcontrollers: a potentiometer for each way between VCC and GND, their wipers on X and Y, and a switch
+   to ground under the knob (here a button of its own, so that it can be pressed while the knob is held: with another finger). */
+const STICK_BTN = [-1.95, 1.95];
+def('analogstick', {
+  name: 'Analog Joystick', cat: 'Basics', prefix: 'JS', terms: [[0, -4], [4, -2], [4, 0], [4, 2], [0, 4]], termNames: ['VCC', 'X', 'Y', 'SW', 'GND'], box: [-2.6, -4, 4, 4], labelOff: [-2.7, -3], interactive: true,
+  desc: 'Drag its knob: X and Y go from the voltage on GND to the one on VCC (halfway when let go). Hold its small button and SW is joined to GND, as when the knob of a real one is pressed: it needs a pull-up resistor.',
+  props: [{ key: 'r', label: 'Resistance', unit: 'Ω', def: 10000, min: 1 }, ...Stick.props],
+  label: () => '',
+  same: () => true,
+  onButton: (p) => Math.hypot(p[0] - STICK_BTN[0], p[1] - STICK_BTN[1]) < 0.55,
+  draw(g, c) {
+    const f = g.fg, T = this.terms;
+    g.line(0, -2.5, 0, -4, g.tc(0)); g.line(0, 2.5, 0, 4, g.tc(4));
+    for (const k of [1, 2, 3]) g.line(2.5, T[k][1], 4, T[k][1], g.tc(k));
+    Stick.draw(g, c);
+    g.circle(...STICK_BTN, 0.34, f, c._press ? g.on : g.bg);
+    for (const k of [1, 2, 3]) g.text(this.termNames[k], 2.3, T[k][1], { size: 0.45, align: 'right', color: g.muted, rotate: true });
+  },
+  paths: () => [{ pts: [[0, -4], [0, -2.5]], k: 0 }, ...[1, 2, 3].map((k) => ({ pts: [[4, 2 * k - 4], [2.5, 2 * k - 4]], k })), { pts: [[0, 4], [0, 2.5]], k: 4 }],
+  grabs: Stick.grabs,
+  interact(c, phase, pos, o = {}) {
+    const id = o.id ?? 0;
+    if (phase === 'down' && pos && this.onButton(pos)) { c._press = { id }; return true; }
+    if (c._press && c._press.id === id) { if (phase !== 'up') return false; c._press = null; return true; }
+    return Stick.interact(c, phase, pos);
+  },
+  /** What is between the pins: [from, to, conductance]. */
+  parts(el) { const r = +el.c.props.r, on = (a, b, u) => [a, b, 1 / Math.max(r * u, 1e-3)]; return [...Stick.at(el.c).flatMap((u, k) => [on(0, k + 1, 1 - u), on(k + 1, 4, u)]), ...(el.c._press ? [[3, 4, GON]] : [])]; },
+  stamp(el, S) { for (const [a, b, g] of this.parts(el)) S.G(el.n[a], el.n[b], g); },
+  accept(el, S) { const t = el.ti = [0, 0, 0, 0, 0]; for (const [a, b, g] of this.parts(el)) { const i = (S.V(el.n[a]) - S.V(el.n[b])) * g; t[a] += i; t[b] -= i; } },
+  scopes: ['v'], measure: (el, S) => ({ v: S.V(el.n[1]) - S.V(el.n[4]), i: el.ti ? el.ti[0] : 0 }),
+  readout: (el, S) => [['X', fmtSI(S.V(el.n[1]) - S.V(el.n[4]), 'V')], ['Y', fmtSI(S.V(el.n[2]) - S.V(el.n[4]), 'V')], ['Button', el.c._press ? 'pressed' : 'released']],
+});
+
 /* The order parts are listed in (the dock, the part search, the parts browser): by category, and
    within one from the simplest and commonest on. TYPES itself is put in this order. */
 const PART_ORDER = {
   // what a circuit is made of
-  Basics: ['ground', 'resistor', 'pot', 'dualpot', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp', 'insulator'],
+  Basics: ['ground', 'resistor', 'pot', 'dualpot', 'analogstick', 'capacitor', 'inductor', 'transformer', 'cttransformer', 'lamp', 'insulator'],
   Sources: ['dc', 'rail', 'ac', 'isrc', 'iac', 'vcvs', 'vccs', 'ccvs', 'cccs', 'solar', 'soundfile'],
   Switches: ['switch', 'button', 'button_nc', 'spdt', 'rotary', 'relay'],
   Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'reg78', 'reg79', 'optocoupler', 'vactrol'],

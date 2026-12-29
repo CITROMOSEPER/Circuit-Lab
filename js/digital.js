@@ -1012,8 +1012,37 @@ ddef('ram', {
 });
 
 /* ------------------------------------------------------------------ */
-/* Inputs: a slider, a joystick                                        */
+/* Inputs: a slider, joysticks                                         */
 /* ------------------------------------------------------------------ */
+
+/* A joystick's knob, the same for the digital and the analog one. It moves in a circle; with circle correction, the circle is stretched onto the
+   square, so at 45° and all the way out both reach their ends together. */
+const Stick = {
+  props: [{ key: 'spring', label: 'Springs back', type: 'bool', def: true }, { key: 'square', label: 'Circle correction', type: 'bool', def: false }, { key: 'x', label: 'X', def: 0.5, hidden: true }, { key: 'y', label: 'Y', def: 0.5, hidden: true }],
+  /** Where it is: [x, y], 0 to 1 each. */
+  at(c) {
+    let u = clamp(+c.props.x, 0, 1) - 0.5, v = clamp(+c.props.y, 0, 1) - 0.5;
+    if (c.props.square) { const r = Math.hypot(u, v), k = Math.max(Math.abs(u), Math.abs(v)); if (k > 1e-9) { u *= r / k; v *= r / k; } }
+    return [clamp(u + 0.5, 0, 1), clamp(v + 0.5, 0, 1)];
+  },
+  draw(g, c) {
+    const f = g.fg, x = (clamp(+c.props.x, 0, 1) - 0.5) * 3.2, y = -(clamp(+c.props.y, 0, 1) - 0.5) * 3.2;
+    g.roundRect(-2.5, -2.5, 5, 5, 0.6, f, g.bg);
+    g.circle(0, 0, 1.9, g.muted);
+    g.line(0, 0, x, y, f, 2);
+    g.circle(x, y, 0.55, f, g.on);
+  },
+  grabs: (c, p) => Math.abs(p[0]) < 2.3 && Math.abs(p[1]) < 2.3,
+  interact(c, phase, pos) {
+    if (phase === 'up') { if (c.props.spring !== false) { c.props.x = 0.5; c.props.y = 0.5; } return true; }
+    if ((phase !== 'down' && phase !== 'drag') || !pos) return false;
+    let dx = pos[0] / 3.2, dy = -pos[1] / 3.2;
+    const r = Math.hypot(dx, dy);
+    if (r > 0.5) { dx *= 0.5 / r; dy *= 0.5 / r; }
+    c.props.x = +(0.5 + dx).toFixed(4); c.props.y = +(0.5 + dy).toFixed(4);
+    return true;
+  },
+};
 
 ddef('slider', {
   name: 'Slider', cat: 'Logic', prefix: 'SL', labelOff: [0, -1.4], interactive: true,
@@ -1045,37 +1074,18 @@ ddef('slider', {
 ddef('joystick', {
   name: 'Joystick', cat: 'Logic', prefix: 'JS', labelOff: [0, -3], interactive: true,
   desc: 'Drag its knob: puts out X and Y, from 0 to all ones (the middle when let go).',
-  props: [BITS(4), { key: 'spring', label: 'Springs back', type: 'bool', def: true }, { key: 'square', label: 'Circle correction', type: 'bool', def: false }, { key: 'x', label: 'X', def: 0.5, hidden: true }, { key: 'y', label: 'Y', def: 0.5, hidden: true }],
+  props: [BITS(4), ...Stick.props],
   label: (c) => TYPES.joystick.values(c).join(', '),
-  /* Its outputs. The knob moves in a circle; with circle correction, the circle is stretched onto the
-     square, so at 45° and all the way out both reach their ends together. */
-  values(c) {
-    const m = wmask(pv(c, 'bits', 4, 1, 32));
-    let u = clamp(+c.props.x, 0, 1) - 0.5, v = clamp(+c.props.y, 0, 1) - 0.5;
-    if (c.props.square) { const r = Math.hypot(u, v), k = Math.max(Math.abs(u), Math.abs(v)); if (k > 1e-9) { u *= r / k; v *= r / k; } }
-    return [Math.round(clamp(u + 0.5, 0, 1) * m), Math.round(clamp(v + 0.5, 0, 1) * m)];
-  },
+  values(c) { const m = wmask(pv(c, 'bits', 4, 1, 32)); return Stick.at(c).map((u) => Math.round(u * m)); },
   lkey: (c) => pv(c, 'bits', 4, 1, 32),
   layout(c) { const w = pv(c, 'bits', 4, 1, 32); return { pins: [{ x: 4, y: -1, w, o: true, name: 'X' }, { x: 4, y: 1, w, o: true, name: 'Y' }], box: [-2.6, -2.6, 4, 2.6] }; },
   draw(g, c) {
-    const f = g.fg, w = pv(c, 'bits', 4, 1, 32), x = (clamp(+c.props.x, 0, 1) - 0.5) * 3.2, y = -(clamp(+c.props.y, 0, 1) - 0.5) * 3.2;
+    const w = pv(c, 'bits', 4, 1, 32);
     lead(g, 2.5, -1, 4, -1, 0, w); lead(g, 2.5, 1, 4, 1, 1, w);
-    g.roundRect(-2.5, -2.5, 5, 5, 0.6, f, g.bg);
-    g.circle(0, 0, 1.9, g.muted);
-    g.line(0, 0, x, y, f, 2);
-    g.circle(x, y, 0.55, f, g.on);
+    Stick.draw(g, c);
     g.text('X', 2.2, -1, { size: 0.45, align: 'right', color: g.muted, rotate: true });
     g.text('Y', 2.2, 1, { size: 0.45, align: 'right', color: g.muted, rotate: true });
   },
-  grabs: (c, p) => Math.abs(p[0]) < 2.3 && Math.abs(p[1]) < 2.3,
-  interact(c, phase, pos) {
-    if (phase === 'up') { if (c.props.spring !== false) { c.props.x = 0.5; c.props.y = 0.5; } return true; }
-    if ((phase !== 'down' && phase !== 'drag') || !pos) return false;
-    let dx = pos[0] / 3.2, dy = -pos[1] / 3.2;
-    const r = Math.hypot(dx, dy);
-    if (r > 0.5) { dx *= 0.5 / r; dy *= 0.5 / r; }
-    c.props.x = +(0.5 + dx).toFixed(4); c.props.y = +(0.5 + dy).toFixed(4);
-    return true;
-  },
+  grabs: Stick.grabs, interact: Stick.interact,
   eval(el, D) { const [x, y] = TYPES.joystick.values(el.c); D.out(0, x); D.out(1, y); },
 });

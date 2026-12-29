@@ -68,7 +68,7 @@ If it says that a program hasn't been compiled (the compiler couldn't be reached
 - **`customParts`**: `["lm35.crctlbpart"]`, then used by the name in the file. Making one: the circuit-lab-part skill;
   `make.py --part lm35.crctlbpart` tries it out by itself (what can't be read, its tests, a picture).
 - **`scope`**: what the oscilloscope shows: parts (`"C1"`, `"R2 i"` for its current) or nets; or `{ "traces": […], "timeDiv": 0.001,
-  "split": true }`. A net can only be shown if it is drawn with a wire.
+  "split": true }`; with `"xy": true` the first trace goes across and the others up (X–Y). A net can only be shown if it is drawn with a wire.
 - **`settings`**: `dt` the time step (default 10 µs, 100 µs with a board: take a hundredth of the fastest period, the app makes it
   smaller where it is needed), `rate` how many seconds of the circuit pass in one real second (1 with a board; slow down fast circuits
   so that they can be watched: 0.001 for 1 kHz waves); `vhigh` the logic level (5 V).

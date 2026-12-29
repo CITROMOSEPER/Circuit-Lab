@@ -219,6 +219,25 @@ body.no-inspector #inspector { opacity: 0; transform: translateX(var(--hx, -12px
 }
 .part:hover { background: var(--fill-strong); }
 #dock #parts { cursor: default; }
+/* The categories in it (js/topics.js): a title before each, which folds it away, or only them, each a way in. */
+.pgroup { display: contents; }
+.pgroup[hidden] { display: none; }
+.pcat { flex: none; height: 40px; padding: 0 12px 0 8px; display: flex; align-items: center; gap: 6px; border-radius: calc(11px * var(--sq)); corner-shape: squircle; font-size: 0.75rem; font-weight: 600; white-space: nowrap; transition: transform 120ms ease-out, background-color 150ms ease; }
+.pcat:hover, .pcat:active { background: var(--fill-strong); }
+.pcat:active { transform: scale(0.95); }
+.pcat:focus-visible { outline-offset: -2px; }
+.pcat canvas { width: 34px; height: 24px; display: block; pointer-events: none; }
+.pcat svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pcat.title { padding: 0 10px 0 5px; gap: 3px; color: var(--ink-2); }
+.pcat.title svg, .ex-title svg { transition: transform 200ms var(--ease-out); }
+.pcat.title[aria-expanded="true"] svg, .ex-title[aria-expanded="true"] svg { transform: rotate(90deg); }
+.pcat.back { color: var(--accent); padding: 0 12px 0 6px; margin-right: 4px; gap: 2px; }
+.pcat.back svg { width: 18px; height: 18px; }
+@keyframes came { from { opacity: 0; transform: translateX(14px); } }
+@keyframes went { from { opacity: 0; transform: translateX(-14px); } }
+.came > * { animation: came 200ms var(--ease-out); }
+.went > * { animation: went 200ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .came > *, .went > * { animation: none; } }
 /* Upright, at the left or right edge: the tools above, the parts scrolling below them. */
 #dock.vert { overflow: hidden; }
 #dock.vert .dock-tools { flex-direction: column; }
@@ -226,6 +245,9 @@ body.no-inspector #inspector { opacity: 0; transform: translateX(var(--hx, -12px
 #dock.vert #parts { flex-direction: column; overflow-x: hidden; overflow-y: auto; touch-action: pan-y; min-height: 0; overscroll-behavior: contain; }
 #dock.vert #parts .psep { width: 22px; height: 1px; margin: 5px 0; }
 #dock.vert .part { touch-action: pan-y; }
+#dock.vert .pcat { width: 64px; height: auto; min-height: 40px; padding: 4px 2px; flex-direction: column; justify-content: center; gap: 1px; font-size: 0.5625rem; line-height: 1.15; }
+#dock.vert .pcat span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; hyphens: auto; text-align: center; }
+#dock.vert .pcat.back { margin: 0 0 2px; }
 /* Lying flat on a narrow screen: the parts across the whole width, the tools under them. */
 #dock.two-rows { flex-wrap: wrap; row-gap: 4px; padding: 5px; width: calc(100vw - var(--pad) - var(--padr)); }
 #dock.two-rows #parts { order: -1; flex: 1 0 100%; }
@@ -309,6 +331,8 @@ body.scope-open #scope { transform: none; opacity: 1; pointer-events: auto; }
 .chips.count .hz { display: inline-block; }
 .chip button { width: 20px; height: 20px; border-radius: 50%; corner-shape: round; display: grid; place-items: center; color: var(--ink-2); }
 .chip button:hover { background: var(--fill-strong); }
+.chip button.axis { width: 22px; font-size: 0.6875rem; font-weight: 700; background: var(--fill-strong); }
+.chip button.axis[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .chip button svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 #scope-tdiv { width: auto; height: 32px; font-size: 0.75rem; flex: none; }
 /* narrow: no title, and the traces' names in a row of their own */
@@ -333,6 +357,14 @@ body.scope-open #scope { transform: none; opacity: 1; pointer-events: auto; }
 #ex-grid h3:first-child, #g-grid .g-cat:first-child, #search-results .g-cat:first-child { margin-top: 0 !important; padding-top: 0; border-top: 0; }
 #search-results .g-cat { margin: 16px 8px 8px !important; padding-top: 16px; }
 #search-results .g-cat:first-child { margin-top: 4px !important; padding-top: 0; }
+#ex-grid.cats { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.ex-title { display: flex; align-items: center; gap: 6px; width: 100%; font: inherit; letter-spacing: inherit; color: inherit; text-align: start; }
+.ex-title svg { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--ink-2); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+[dir="rtl"] .ex-title[aria-expanded="false"] svg, [dir="rtl"] .ex-back svg { transform: scaleX(-1); }
+.ex-folder .g-icon { box-shadow: 0 0 0 0.5px var(--hairline), 0 -5px 0 -2px var(--fill-strong), 0 -9px 0 -5px var(--fill); }
+.ex-folder .g-name { font-weight: 600; }
+.ex-back .g-icon { display: grid; place-items: center; background: var(--fill); }
+.ex-back svg { width: 34px; height: 34px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #ex-grid .g-name { cursor: default; }
 #ex-grid .g-name:hover { background: none; }
 .g-desc { margin-top: -4px; font-size: 0.6875rem; line-height: 1.3; color: var(--ink-2); text-align: center; max-width: 100%; }
@@ -372,6 +404,7 @@ body.scope-open #scope { transform: none; opacity: 1; pointer-events: auto; }
 }
 /* SPICE models */
 #sp-text { display: block; margin-top: 12px; overflow: auto; scrollbar-width: none; }
+@media (min-width: 700px) { #ex-grid.cats { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); } }
 @media (max-width: 480px) { .seg[data-seg="format"] { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); } }
 #sp-file { margin: 10px 0 0; }
 #sp-find { margin-top: 10px; }

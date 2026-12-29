@@ -170,6 +170,8 @@ const Import = (() => {
           let k = w.findIndex((x, i) => i && (x.includes('=') || /^params:$/i.test(x))); if (k < 0) k = w.length;
           const name = w[k - 1], n = w.slice(1, k - 1).map((q) => node(q, scope)), sub = subs.get(name.toLowerCase()), set = setsOf(w.slice(k), scope);
           let m = name.match(/^OPAMP_([\w]+)$/);
+          const q = sub && name.match(/^OPAMPS_([\w]+)$/);        // (ours, with its supply pins)
+          if (q) { const [gain, gbw, sr, iq] = q[1].split('_').map((x) => +x.replace(/m(?=\d)/g, '-').replace(/p/g, '.').replace(/e(?=\d)/, 'e+')); put('opamp', ref, n, [0, 1, 2, 3, 4], { gain, gbw, sr, supply: true, iq }, at); return; }
           if (m && sub) { const [gain, gbw, sr, vmax, vmin] = m[1].split('_').map((x) => +x.replace(/m(?=\d)/g, '-').replace(/p/g, '.').replace(/e(?=\d)/, 'e+')); put('opamp', ref, n, [0, 1, 2], { gain, gbw, sr, vmax, vmin }, at); return; }
           m = name.match(/^(AND|NAND|OR|NOR|XOR|XNOR|NOT|BUF)(\d?)$/);
           if (m && n.length >= 2 && (!sub || /tanh/.test(sub.body.join()))) { const c = n.length - 1; put(m[1].toLowerCase(), ref, n, range(c + 1, (i) => i), c > 1 ? { inputs: c } : {}, at); return; }

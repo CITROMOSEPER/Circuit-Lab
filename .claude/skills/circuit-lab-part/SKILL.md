@@ -159,7 +159,8 @@ current ones):
     nmos        3 terminals (G, D, S); values: vt [V], k [A/V²], lambda [1/V], cgs [F], cgd [F], cds [F]
     pmos        3 terminals (G, D, S); the same values (vt positive)
     njf pjf     3 terminals (G, D, S); values: idss [A], vp [V] (positive), lambda [1/V], cgs [F], cgd [F]
-    opamp       3 terminals (−, +, out); values: gain, gbw [Hz], sr [V/s], vmax [V], vmin [V]
+    opamp       3 terminals (−, +, out); values: gain, gbw [Hz], sr [V/s], vmax [V], vmin [V]; with supply=1 it has 5
+                terminals (−, +, out, V+, V−), its rails are what is on V+ and V−, and iq [A] is what it takes for itself
                 (gbw 1 MHz and sr 0.5 V/µs unless set: give the datasheet's; 0 means no limit)
     motor       2 terminals; values: r [Ω], l [H], k [V·s/rad], j [kg·m²], b [N·m·s], load [N·m]
     rgbled      4 terminals (COM, R, G, B); values: vfr [V], vfg [V], vfb [V]

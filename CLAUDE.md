@@ -130,6 +130,17 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
   station’s mistakes go through `fault`, parts that fall through `lose`: none may vanish otherwise. After a change, run “The whole MPS line” for a few minutes: every part has to be in the order it was dispensed, and nothing at fault.
 - Examples are listed in the order of `EXAMPLE_ORDER` (`js/labexamples.js`), as the parts are: a new one gets its place there.
 
+## The solver, and what it may leave out
+
+- Speed must not cost accuracy: what is reused is reused only where it is the same to the last bit. `junctionOf` (diodes, LEDs, `js/components.js`) keeps the last look in `el.mem`, which `setNetlist` forgets; the same for transistors made amplifiers 4 to 8 % slower. SPICE's
+  bypass (reuse when “nearly the same”) is not wanted. After a change, run all the examples on the last release's engine and on this one: every voltage has to be the same bits.
+- `SparseLU` keeps 6 elimination orders. No example needs more than 4, so more of them bring nothing (measured).
+- An op-amp's rails are `RP` and `RN`, set by `rails()` before `f` or `after` is called: its values, or with `supply` what is on its pins V+ and V−. Then its output's current comes from those pins (`feed`): its currents have to add up to
+  zero, and with supply pins on ideal rails it has to do what one without does.
+- The adaptive step doesn't watch an op-amp's output over the last 1 % before a rail (`WATCH.opamp` in `js/sim.js`): watched there, one resting on a 0 V rail held the step at its smallest and stayed 69 mV off.
+- The digital and the analog joystick share their knob (`Stick` in `js/digital.js`).
+- X–Y on the oscilloscope at the bottom keeps points of its own (`keepXY`): each is one moment, while a trace's `data` are the lowest and highest of a while.
+
 ## Values and pins that came later
 
 - A value added to a part that existed says in `old` what a part saved before it has (`savedProps`, `upgradeComp`): old files keep their pins and what they do. `rev` is such a one: the Mega's double row, and the machines, whose pins lie where
@@ -183,4 +194,4 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
 ## What is shown
 
 - `TOPICS` in `js/topics.js` says which categories of parts and groups of examples belong together, to be hidden in the settings. A new category or group gets its topic there. Hidden parts are only left out of the dock, Find a part and
-  the examples: circuits with them open and run, and the parts browser, the part editor, Nova and the skill know them all.
+  the examples (how these are arranged, `ARRANGED` there, is a setting for each): circuits with them open and run, and the parts browser, the part editor, Nova and the skill know them all.

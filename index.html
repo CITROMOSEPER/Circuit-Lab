@@ -302,6 +302,7 @@
     <div class="flex"></div>
     <button class="dd" id="scope-tdiv" title="Time per division" aria-haspopup="listbox"></button>
     <button class="ibtn sm" id="scope-count" title="Frequency counter — the frequency of each trace, beside its name" aria-label="Frequency counter" aria-pressed="false"></button>
+    <button class="ibtn sm" id="scope-xy" title="X–Y — the traces against each other instead of against time" aria-label="X–Y" aria-pressed="false"></button>
     <button class="ibtn sm" id="scope-spec" title="Spectrum — how much of each frequency is in the traces" aria-label="Spectrum" aria-pressed="false"></button>
     <button class="ibtn sm" id="scope-split" title="Separate channels — each trace in a band of its own" aria-pressed="false"></button>
     <button class="ibtn sm" id="scope-freeze" title="Freeze display"></button>
@@ -462,6 +463,22 @@
 
     <h3 id="topics-title">Shown categories</h3>
     <div class="group" id="set-topics"></div>
+    <div class="group">
+      <div class="row col">
+        <span id="lbl-dock-as">Parts in the dock</span>
+        <div class="seg" data-seg="dockAs" role="radiogroup" aria-labelledby="lbl-dock-as">
+          <button data-value="all">In one line</button><button data-value="titles">With titles</button><button data-value="folders">By category</button>
+        </div>
+        <p class="note" data-about="dockAs"></p>
+      </div>
+      <div class="row col">
+        <span id="lbl-ex-as">Examples</span>
+        <div class="seg" data-seg="examplesAs" role="radiogroup" aria-labelledby="lbl-ex-as">
+          <button data-value="all">In one list</button><button data-value="titles">Collapsible</button><button data-value="folders">By category</button>
+        </div>
+        <p class="note" data-about="examplesAs"></p>
+      </div>
+    </div>
 
     <h3>Sync</h3>
     <div class="group" id="sync-group">
@@ -524,7 +541,7 @@
     <!-- Credits and version. VERSION RULE (see CLAUDE.md): YYYY.MM.DD.NN, NN = that day's release count. -->
     <footer class="credits">
       <p>Nemes Dániel © 2026-now</p>
-      <p id="app-version">version: 2026.12.29.07.</p>
+      <p id="app-version">version: 2026.12.29.08.</p>
       <p class="credit-links"><a href="https://citromoseper.github.io/Circuit-Lab-site/" target="_blank" rel="noopener">Website</a> · <a href="https://citromoseper.github.io/Circuit-Lab-site/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/CITROMOSEPER/Circuit-Lab" target="_blank" rel="noopener">GitHub</a> · <a href="#" id="invite-link">Invite others</a> · <a href="#" id="apps-link">Other apps</a></p>
     </footer>
   </div>

@@ -49,11 +49,11 @@ function pinOptional(c, k) {
   if (d.power3) return /N$/.test(n);
   if (['Instruments', 'Annotation'].includes(d.cat) && !['voltmeter', 'ammeter'].includes(c.type)) return true;
   if (d.digital) return (d.outPins?.(c) || []).includes(k) || !/^(buf|not|n?and|n?or|xn?or|tri|[sjdt]+[rk]*ff|srlatch|logicout)/.test(c.type);
-  return { relay: ['NC', 'NO'], spdt: ['A', 'B'], pot: ['1', '2'], dualpot: ['A1', 'A2', 'B1', 'B2'], cttransformer: ['CT'], timer555: ['CTRL', 'RESET', 'DIS'], optocoupler: [], }[c.type]?.includes(n) || ['seg7', 'ledmatrix', 'rgbled'].includes(c.type) || (c.type === 'relay' && /^(NC|NO|COM)/.test(n) && k > 4);
+  return { relay: ['NC', 'NO'], spdt: ['A', 'B'], pot: ['1', '2'], dualpot: ['A1', 'A2', 'B1', 'B2'], analogstick: ['X', 'Y', 'SW'], cttransformer: ['CT'], timer555: ['CTRL', 'RESET', 'DIS'], optocoupler: [], }[c.type]?.includes(n) || ['seg7', 'ledmatrix', 'rgbled'].includes(c.type) || (c.type === 'relay' && /^(NC|NO|COM)/.test(n) && k > 4);
 }
 
 const TYPE_WORDS = {
-  r: 'resistor', res: 'resistor', c: 'capacitor', cap: 'capacitor', l: 'inductor', ind: 'inductor', coil: 'inductor', d: 'diode', potentiometer: 'pot', trimmer: 'pot', dualpotentiometer: 'dualpot', stereopotentiometer: 'dualpot', stereopot: 'dualpot', bulb: 'lamp', lightbulb: 'lamp', light: 'lamp',
+  r: 'resistor', res: 'resistor', c: 'capacitor', cap: 'capacitor', l: 'inductor', ind: 'inductor', coil: 'inductor', d: 'diode', potentiometer: 'pot', trimmer: 'pot', dualpotentiometer: 'dualpot', stereopotentiometer: 'dualpot', stereopot: 'dualpot', analogjoystick: 'analogstick', thumbstick: 'analogstick', bulb: 'lamp', lightbulb: 'lamp', light: 'lamp',
   v: 'dc', vsource: 'dc', voltagesource: 'dc', battery: 'dc', vdc: 'dc', dcsource: 'dc', dcvoltagesource: 'dc', cell: 'dc', powersupply: 'dc', supply: 'dc', vcc: 'rail', vdd: 'rail', power: 'rail', voltagerail: 'rail',
   vac: 'ac', acsource: 'ac', acvoltage: 'ac', acvoltagesource: 'ac', signal: 'ac', signalsource: 'ac', signalgenerator: 'ac', generator: 'ac', sine: 'ac', sinesource: 'ac', functiongenerator: 'ac', squarewave: 'ac', vpulse: 'ac', vsin: 'ac',
   i: 'isrc', idc: 'isrc', currentsource: 'isrc', isource: 'isrc', iacsource: 'iac', accurrent: 'iac', accurrentsource: 'iac', isin: 'iac',

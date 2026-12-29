@@ -165,6 +165,7 @@ const Spice = (() => {
 
     const put = {
       resistor: (n, p, id) => card('R', id, n, n6(p.r)),
+      analogstick: (n, p, id, c) => TYPES.analogstick.parts({ c }).forEach(([a, b, g], k) => card('R', `${id}_${k + 1}`, [n[a], n[b]], n6(1 / g))),
       pot: (n, p, id) => { const f = potPart(p); card('R', id + '_a', [n[0], n[2]], n6(Math.max(p.r * f, 1e-3))); card('R', id + '_b', [n[2], n[1]], n6(Math.max(p.r * (1 - f), 1e-3))); },
       dualpot: (n, p, id) => [0, 3].forEach((k) => put.pot(n.slice(k, k + 3), p, id + (k ? '_B' : '_A'))),
       ldr: (n, p, id, c) => card('R', id, n, n6(TYPES.ldr.ohms(c))), ntc: (n, p, id, c) => card('R', id, n, n6(TYPES.ntc.ohms(c))),
@@ -199,6 +200,14 @@ const Spice = (() => {
       nmos: (n, p, id, c) => { card('M', id, [n[1], n[0], n[2], n[2]], `${model(c.type, p, 'M' + id)} W=100u L=100u`, false); ties.push([N(n[1]), N(n[2])]); },
       njf: (n, p, id, c) => card('J', id, [n[1], n[0], n[2]], model(c.type, p, 'J' + id)),
       opamp: (n, p, id) => {
+        if (p.supply) {                                       // (its rails are its pins, and what its output gives and takes comes from them)
+          const key = 'OPAMPS_' + clean([p.gain, p.gbw, p.sr, p.iq].map(n6).join('_').replace(/-/g, 'm').replace(/\./g, 'p').replace(/\+/g, '')), G = 2 * Math.PI * p.gbw, lim = (x) => `max(V(vn),min(V(vp),${x}))`;
+          sub(key, 'inn inp out vp vn', [...(p.gbw > 0 ? [
+            `B1 0 x I=1n*${p.sr > 0 ? `${n6(p.sr)}*tanh(${n6(G / p.sr)}*V(inp,inn))` : `${n6(G)}*V(inp,inn)`}`, 'C1 x 0 1n IC=1u', `R1 x 0 ${n6(p.gain / (G * 1e-9))}`,
+            'D1 x hi RAIL', 'D2 lo x RAIL', 'B5 hi 0 V=V(vp)', 'B6 lo 0 V=V(vn)', '.model RAIL D(IS=1e-14 N=0.05)', `B2 out 0 V=${lim('V(x)')}`,
+          ] : [`B2 out 0 V=${lim(`${n6(p.gain)}*V(inp,inn)`)}`]), `B3 vp 0 I=max(0,-I(B2))+${n6(p.iq)}*tanh(V(vp,vn))`, `B4 vn 0 I=min(0,-I(B2))-${n6(p.iq)}*tanh(V(vp,vn))`]);
+          card('X', id, n, key, false); ties.push([N(n[2]), '0']); return;
+        }
         const key = 'OPAMP_' + clean([p.gain, p.gbw, p.sr, p.vmax, p.vmin].map(n6).join('_').replace(/-/g, 'm').replace(/\./g, 'p').replace(/\+/g, ''));
         const G = 2 * Math.PI * p.gbw, lim = (x) => `max(${n6(p.vmin)},min(${n6(p.vmax)},${x}))`;
         sub(key, 'inn inp out', p.gbw > 0 ? [

@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS = {
   analysis: null,
   lang: '',                             // the interface's language ('' : as the device prefers; js/lang.js)                       // the play button's analysis and its settings (js/analysis.js)                       // ms holding still while drawing a wire puts a corner down (0: never)
   orient: 'landscape', offPage: false, zoomLock: false, hLock: false,
+  dockAs: 'titles', dockShut: [], examplesAs: 'titles', examplesShut: [],      // how the dock's parts and the examples are arranged (js/topics.js), and which titles are folded
   dockEdge: 'bottom', simEdge: 'top', inspEdge: 'left',      // where the dock, the simulation bar and the parameters are docked
   nick: '', turnUrl: '', turnUser: '', turnPass: '',
   export: { format: 'png', area: 'circuit', style: 'live', scale: '2', bg: 'board', grid: false, pictures: true, embed: true },
@@ -1796,32 +1797,6 @@ class App {
     });
     requestAnimationFrame(() => this.drawPaletteIcons());
   }
-  /* The parts in the dock, by category (text, net labels and sheets have their own buttons at the
-     left); then your own parts; at the very end, More… opens the parts browser. */
-  fillParts() {
-    const host = $('#parts');
-    host.innerHTML = '';
-    let first = true;
-    const sep = (cat) => { if (!first) { const s = document.createElement('span'); s.className = 'psep'; s.title = cat; host.appendChild(s); } first = false; };
-    const inDock = (d) => this.partFits(d) && d.type !== 'text' && d.type !== 'netlabel' && !d.dockTool && !d.hidden && this.showsPart(d);
-    for (const cat of CATEGORIES) {
-      const types = Object.values(TYPES).filter((d) => d.cat === cat && inDock(d) && !d.custom);
-      if (!types.length) continue;
-      sep(cat);
-      for (const d of types) host.appendChild(this.partButton(d));
-    }
-    const mine = Object.values(TYPES).filter((d) => d.custom && inDock(d)).sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name, undefined, { numeric: true }));
-    if (mine.length) { sep('Your parts'); for (const d of mine) host.appendChild(this.partButton(d)); }
-    if (this.fabricBoard()) { requestAnimationFrame(() => this.drawPaletteIcons()); return; }
-    const more = document.createElement('button');
-    more.className = 'part more'; more.title = 'All parts — the parts browser: built-in parts and your own, to place, make, import or edit';
-    more.innerHTML = '<span>More…</span>';
-    more.onclick = () => this.openPartsBrowser();
-    sep('More');
-    host.appendChild(more);
-    requestAnimationFrame(() => this.drawPaletteIcons());
-  }
-
   partButton(d) {
     const it = document.createElement('button');
     it.className = 'part';
@@ -1842,7 +1817,7 @@ class App {
   }
   drawPaletteIcons() {
     const colors = { ...this.editor.colors };
-    for (const el of document.querySelectorAll('.part')) if (el.dataset.type && TYPES[el.dataset.type]) Editor.drawIcon(el.querySelector('canvas'), el.dataset.type, colors);
+    for (const el of document.querySelectorAll('.part, .pcat')) if (el.dataset.type && TYPES[el.dataset.type]) Editor.drawIcon(el.querySelector('canvas'), el.dataset.type, colors);
   }
   /* A part in the dock (or the search, or the parts browser): dragged out, it lands where it is let go
      and that is all; tapped or clicked, it is put down at every tap or click until cancelled (a tap
@@ -2496,9 +2471,12 @@ class App {
       this.scope.timeDiv = v; dd.setValue(v); this.scope.dirty = true; this.autosave();
     }, { passive: false });
     // Each trace in a band of its own, so they don't overlap.
+    const xy = $('#scope-xy'); xy.innerHTML = ICONS.xy;
+    this.showScopeXY = () => { xy.setAttribute('aria-pressed', String(!!this.scope.xy)); this.renderScopeChips(); };
+    xy.onclick = () => { this.scope.setXY(!this.scope.xy); if (this.scope.xy) { this.scope.spec = false; showSpec(); } this.showScopeXY(); this.autosave(); };
     const spec = $('#scope-spec'); spec.innerHTML = ICONS.spectrum;
     const showSpec = () => { spec.setAttribute('aria-pressed', String(!!this.scope.spec)); };
-    spec.onclick = () => { this.scope.spec = !this.scope.spec; this.scope.dirty = true; showSpec(); this.autosave(); };
+    spec.onclick = () => { this.scope.spec = !this.scope.spec; if (this.scope.spec && this.scope.xy) { this.scope.setXY(false); this.showScopeXY(); } this.scope.dirty = true; showSpec(); this.autosave(); };
     this.showScopeSpec = showSpec; showSpec();
     const count = $('#scope-count'); count.innerHTML = ICONS.counter;
     this.showScopeCount = () => { count.setAttribute('aria-pressed', String(!!this.scope.count)); $('#scope-traces').classList.toggle('count', !!this.scope.count); };
@@ -2594,7 +2572,11 @@ class App {
       const chip = document.createElement('span');
       chip.className = 'chip';
       chip.innerHTML = `<i style="background:${t.color}"></i>${escapeHtml(this.scope.labelOf(t))}<b class="hz" data-l10n="off">—</b><button title="Remove">${ICONS.close}</button>`;
-      chip.querySelector('button').onclick = () => { this.scope.remove(i); this.renderScopeChips(); this.refreshInspector(true); this.autosave(); };
+      if (this.scope.xy) {                                     // (which one goes across: tapped, it is)
+        const on = t === this.scope.across, a = document.createElement('button'); a.className = 'axis'; a.dataset.l10n = 'off'; a.textContent = on ? 'X' : 'Y'; a.setAttribute('aria-pressed', String(on)); a.title = WB.l10n ? WB.l10n.t('Put this trace across (X)') : 'Put this trace across (X)';
+        a.onclick = () => { this.scope.setAcross(t); this.renderScopeChips(); this.autosave(); }; chip.querySelector('i').after(a);
+      }
+      chip.querySelector('button:last-child').onclick = () => { this.scope.remove(i); this.renderScopeChips(); this.refreshInspector(true); this.autosave(); };
       host.appendChild(chip);
     });
     $('#scope-tdiv').setValue?.(this.scope.timeDiv); this.showHz(true);
@@ -2756,8 +2738,7 @@ class App {
     this.buildSettings();
   }
   setSeg(name, value) {
-    const seg = document.querySelector(`.seg[data-seg="${name}"]`);
-    if (seg) for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.value === String(value)));
+    for (const b of document.querySelectorAll(`.seg[data-seg="${name}"] button`)) b.setAttribute('aria-checked', String(b.dataset.value === String(value)));
   }
   /** A question with OK / Cancel (and optionally a third choice, or a text field). */
   ask(text, { ok = 'OK', alt = null, input = null, danger = false } = {}) {
@@ -2859,25 +2840,8 @@ class App {
     if (p && b && (b[0] < p.x || b[1] < p.y || b[2] > p.x + p.w || b[3] > p.y + p.h)) this.toast('Some of the circuit lies off the sheet', 'Undo', () => this.undo(), 6000);
     else this.toast(boardLabel(this.circuit.board));
   }
-  /* ---------- examples: a window like the gallery ---------- */
+  /* ---------- examples: a window like the gallery (openExamples: js/topics.js) ---------- */
 
-  openExamples() {
-    const host = $('#ex-grid');
-    host.innerHTML = '';
-    for (const [ex, first] of EXAMPLE_GROUPS.filter((g) => this.showsGroup(g)).flatMap((g) => EXAMPLES.filter((e) => e.group === g).map((e, i) => [e, !i && g]))) {
-      if (first) { const h = document.createElement('h3'); h.textContent = first; host.appendChild(h); }
-      const tile = document.createElement('div'); tile.className = 'g-tile';
-      const icon = document.createElement('button'); icon.className = 'g-icon'; icon.setAttribute('aria-label', 'Open: ' + ex.name);
-      icon.appendChild(this.previewCanvas(this.exampleData(ex)));
-      const name = document.createElement('span'); name.className = 'g-name'; name.textContent = ex.name;
-      const desc = document.createElement('span'); desc.className = 'g-desc'; desc.textContent = ex.desc || '';
-      icon.onclick = () => { this.closeSheet('#examples'); this.loadExample(ex); };
-      tile.append(icon, name, desc);
-      host.appendChild(tile);
-    }
-    this.hiddenNote(host);
-    this.openSheet('#examples');
-  }
   loadExample(ex) {
     Live.stop();
     this.setCircuit(this.exampleData(ex), { fit: false, history: 'step', doc: { title: WB.l10n ? WB.l10n.t(ex.name) : ex.name, ref: null, fileHandle: null, saveTarget: 'gallery' } });
@@ -3262,7 +3226,7 @@ class App {
     nick.value = s.nick || '';
     nick.onchange = () => this.setNickname(nick.value);
     nick.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') nick.blur(); };
-    this.renderTopics();
+    this.renderTopics(); this.buildArranged();
     this.initAi();
     this.initLang();
   }

@@ -192,6 +192,17 @@ const EXAMPLES = [
 
   /* ---------- power ---------- */
   {
+    name: 'A circle from two sines', group: 'Basics',
+    desc: 'Two sine waves 90° apart, one across and one up on the oscilloscope (X–Y), draw a circle.',
+    build() {
+      const b = builder();
+      const x = b.c('ac', 0, 0, { amp: 5, f: 100 }); b.r(5, 0, 1000, 1); b.w(0, -2, 5, -2); b.gnd(0, 2, 5, 2);
+      const y = b.c('ac', 14, 0, { amp: 5, f: 100, phase: 90 }); b.r(19, 0, 1000, 1); b.w(14, -2, 19, -2); b.gnd(14, 2, 19, 2);
+      b.c('text', 0, -6, { text: 'Change the phase of V2: 45° makes an ellipse, 0° a line.\nTwice the frequency makes an eight.', size: 0.7 });
+      return b.done({ dt: 2e-5, speed: 42, rate: 0.05 }, { timeDiv: 2e-3, xy: true, traces: [{ id: x, kind: 'v', x: true }, { id: y, kind: 'v' }] });
+    },
+  },
+  {
     name: 'Half-wave rectifier', group: 'Power',
     desc: 'A diode and a smoothing capacitor turn AC into DC.',
     build() {
@@ -1633,6 +1644,96 @@ while True:
 `]]));
       const one = b.w(-6, 0, -14, 0); b.r(-14, 2, 10000, 1); b.gnd(-14, 4); const two = b.w(-6, 1, -10, 1); b.r(-10, 3, 10000, 1); b.gnd(-10, 5);
       return b.done({ dt: 5e-5, speed: 167, rate: 0.1 }, { timeDiv: 5e-3, traces: [{ id: one, kind: 'v' }, { id: two, kind: 'v' }] });
+    },
+  },
+  {
+    name: 'ESP32 draws figures', group: 'ESP32',
+    desc: 'Its two DACs draw on the oscilloscope (X–Y): circle, ellipses, Lissajous figures, cardioid, rose. The button brings the next one, the knob changes it, and the screen shows what it should look like.',
+    build() {
+      const b = builder();
+      b.c('esp32', 0, 0, esp([['main.py', `from machine import Pin, DAC, ADC, I2C
+from ssd1306 import SSD1306
+from math import sin, cos, pi
+import time
+
+across = DAC(Pin(25))                      # X on the oscilloscope
+up = DAC(Pin(26))                          # Y
+knob = ADC(Pin(34), atten=ADC.ATTN_11DB)
+button = Pin(18, Pin.IN, Pin.PULL_UP)
+oled = SSD1306(I2C(0, sda=Pin(21), scl=Pin(22), freq=400000))
+N = 128                                    # points in a figure
+
+# Each figure: a point (x, y) for the angle t. k is the knob, 0 to 12.
+def lissajous(a, b):
+    return lambda t, k: (sin(a * t + k * pi / 12), sin(b * t))
+
+def limacon(t, k):                         # k = 6: a cardioid
+    r = 1 + k / 6 * cos(t)
+    return r * cos(t), r * sin(t)
+
+def rose(t, k):
+    r = cos(3 * t)
+    return r * cos(t + k * pi / 12), r * sin(t + k * pi / 12)
+
+FIGURES = [("1:1", lissajous(1, 1)), ("1:2", lissajous(1, 2)), ("3:2", lissajous(3, 2)),
+           ("3:4", lissajous(3, 4)), ("Limacon", limacon), ("Rose", rose)]
+
+def title(name, k):
+    if name == "1:1":
+        return "Circle" if k == 6 else "Line" if k in (0, 12) else "Ellipse"
+    if name == "Limacon":
+        return "Circle" if k == 0 else "Cardioid" if k == 6 else name
+    return name
+
+xs, ys = bytearray(N), bytearray(N)
+
+def prepare(which, k):
+    name, figure = FIGURES[which]
+    points = [figure(2 * pi * i / N, k) for i in range(N)]
+    x0, x1 = min(p[0] for p in points), max(p[0] for p in points)
+    y0, y1 = min(p[1] for p in points), max(p[1] for p in points)
+    half = max(x1 - x0, y1 - y0) / 2       # as large as it fits, not distorted
+    oled.fill(0)
+    oled.text(title(name, k), 0, 0)
+    oled.text("r = 1 +" if name == "Limacon" else "turned" if name == "Rose" else "phase", 0, 24)
+    oled.text("%.1f cos" % (k / 6) if name == "Limacon" else "%d deg" % (15 * k), 0, 36)
+    for i, (x, y) in enumerate(points):
+        x, y = (x - (x0 + x1) / 2) / half, (y - (y0 + y1) / 2) / half
+        xs[i], ys[i] = round(128 + 110 * x), round(128 + 110 * y)
+    for i in range(N):                     # the same figure, small
+        oled.line(68 + xs[i - 1] * 59 // 255, 61 - ys[i - 1] * 59 // 255, 68 + xs[i] * 59 // 255, 61 - ys[i] * 59 // 255, 1)
+    oled.show()
+
+which, pressed = 0, False
+
+def press(pin):
+    global pressed
+    pressed = True
+
+button.irq(press, Pin.IRQ_FALLING)
+shown = None
+
+while True:
+    if pressed:
+        pressed = False
+        which = (which + 1) % len(FIGURES)
+    k = min(12, knob.read_uv() * 13 // 3300000)
+    if (which, k) != shown:
+        shown = which, k
+        prepare(which, k)
+    for i in range(N):
+        across.write(xs[i])
+        up.write(ys[i])
+        time.sleep_us(20)
+`]], 'ssd1306.py'));
+      b.c('pot', -22, -4, { r: 10000, pos: 0.5 }, 1, true); b.w(-20, -4, -6, -4); b.net('3V3', -22, -6, 3); b.gnd(-22, -2);
+      // each DAC's steps smoothed
+      b.w(-6, 0, -9, 0); b.r(-11, 0, 1000); b.w(-13, 0, -15, 0); b.cap(-15, 2, 22e-9, 1); b.gnd(-15, 4); const x = b.w(-15, 0, -18, 0); b.net('X', -18, 0, 2);
+      b.w(-6, 1, -7, 1, -7, 8, -9, 8); b.r(-11, 8, 1000); b.w(-13, 8, -15, 8); b.cap(-15, 10, 22e-9, 1); b.gnd(-15, 12); const y = b.w(-15, 8, -18, 8); b.net('Y', -18, 8, 2);
+      b.c('oled', 20, -4); b.c('ground', 17, -11, {}, 1); b.net('3V3', 19, -11, 3); b.net('3V3', 6, 7); b.net('SCL', 6, -6); b.net('SDA', 6, -3); b.net('SCL', 21, -11, 3); b.net('SDA', 23, -11, 3);
+      b.w(6, -1, 9, -1, 9, 4, 12, 4); b.c('button', 14, 4, { latch: 0 }); b.gnd(16, 4);
+      b.c('text', 13, 9, { text: 'Button: the next figure\nKnob: its phase or shape', size: 0.9 });
+      return b.done({ dt: 5e-5, speed: 167, rate: 0.1 }, { timeDiv: 2e-3, xy: true, traces: [{ id: x, kind: 'v', x: true }, { id: y, kind: 'v' }] });
     },
   },
   {

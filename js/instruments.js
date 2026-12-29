@@ -314,7 +314,7 @@ const scopeProps = () => {
       { key: `cpl${n}`, def: 'dc', hidden: true }, { key: `pr${n}`, def: 1, hidden: true }, { key: `inv${n}`, def: false, hidden: true });
   }
   out.push(
-    { key: 'td', def: 1e-3, hidden: true }, { key: 'delay', def: 0, hidden: true }, { key: 'disp', def: 'yt', hidden: true },
+    { key: 'td', def: 1e-3, hidden: true }, { key: 'delay', def: 0, hidden: true }, { key: 'disp', def: 'yt', hidden: true }, { key: 'xs', def: 1, hidden: true }, { key: 'ys', def: 2, hidden: true },
     { key: 'tsrc', def: 1, hidden: true }, { key: 'tslope', def: 'rise', hidden: true }, { key: 'tlev', def: 0, hidden: true },
     { key: 'tmode', def: 'auto', hidden: true }, { key: 'hold', def: 0, hidden: true },
     { key: 'acq', def: 'normal', hidden: true }, { key: 'avgN', def: 16, hidden: true }, { key: 'persist', def: false, hidden: true },
@@ -326,6 +326,13 @@ const scopeProps = () => {
   );
   return out;
 };
+/* X–Y: one input across, another up, on a square screen of 8 × 8 divisions, so that a circle is round. put(x, y, pen) gets each point in divisions
+   from the middle; pen: is it joined to the one before. */
+const scopeXY = (p) => [clamp(Math.round(num(p.xs, 1)), 1, 4), clamp(Math.round(num(p.ys, 2)), 1, 4)];
+function xyPoints(fr, p, put, step = 1) {
+  const [a, b] = scopeXY(p), X = fr.v[a - 1], Y = fr.v[b - 1], vx = num(p[`vd${a}`], 1), vy = num(p[`vd${b}`], 1), px = num(p[`pos${a}`], 0), py = num(p[`pos${b}`], 0); let pen = false;
+  for (let j = 0; j < SC_N; j += step) { if (!Number.isFinite(X[j]) || !Number.isFinite(Y[j])) { pen = false; continue; } put(X[j] / vx + px, Y[j] / vy + py, pen); pen = true; }
+}
 const scopeRin = (p, n) => (num(p[`pr${n}`], 1) === 10 ? 1e7 : 1e6);
 
 def('oscilloscope', {
@@ -355,7 +362,10 @@ def('oscilloscope', {
       ctx.save();
       ctx.beginPath(); ctx.rect(sx, sy, sw, sh); ctx.clip();
       ctx.lineWidth = g.lw * 1.2;
-      if (fr) {
+      if (fr && p.disp === 'xy') {
+        const u = sh / 8; ctx.strokeStyle = INSTR_COLORS[scopeXY(p)[1] - 1]; ctx.beginPath();
+        xyPoints(fr, p, (x, y, pen) => { const X = sx + sw / 2 + x * u, Y = sy + sh / 2 - y * u; if (pen) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }, 2); ctx.stroke();
+      } else if (fr) {
         for (let n = 1; n <= 4; n++) {
           if (!p[`on${n}`]) continue;
           const v = fr.v[n - 1], vd = num(p[`vd${n}`], 1), pos = num(p[`pos${n}`], 0);
@@ -1103,7 +1113,9 @@ class ScopePanel extends InstrPanel {
     single.title = 'Take one picture at the next trigger';
     const auto = this.pill('Autoset', () => this.autoset());
     auto.title = 'Set the scales and the trigger to show what comes in';
-    this.tools.append(run, single, auto);
+    const xy = this.pill('X–Y', () => this.set('disp', this.p.disp === 'xy' ? 'yt' : 'xy'), p.disp === 'xy');
+    xy.title = 'X–Y — one input against another instead of against time';
+    this.tools.append(run, single, auto, xy);
     // the screen, and the measurements under it
     this.cv = this.screen(this.body, 300);
     this.cursorDrag(this.cv);
@@ -1139,7 +1151,12 @@ class ScopePanel extends InstrPanel {
       this.row(g, 'Time / div', this.dd(TDIVS.map((v) => ({ v, label: fmtSI(v, 's') })), num(p.td, 1e-3), (v) => this.set('td', v)));
       this.row(g, 'Delay', this.number(num(p.delay, 0), 's', (v) => this.set('delay', v)), this.pill('Zero', () => this.set('delay', 0)));
       this.row(g, 'Mode', this.seg([{ v: 'yt', label: 'Y–T' }, { v: 'xy', label: 'X–Y' }, { v: 'roll', label: 'Roll' }], p.disp, (v) => this.set('disp', v)));
-      this.note(g, 'X–Y: CH1 across, CH2 up. Roll: the newest moments at the right, scrolling, without a trigger.');
+      if (p.disp === 'xy') {
+        const [a, b] = scopeXY(p);
+        this.row(g, 'Across (X)', this.seg(chOpts, a, (v) => this.set('xs', v), 'colored'));
+        this.row(g, 'Up (Y)', this.seg(chOpts, b, (v) => this.set('ys', v), 'colored'));
+      }
+      this.note(g, 'X–Y: one input across, another up. Roll: the newest moments at the right, scrolling, without a trigger.');
       const g2 = this.group(host, 'Acquisition');
       this.row(g2, 'Mode', this.seg([{ v: 'normal', label: 'Normal' }, { v: 'avg', label: 'Average' }], p.acq, (v) => this.set('acq', v)));
       if (p.acq === 'avg') this.row(g2, 'Averages', this.dd([2, 4, 8, 16, 32, 64, 128, 256].map((v) => ({ v, label: String(v) })), num(p.avgN, 16), (v) => this.set('avgN', v)));
@@ -1273,13 +1290,14 @@ class ScopePanel extends InstrPanel {
     const { ctx, W, H } = f;
     const ink = this.css('--ink'), ink2 = this.css('--ink-2'), grid = this.css('--scope-grid');
     const pw = W, ph = H - 22;
-    // graticule: 10 × 8, with fine ticks along the middle lines
+    // graticule: 10 × 8, with fine ticks along the middle lines (X–Y: 8 × 8, square)
+    const xy = p.disp === 'xy', cols = xy ? 8 : 10, gw = xy ? Math.min(pw, ph) : pw, gh = xy ? gw : ph, x0 = (pw - gw) / 2, y0 = (ph - gh) / 2;
     ctx.strokeStyle = grid; ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let i = 0; i <= 10; i++) { const x = Math.round((pw * i) / 10) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, ph); }
-    for (let i = 0; i <= 8; i++) { const y = Math.round((ph * i) / 8) + 0.5; ctx.moveTo(0, y); ctx.lineTo(pw, y); }
-    for (let i = 0; i <= 50; i++) { const x = Math.round((pw * i) / 50) + 0.5; ctx.moveTo(x, ph / 2 - 3); ctx.lineTo(x, ph / 2 + 3); }
-    for (let i = 0; i <= 40; i++) { const y = Math.round((ph * i) / 40) + 0.5; ctx.moveTo(pw / 2 - 3, y); ctx.lineTo(pw / 2 + 3, y); }
+    for (let i = 0; i <= cols; i++) { const x = Math.round(x0 + (gw * i) / cols) + 0.5; ctx.moveTo(x, y0); ctx.lineTo(x, y0 + gh); }
+    for (let i = 0; i <= 8; i++) { const y = Math.round(y0 + (gh * i) / 8) + 0.5; ctx.moveTo(x0, y); ctx.lineTo(x0 + gw, y); }
+    for (let i = 0; i <= cols * 5; i++) { const x = Math.round(x0 + (gw * i) / (cols * 5)) + 0.5; ctx.moveTo(x, ph / 2 - 3); ctx.lineTo(x, ph / 2 + 3); }
+    for (let i = 0; i <= 40; i++) { const y = Math.round(y0 + (gh * i) / 40) + 0.5; ctx.moveTo(pw / 2 - 3, y); ctx.lineTo(pw / 2 + 3, y); }
     ctx.stroke();
     const yOf = (v, vd, pos) => ph / 2 - ((v / vd + pos) * ph) / 8;
     const trace = (v, vd, pos, color, alpha = 1, step = 1) => {
@@ -1296,16 +1314,11 @@ class ScopePanel extends InstrPanel {
     };
     ctx.save();
     ctx.beginPath(); ctx.rect(0, 0, pw, ph); ctx.clip();
-    if (fr && p.disp === 'xy') {
-      const X = fr.v[0], Y = fr.v[1], vx = num(p.vd1, 1), vy = num(p.vd2, 1);
-      ctx.strokeStyle = INSTR_COLORS[0]; ctx.lineWidth = 1.5; ctx.beginPath();
-      let pen = false;
-      for (let j = 0; j < SC_N; j++) {
-        if (!Number.isFinite(X[j]) || !Number.isFinite(Y[j])) { pen = false; continue; }
-        const x = pw / 2 + ((X[j] / vx + num(p.pos1, 0)) * pw) / 10, y = yOf(Y[j], vy, num(p.pos2, 0));
-        if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
-      }
-      ctx.stroke();
+    if (fr && xy) {
+      const u = gh / 8, line = (f, alpha, step) => { ctx.globalAlpha = alpha; ctx.beginPath(); xyPoints(f, p, (x, y, pen) => { const X = pw / 2 + x * u, Y = ph / 2 - y * u; if (pen) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }, step); ctx.stroke(); ctx.globalAlpha = 1; };
+      ctx.strokeStyle = INSTR_COLORS[scopeXY(p)[1] - 1]; ctx.lineWidth = 1.5; ctx.lineJoin = 'round';
+      if (p.persist && st.hist) st.hist.forEach((h, i) => line(h, 0.06 + (0.22 * i) / st.hist.length, 2));
+      line(fr, 1, 1);
     } else if (fr) {
       if (p.persist && st.hist) st.hist.forEach((h, i) => { for (let n = 1; n <= 4; n++) if (p[`on${n}`]) trace(h.v[n - 1], num(p[`vd${n}`], 1), num(p[`pos${n}`], 0), INSTR_COLORS[n - 1], 0.06 + (0.22 * i) / st.hist.length, 2); });
       for (let n = 4; n >= 1; n--) if (p[`on${n}`]) trace(fr.v[n - 1], num(p[`vd${n}`], 1), num(p[`pos${n}`], 0), INSTR_COLORS[n - 1]);
@@ -1340,9 +1353,9 @@ class ScopePanel extends InstrPanel {
     }
     // cursors
     const lines = [];
-    if (p.cur === 'time' || p.cur === 'volt') {
+    if ((p.cur === 'time' && !xy) || p.cur === 'volt') {
       ctx.setLineDash([5, 4]); ctx.strokeStyle = ink; ctx.globalAlpha = 0.7; ctx.lineWidth = 1;
-      const cs = clamp(num(p.csrc, 1), 1, 4), vd = num(p[`vd${cs}`], 1), pos = num(p[`pos${cs}`], 0);
+      const cs = xy ? scopeXY(p)[1] : clamp(num(p.csrc, 1), 1, 4), vd = num(p[`vd${cs}`], 1), pos = num(p[`pos${cs}`], 0);
       if (p.cur === 'time') {
         const x1 = num(p.cx1, 0.3), x2 = num(p.cx2, 0.7);
         for (const x of [x1, x2]) { ctx.beginPath(); ctx.moveTo(Math.round(x * pw) + 0.5, 0); ctx.lineTo(Math.round(x * pw) + 0.5, ph); ctx.stroke(); }
@@ -1353,7 +1366,7 @@ class ScopePanel extends InstrPanel {
       } else {
         const y1 = num(p.cy1, 0.35), y2 = num(p.cy2, 0.65);
         for (const y of [y1, y2]) { ctx.beginPath(); ctx.moveTo(0, Math.round(y * ph) + 0.5); ctx.lineTo(pw, Math.round(y * ph) + 0.5); ctx.stroke(); }
-        const vOf = (y) => ((0.5 - y) * 8 - pos) * vd;
+        const vOf = (y) => ((((0.5 - y) * ph) / gh) * 8 - pos) * vd;
         lines.push(`CH${cs} ${fmtSI(vOf(y1), 'V', 4)} · ${fmtSI(vOf(y2), 'V', 4)}`, `ΔV ${fmtSI(vOf(y2) - vOf(y1), 'V', 4)}`);
       }
       ctx.setLineDash([]); ctx.globalAlpha = 1;
@@ -1363,8 +1376,8 @@ class ScopePanel extends InstrPanel {
     ctx.font = `600 11px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     let x = 6;
     for (let n = 1; n <= 4; n++) {
-      if (!p[`on${n}`]) continue;
-      const s = `${n}  ${fmtSI(num(p[`vd${n}`], 1) * num(p[`pr${n}`], 1), 'V')}${p[`cpl${n}`] === 'ac' ? ' ~' : p[`cpl${n}`] === 'gnd' ? ' ⏚' : ''}`;
+      if (xy ? !scopeXY(p).includes(n) : !p[`on${n}`]) continue;
+      const s = `${n}${xy ? ` ${scopeXY(p)[0] === n ? 'X' : ''}${scopeXY(p)[1] === n ? 'Y' : ''}` : ''}  ${fmtSI(num(p[`vd${n}`], 1) * num(p[`pr${n}`], 1), 'V')}${p[`cpl${n}`] === 'ac' ? ' ~' : p[`cpl${n}`] === 'gnd' ? ' ⏚' : ''}`;
       ctx.fillStyle = INSTR_COLORS[n - 1]; ctx.fillText(s, x, H - 10);
       x += ctx.measureText(s).width + 14;
     }

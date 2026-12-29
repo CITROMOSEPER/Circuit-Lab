@@ -13,7 +13,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **Real simulation, not animation** — modified nodal analysis with Newton–Raphson for non-linear parts and
   trapezoidal (or backward-Euler) transient integration. The step adapts: smaller wherever the error of a step
   would show, and exactly on a generator's edges.
-- **Real limits**: op-amps with a gain-bandwidth and a slew rate; bipolar transistors by SPICE's Gummel–Poon
+- **Real limits**: op-amps with a gain-bandwidth and a slew rate, their supply pins shown and wired up if you like; bipolar transistors by SPICE's Gummel–Poon
   equations (Early effect, high-level injection, junction capacitances, transit time); MOSFETs, JFETs and diodes
   with their capacitances. So a Bode plot falls off where the real circuit's does.
 - **SPICE and KiCad**: read any diode, transistor, MOSFET or JFET `.model` line (pasted, or from a `.lib` file), or
@@ -21,8 +21,8 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   circuits: SPICE netlists (`.cir`, `.net`…), LTspice schematics (`.asc`) and KiCad schematics (`.kicad_sch`, with their sheets) and
   netlists. A schematic keeps its drawing, and its connections are checked against the file's. What Circuit Lab has nothing like is left
   out, and a window lists it.
-- **Over 180 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
-  - *Basics*: resistor, potentiometer (single and dual), capacitor, inductor, transformers, lamp, ground.
+- **Over 180 parts**, in the dock (in one line, under titles that fold, or by category) and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
+  - *Basics*: resistor, potentiometer (single and dual), analog joystick, capacitor, inductor, transformers, lamp, ground.
   - *Synthesizer*: keyboard (1 V an octave, with a sequencer), oscillator (VCO, with sync in and out: one oscillator can start another anew with each cycle), filter (VCF), envelope generator, gain cell (VCA), and knobs for a front panel, dragged up, down or sideways: a voltage between any two, a part of a signal, a switch, or a potentiometer, single or double.
   - *Eurorack modules*: VCO, LFO, noise and sample & hold, mixer, VCF, ADSR, dual VCA, wavefolder, bucket brigade delay, reverb, kick, snare, hi-hat, clap, four sequencers (eight steps, a drum pattern, and a melody or eight drums on a roll as long as you like) and an output, to be patched with wires; and examples of what is inside such modules.
   - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
@@ -80,7 +80,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **14 languages**, Whiteboard's: Arabic (right to left), Chinese, English, French, German, Hindi, Hungarian,
   Italian, Japanese, Portuguese, Russian, Spanish, Turkish and Ukrainian (Settings → Language).
 - **Visualisation**: voltage-colored wires, animated current flow, glowing LEDs and lamps, hover probes (on a board’s pin also what it can do, as on its pinout diagram),
-  live readouts (V, I, P, transistor operating region), and an oscilloscope with multiple traces, their spectrum, and a frequency counter for each.
+  live readouts (V, I, P, transistor operating region), and an oscilloscope with multiple traces, against time or against each other (X–Y), their spectrum, and a frequency counter for each.
 - **Built for touch, great with mouse and keyboard** (gestures from Whiteboard): one finger moves parts, draws
   wires from terminals or pans the board (with momentum); pinch to zoom; double-tap a part to edit it, the
   board to paste; press and hold for menus or box selection; tap a second finger while dragging to rotate;
