@@ -172,12 +172,13 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
 - A part may work in another way with some of its values: `as(c)` gives the definition that takes its place in the simulation (the oscillator with digital control, `VCO_DIG`). Its pins stay where they are. Its sync has to stay exact within a step: after a change, two synced
   oscillators' phases must differ by the same time at every step (2.5 steps), at any two frequencies.
 - A Eurorack module is one entry in `js/euro.js` (jacks, controls in rows, `run`). It reads its jacks at the end of a step and answers in the next, and its matrix never changes: keep it so, or a rack no longer keeps up with
-  real time. After a change check the numbers: the VCO's pitch, the filter 12 dB down at its cut-off, the delay's time, the reverb's decay, and notes and gates of both sequencers on one clock. What is on a panel is not translated.
+  real time. After a change check the numbers: the VCO's pitch, the filter 12 dB down at its cut-off, the delay's time, the reverb's decay, and notes and gates of the sequencers on one clock. What is on a panel is not translated.
+- The rolls without an end are `SeqPanel` (the keyboard, `eu_notes`) and `BeatPanel` (`eu_beats`) in `js/synth.js`; the part's `roll` says what is on them. Sequencers of different lengths have to stay together: START goes out only at the first step after a start.
 
 ## The maths window
 
 - `js/maths.js` shows the solver's matrix, equations and triangles. It works the next step out once more (`mathsOf`) and puts everything back: a run with the window open must give exactly the same voltages as one without.
-  While the AC phasors are shown, it shows theirs (`mathsOfPhasors`, from what `Analysis.board` leaves in `maths`), written as `phasorForm` says. After a change, A·x − b and L·U − A have to be zero.
+  While the AC phasors are shown, it shows theirs (`mathsOfPhasors`, from what `Analysis.board` leaves in `maths`), written as `phasorForm` says. After a change, A·x − b and L·U − A (its rows and columns in the order `pr`, `pc`) have to be zero. What is tapped (`pick`: an equation, an unknown) lights up on the board (`lit`), also inside sheets.
 
 ## What is shown
 

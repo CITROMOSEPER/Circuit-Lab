@@ -27,7 +27,8 @@ function panelOf(s) {
   const cols = Math.max(1, ...(s.rows || []).map((r) => r.length)), hw = s.hw || 3 + 2 * cols, ctl = [], n = (s.rows || []).length, ys = s.ys || [[], [1], [-2, 4], [-3.6, 1, 5.6]][n];
   (s.rows || []).forEach((r, j) => r.forEach((q, i) => { if (q) ctl.push({ ...q, x: (i - (r.length - 1) / 2) * 4 + (s.dx || 0), y: ys[j] }); }));
   const side = (l, at) => l.map((t, i) => ({ t, name: (at > 0 && (s.ins || []).includes(t) ? t + '_OUT' : t).replace(/ /g, ''), x: at * (hw + 1), y: 2 - l.length + 2 * i + (at < 0 ? s.low || 0 : 0), jx: at * (hw - 0.9), at }));
-  return { hw, ctl, pins: [...side(s.ins || [], -1), ...side(s.outs || [], 1)], button: s.button ? { x: -hw + 1.6, y: 6.4 } : null };
+  const pins = [...side(s.ins || [], -1), ...side(s.outs || [], 1).map((p) => ({ ...p, out: true }))]; for (const p of pins) { const q = s.jacks?.[p.name]; if (q) Object.assign(p, { t: p.out && q[0] < 0 ? p.t + ' OUT' : p.t, at: q[0], x: q[0] * (hw + 1), y: q[1], jx: q[0] * (hw - 0.9) }); }      // (jacks: { name: [side, y] } for those that go somewhere else)
+  return { hw, ctl, pins, button: s.button ? { x: -hw + 1.6, y: 6.4 } : null };
 }
 function euro(type, name, title, desc, s) {
   const L = panelOf(s), nin = (s.ins || []).length, nout = (s.outs || []).length, hw = L.hw, knobs = L.ctl.filter((q) => !q.sw);
@@ -39,9 +40,9 @@ function euro(type, name, title, desc, s) {
     draw(g, c, el) {
       const f = g.fg, m = g.muted, st = el?.st;
       g.roundRect(-hw, -EURO_TOP, 2 * hw, 2 * EURO_TOP, 0.4, m, g.bg); g.roundRect(-hw, -EURO_TOP, 2 * hw, 2 * EURO_TOP, 0.4, g.sel ? f : m, 'rgba(120, 120, 128, 0.12)');
-      for (const x of [-hw + 0.7, hw - 0.7]) for (const y of [-EURO_TOP + 0.7, EURO_TOP - 0.7]) { g.circle(x, y, 0.26, m); g.line(x - 0.14, y - 0.14, x + 0.14, y + 0.14, m); }
+      for (const x of [-hw + 0.7, hw - 0.7]) if (!L.pins.some((p) => p.at === Math.sign(x) && Math.abs(p.y) > 6)) for (const y of [-EURO_TOP + 0.7, EURO_TOP - 0.7]) { g.circle(x, y, 0.26, m); g.line(x - 0.14, y - 0.14, x + 0.14, y + 0.14, m); }
       g.text(title, 0, -EURO_TOP + 1, { size: 1, weight: 700, color: f });
-      L.pins.forEach((p, k) => { g.line(p.x, p.y, p.jx, p.y, g.tc(k)); g.circle(p.jx, p.y, 0.55, f, g.bg); g.circle(p.jx, p.y, 0.27, g.tc(k), p.at > 0 ? 'rgba(120, 120, 128, 0.45)' : null); g.text(p.t, p.jx - p.at * 0.8, p.y, { size: 0.5, weight: 600, align: p.at < 0 ? 'left' : 'right', color: f }); });
+      L.pins.forEach((p, k) => { g.line(p.x, p.y, p.jx, p.y, g.tc(k)); g.circle(p.jx, p.y, 0.55, f, g.bg); g.circle(p.jx, p.y, 0.27, g.tc(k), p.out ? 'rgba(120, 120, 128, 0.45)' : null); g.text(p.t, p.jx - p.at * 0.8, p.y, { size: 0.5, weight: 600, align: p.at < 0 ? 'left' : 'right', color: f }); });
       for (const q of L.ctl) {
         const v = c.props[q.k]; g.text(q.t, q.x, q.y - (q.sw ? 0.95 : 1.65), { size: 0.55, weight: 600, color: f });
         if (q.sw) { g.roundRect(q.x - 0.8, q.y - 0.4, 1.6, 0.8, 0.4, v ? g.on : m, v ? g.on : g.bg); g.circle(q.x + (v ? 0.4 : -0.4), q.y, 0.28, v ? '#fff' : m, v ? '#fff' : m); continue; }
@@ -59,13 +60,13 @@ function euro(type, name, title, desc, s) {
     interact(c, phase, p, o = {}) {
       const id = o.id ?? 0, was = euroHold.get(id), [x, y] = xf(c, ...p);
       if (phase === 'down') {
-        const q = at(c, p); if (!q) return false; euroHold.set(id, { c, k: q === 'button' ? '' : q.k, x, y, pos: +c.props[q.k] || 0, button: q === 'button', still: !!(q.sw || q.press) });
-        if (q === 'button') { c._press = (c._press || 0) + 1; return true; } if (q.sw) { c.props[q.k] = !c.props[q.k]; return true; } return q.press ? q.press() : false;
+        const q = at(c, p); if (!q) return false; euroHold.set(id, { c, k: q === 'button' ? '' : q.k, x, y, pos: +c.props[q.k] || 0, button: q === 'button', still: !!(q.sw || q.press || q.open), open: !!q.open });
+        if (q === 'button') { c._press = (c._press || 0) + 1; return true; } if (q.sw) { c.props[q.k] = !c.props[q.k]; return true; } if (q.open) return false; return q.press ? q.press() : false;
       }
       if (phase === 'drag') return was?.c === c && !was.still && !was.button ? turn(c, was.k, was.pos + (x - was.x + was.y - y) / 6) : false;
-      if (phase === 'up') { euroHold.delete(id); if (was?.c === c && was.button) { c._press = Math.max(0, (c._press || 1) - 1); return true; } } return false;
+      if (phase === 'up') { euroHold.delete(id); if (was?.c === c && was.button) { c._press = Math.max(0, (c._press || 1) - 1); return true; } if (was?.c === c && was.open && Math.hypot(x - was.x, y - was.y) < 0.6) Instruments.open(window.app, c); } return false;
     },
-    letGo(c) { c._press = 0; },
+    letGo(c) { c._press = 0; Keys.clear(c); c._hits?.clear(); },
     wheel(c, d, p) { const q = p && at(c, p); return !!q && !!q.k && !q.sw && turn(c, q.k, (+c.props[q.k] || 0) - d * 0.02); },
     init(el) { let h = 7; for (const ch of String(el.id)) h = (h * 31 + ch.charCodeAt(0)) | 0; Object.assign(el.st, { x: new Float64Array(nin), y: new Float64Array(nout), seed: h | 1, lit: 0 }, s.init?.(el.c.props)); },
     stamp(el, S) { const n = el.n, y = el.st.y, on = S.mode === 'tran'; for (let k = 0; k < nin; k++) S.G(n[k], 0, EURO_IN); for (let k = 0; k < nout; k++) putOut(S, n[nin + k], on ? y[k] : 0); },
@@ -240,11 +241,11 @@ function tick(st, el, clk, rst, run, bpm, swing, len, h) {
   if (go) st.gate = true; return go;
 }
 const cell = (g, x, y, w, h, on, now) => g.roundRect(x - w / 2, y - h / 2, w, h, 0.2, now ? g.on : g.muted, on ? g.on : now ? 'rgba(10, 132, 255, 0.3)' : 'rgba(120, 120, 128, 0.18)');
-const SEQN = 8, seqSemi = (u) => Math.round(clamp(+u || 0, 0, 1) * 24), seqX = (i) => (i - 3.5) * 3.4;
-euro('eu_seq', 'Sequencer Module', 'SEQUENCER', 'Eight steps, each with a knob for its note and a field to switch it off. A clock at CLOCK sets the pace; without one, TEMPO does.', {
+const SEQN = 8, seqSemi = (u) => Math.round(clamp(+u || 0, 0, 1) * 24), seqLow = (u) => 24 + 12 * Math.round(6 * clamp(+(u ?? 0.5), 0, 1)), seqX = (i) => (i - 3.5) * 3.4;
+euro('eu_seq', 'Sequencer Module', 'SEQUENCER', 'Eight steps, each with a knob for its note and a field to switch it off. OCTAVE is the lowest note the knobs reach; they go two octaves up from there. A clock at CLOCK sets the pace; without one, TEMPO does.', {
   ins: ['CLOCK', 'RESET'], outs: ['CV', 'GATE', 'CLOCK'], hw: 17, low: 3, ys: [-3.4, 5],
-  rows: [[], [K('tempo', 'TEMPO', 0.4, (u) => `${bpmOf(u)} BPM`), K('steps', 'STEPS', 1, (u) => String(stepsOf(u, SEQN))), K('len', 'GATE', 0.5, pct), SW('play', 'RUN', true)]],
-  props: [...[0, 0.292, 0.5, 0.417, 0, 0.292, 0.625, 0.5].map((d, i) => ({ key: 'n' + (i + 1), label: `NOTE ${i + 1}`, type: 'range', def: d, min: 0, max: 1, step: 1 / 24, fmt: (u) => noteName(60 + seqSemi(u)) })), { key: 'on', label: 'on', type: 'text', def: '11111111', hidden: true, tells: 'which of the eight steps sound' }],
+  rows: [[], [K('tempo', 'TEMPO', 0.4, (u) => `${bpmOf(u)} BPM`), K('steps', 'STEPS', 1, (u) => String(stepsOf(u, SEQN))), K('low', 'OCTAVE', 0.5, (u) => noteName(seqLow(u))), K('len', 'GATE', 0.5, pct), SW('play', 'RUN', true)]],
+  props: [...[0, 0.292, 0.5, 0.417, 0, 0.292, 0.625, 0.5].map((d, i) => ({ key: 'n' + (i + 1), label: `NOTE ${i + 1}`, type: 'range', def: d, min: 0, max: 1, step: 1 / 24, fmt: (u, p) => noteName(seqLow(p?.low) + seqSemi(u)) })), { key: 'on', label: 'on', type: 'text', def: '11111111', hidden: true, tells: 'which of the eight steps sound' }],
   init: () => ({ ph: 1, at: -1, cv: 0 }),
   at(c, p) {
     for (let i = 0; i < SEQN; i++) { if (Math.hypot(p[0] - seqX(i), p[1] + 3.4) < 1.35) return { k: 'n' + (i + 1) }; if (Math.abs(p[0] - seqX(i)) < 1.2 && Math.abs(p[1] + 0.6) < 0.6) return { press: () => { const s = String(c.props.on || '').padEnd(SEQN, '0').split(''); s[i] = s[i] === '1' ? '0' : '1'; c.props.on = s.join(''); return true; } }; }
@@ -253,14 +254,14 @@ euro('eu_seq', 'Sequencer Module', 'SEQUENCER', 'Eight steps, each with a knob f
   draw(g, c, st) {
     for (let i = 0; i < SEQN; i++) {
       const x = seqX(i), u = clamp(+c.props['n' + (i + 1)] || 0, 0, 1), dir = (v, r) => { const a = (-135 + 270 * v) * (Math.PI / 180); return [x + Math.sin(a) * r, -3.4 - Math.cos(a) * r]; };
-      g.text(noteName(60 + seqSemi(u)), x, -5.05, { size: 0.6, weight: 600 }); for (let k = 0; k <= 8; k++) g.line(...dir(k / 8, 1.08), ...dir(k / 8, 1.24), g.muted); g.circle(x, -3.4, 0.92, g.fg, g.bg); g.line(...dir(u, 0.3), ...dir(u, 0.84), g.on, 3);
+      g.text(noteName(seqLow(c.props.low) + seqSemi(u)), x, -5.05, { size: 0.6, weight: 600 }); for (let k = 0; k <= 8; k++) g.line(...dir(k / 8, 1.08), ...dir(k / 8, 1.24), g.muted); g.circle(x, -3.4, 0.92, g.fg, g.bg); g.line(...dir(u, 0.3), ...dir(u, 0.84), g.on, 3);
       cell(g, x, -0.6, 2.2, 1, String(c.props.on)[i] === '1', st?.at === i); if (st?.at === i) g.circle(x, 0.45, 0.18, g.on, g.on); if (i >= stepsOf(c.props.steps, SEQN)) g.line(x - 1.1, -0.6, x + 1.1, -0.6, g.muted);
     }
   },
   run(st, x, y, p, h, el) {
     if (tick(st, el, x[0], x[1], p.play, bpmOf(p.tempo), 0, 0.5, h)) { st.at = (st.at + 1) % stepsOf(p.steps, SEQN); st.t = 0; }
     st.t = (st.t || 0) + h; const i = st.at, on = i >= 0 && String(p.on)[i] === '1', per = patched(el, 0) ? st.per || 0.125 : 15 / bpmOf(p.tempo), end = patched(el, 0) || p.play;
-    if (on) st.cv = seqSemi(p['n' + (i + 1)]) / 12; y[0] = st.cv; y[1] = on && end && st.t < per * (0.05 + 0.9 * p.len) ? LOGIC_HIGH : 0; y[2] = st.gate ? LOGIC_HIGH : 0;
+    if (on) st.cv = (seqLow(p.low) - 60 + seqSemi(p['n' + (i + 1)])) / 12; y[0] = st.cv; y[1] = on && end && st.t < per * (0.05 + 0.9 * p.len) ? LOGIC_HIGH : 0; y[2] = st.gate ? LOGIC_HIGH : 0;
   },
   tell: (st) => [['Position', String((st.at ?? -1) + 1)]],
 });
@@ -279,6 +280,58 @@ euro('eu_trig', 'Drum Sequencer Module', 'DRUM SEQUENCER', 'Four rows of sixteen
     const g = st.gate ? LOGIC_HIGH : 0; for (let k = 0; k < TRK; k++) y[k] = st.at >= 0 && String(p['t' + (k + 1)])[st.at] === '1' ? g : 0; y[4] = g; y[5] = st.at === 0 ? g : 0;
   },
   tell: (st) => [['Position', String((st.at ?? -1) + 1)]],
+});
+/* Two with a roll without an end, in a window of its own (SeqPanel and BeatPanel, js/synth.js); the panel shows the bars around what plays. They go round after the last bar with something in it.
+   CLOCK_OUT goes high at each step, START only at the first one after a start: so sequencers of different lengths stay together, bar by bar. */
+const ROLL = { x: -12, y: -5.7, w: 24.4, h: 8 }, onRoll = (p) => p[0] > ROLL.x && p[0] < ROLL.x + ROLL.w && p[1] > ROLL.y && p[1] < ROLL.y + ROLL.h, TEMPO = { min: 40, max: 240, get: (p) => bpmOf(p.tempo), set: (v) => ['tempo', (clamp(+v || 0, 40, 240) - 40) / 200] };
+/** One step of theirs: starts over where that is asked for, and goes on with the clock. n: how many steps there are. True as a step begins. (RUN off: led by another's clock it goes on, silent, so that it is in the right place when it is on again.) */
+function rolling(st, el, x, p, n, h) {
+  const c = el.c, own = !patched(el, 0), b = !!c._press; if (c._rewind || (b && !st.bt)) { if (own) { st.at = -1; st.ph = 1; } else if (st.at >= 0) st.at %= BAR; c._rewind = false; } st.bt = b;      // (led by another's clock, it stays on its beat)
+  const go = tick(st, el, x[0], x[1], p.play, bpmOf(p.tempo), 0.5 * p.swing, 0.5, h); if (go) { st.top = st.at < 0; st.at = (st.at + 1) % n; } st.pos = Math.max(0, st.at);
+  st.part = own ? (p.play ? st.ph : 9) : st.at < 0 ? 9 : st.since / (st.per || 0.125); return go;                      // (how much of the step is over)
+}
+const jumpTo = (el, i) => { const st = el.st, b = Math.floor(i / BAR) * BAR; if (patched(el, 0) || el.c.props.play) st.at = b + Math.max(0, st.at) % BAR; else { st.at = b - 1; st.ph = 1; } st.pos = Math.max(0, st.at); };
+/** The screen of such a panel: two bars, those that play. each(x of a step, its width, the first step). */
+function rollScreen(g, c, st, n, bars, each) {
+  const { x, y, w, h } = ROLL, N = bars * BAR, at = Math.min(st?.pos || 0, n - 1), i0 = Math.floor(at / N) * N, W = (w - 0.6) / N; g.roundRect(x, y, w, h, 0.4, g.muted, 'rgba(120, 120, 128, 0.14)');
+  for (let i = 0; i <= N; i += 4) if (i0 + i <= n) g.line(x + 0.3 + i * W, y + 0.9, x + 0.3 + i * W, y + h - 0.3, i % BAR ? 'rgba(120, 120, 128, 0.25)' : g.muted);
+  if (st && st.at >= 0) g.roundRect(x + 0.3 + (at - i0) * W, y + 0.9, W, h - 1.2, 0.1, 'rgba(0, 0, 0, 0)', 'rgba(10, 132, 255, 0.3)');
+  for (let b = 0; b < bars; b++) if (i0 + b * BAR < n) g.text(`${i0 / BAR + b + 1} / ${n / BAR}`, x + 0.45 + b * BAR * W, y + 0.5, { size: 0.5, align: 'left', color: g.muted }); each((i) => x + 0.3 + (i - i0) * W, W, i0, i0 + N);
+}
+const rollMore = (panel, roll) => ({ open(app, c) { Instruments.open(app, c); }, openLabel: 'Open the sequencer', panel, roll, inspect(app, host, c) { app.actions(host, [['inspector', 'Sequencer', () => Instruments.open(app, c)]]).classList.add('one'); } });
+const rollRow = () => [K('tempo', 'TEMPO', 0.4, (u) => `${bpmOf(u)} BPM`), K('swing', 'SWING', 0, pct)];
+euro('eu_notes', 'Melody Sequencer Module', 'MELODY SEQUENCER', 'A melody as long as you like, from C0 up to B8. Press its screen for the roll: there you put down notes, hold them and move them. CLOCK takes the pace from another sequencer.', {
+  ins: ['CLOCK', 'RESET'], outs: ['CV', 'GATE', 'CLOCK', 'START'], hw: 17, ys: [5], rows: [[...rollRow(), K('len', 'GATE', 0.5, pct), SW('play', 'RUN', true)]], button: 'RESTART',
+  props: [{ key: 'song', label: 'song', type: 'text', def: 'C3 . C4 . G3 . D#4 . C3 . C4 . G3 . A#3 .', hidden: true, tells: 'its melody, a sixteenth for each piece: a note (C2, F#3), _ holds the last one, . is a rest' }],
+  init: () => ({ ph: 1, at: -1, pos: 0, note: 60, on: false }), at: (c, p) => (onRoll(p) ? { open: true } : null),
+  draw(g, c, st) {
+    const l = songOf(c.props.song), n = Math.max(BAR, l.n), all = l.filter((w) => typeof w === 'number'), lo = Math.min(...all, 1e3), hi = Math.max(...all, -1e3), rows = Math.max(12, hi - lo + 1), H = (ROLL.h - 1.5) / rows, mid = (rows - (hi - lo + 1)) / 2;
+    rollScreen(g, c, st, n, 2, (X, W, i0, i1) => { for (let i = 0; i < l.length; i++) if (typeof l[i] === 'number') { let k = i + 1; while (l[k] === '_') k++; const a = Math.max(i, i0), b = Math.min(k, i1); if (a < b) g.roundRect(X(a) + 0.04, ROLL.y + 1.05 + (hi - l[i] + mid) * H, (b - a) * W - 0.08, Math.max(H - 0.05, 0.18), 0.08, g.on, g.on); } });
+    if (!all.length) g.text('+', ROLL.x + ROLL.w / 2, ROLL.y + ROLL.h / 2, { size: 2, color: g.muted });
+  },
+  run(st, x, y, p, h, el) {
+    if (st.text !== p.song) { st.text = p.song; st.song = songOf(p.song); } const l = st.song, n = Math.max(BAR, l.n); rolling(st, el, x, p, n, h);
+    const k = Keys.last(el.c); if (k >= 0) { st.note = 12 + k; st.on = true; }
+    else { const i = st.at; let q = i; while (q > 0 && l[q] === '_') q--; const w = i >= 0 ? l[q] : null; st.on = p.play && typeof w === 'number' && st.part < (l[(i + 1) % n] === '_' ? 4 : 0.05 + 0.9 * p.len); if (st.on) st.note = w; }
+    y[0] = (st.note - 60) / 12; y[1] = st.on ? LOGIC_HIGH : 0; y[2] = st.gate ? LOGIC_HIGH : 0; y[3] = st.gate && st.top ? LOGIC_HIGH : 0;
+  },
+  tell: (st) => [['Position', `${Math.floor((st.pos || 0) / BAR) + 1}.${((st.pos || 0) % BAR) + 1}`], ['Note played', noteName(st.note ?? 60)]],
+  more: rollMore(() => SeqPanel, { low: () => 12, rows: () => 108, mid: 54, len: (c) => Math.max(BAR, songOf(c.props.song).n), bpm: TEMPO, jump: jumpTo, led: (el) => patched(el, 0) }),
+});
+euro('eu_beats', 'Beat Sequencer Module', 'BEAT SEQUENCER', 'Eight drums, for as many bars as you like. Press its screen for the roll, and put down the beats there. A step sends a trigger to each drum that has a beat on it. CLOCK and START lead other sequencers.', {
+  ins: ['CLOCK', 'RESET'], outs: ['1', '2', '3', '4', '5', '6', '7', '8', 'CLOCK', 'START'], hw: 17, ys: [5], rows: [[...rollRow(), SW('play', 'RUN', true)]], button: 'RESTART',
+  jacks: { CLOCK: [-1, -4], RESET: [-1, -2], CLOCK_OUT: [-1, 0], START: [-1, 2], ...Object.fromEntries(range(8, (i) => [String(i + 1), [1, 2 * i - 7]])) },
+  props: [{ key: 'names', label: 'Names of the rows', type: 'text', def: 'Kick, Snare, Closed hat, Open hat, Clap', hidden: true, sep: ', ', tells: 'what its eight rows are called' },
+    ...['1000100010001000', '0000100000001000', '1010101010101000', '000000000000001', '', '', '', ''].map((d, i) => ({ key: 't' + (i + 1), label: 't' + (i + 1), type: 'text', def: d.replace(/0+$/, ''), hidden: true, tells: `row ${i + 1}, a sixteenth for each figure, 1 where it plays, for as many bars as needed` }))],
+  init: () => ({ ph: 1, at: -1, pos: 0 }), at: (c, p) => (onRoll(p) ? { open: true } : null),
+  draw(g, c, st) { const p = c.props, n = beatLen(p), H = (ROLL.h - 1.4) / BEATS; rollScreen(g, c, st, n, 1, (X, W, i0, i1) => { for (let k = 0; k < BEATS; k++) { const s = beatRow(p, k), y = ROLL.y + 1 + k * H; for (let i = i0; i < i1; i++) g.roundRect(X(i) + 0.08, y + 0.05, W - 0.16, H - 0.1, 0.12, 'rgba(0, 0, 0, 0)', s[i] === '1' ? g.on : 'rgba(120, 120, 128, 0.13)'); } }); },
+  run(st, x, y, p, h, el) {
+    let T = st.T; if (!T || T[0] !== p.t1 || T[1] !== p.t2 || T[2] !== p.t3 || T[3] !== p.t4 || T[4] !== p.t5 || T[5] !== p.t6 || T[6] !== p.t7 || T[7] !== p.t8) { T = st.T = range(BEATS, (k) => p['t' + (k + 1)]); st.n = beatLen(p); }
+    if (rolling(st, el, x, p, st.n, h) || st.ofs !== T) { st.ofs = T; st.m = T.map((s) => String(s || '')[st.at] === '1'); }
+    const H = el.c._hits, on = p.play && st.gate && st.at >= 0; for (let k = 0; k < BEATS; k++) y[k] = on && st.m[k] ? LOGIC_HIGH : 0; if (H?.size) for (const k of H.values()) y[k] = LOGIC_HIGH; y[8] = st.gate ? LOGIC_HIGH : 0; y[9] = st.gate && st.top ? LOGIC_HIGH : 0;
+  },
+  tell: (st) => [['Position', `${Math.floor((st.pos || 0) / BAR) + 1}.${((st.pos || 0) % BAR) + 1}`]],
+  more: rollMore(() => BeatPanel, { low: () => 0, rows: () => BEATS, len: (c) => beatLen(c.props), bpm: TEMPO, jump: jumpTo, led: (el) => patched(el, 0) }),
 });
 euro('eu_out', 'Output Module', 'OUTPUT', 'Plays what comes in through your speakers. The lights show how loud it is; red is too much.', {
   ins: ['1', '2'], outs: [], hw: 5, rows: [[K('vol', 'VOLUME', 0.5, pct)]], props: [{ key: 'rlen', label: 'Render length', unit: 's', def: 10, min: 0.01 }], ys: [1], dx: 0.4,

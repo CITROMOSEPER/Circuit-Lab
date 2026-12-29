@@ -684,6 +684,8 @@ canvas.instr-screen { touch-action: none; }
 .seq-roll { height: min(400px, 46vh); overflow: auto; background: var(--fill); overscroll-behavior: contain; flex: none; scrollbar-width: thin; border-radius: calc(12px * var(--sq)); corner-shape: squircle; }
 .seq-roll .instr-screen { position: sticky; top: 0; left: 0; border-radius: 0; background: none; box-shadow: none; }
 .instr.full { left: 8px !important; top: 8px !important; right: 8px; bottom: 8px; width: auto; max-height: none; z-index: 60 !important; }
+.seq-name { position: absolute; z-index: 2; box-sizing: border-box; margin: 0; padding: 0 8px; border: 0; outline: 2px solid var(--accent); background: var(--solid); color: var(--ink); font-family: inherit; font-size: 11.5px; font-weight: 600; user-select: text; -webkit-user-select: text; border-radius: calc(7px * var(--sq)); corner-shape: squircle; }
+@media (pointer: coarse) { .seq-name { font-size: 16px; } }
 .seq-big .out, .instr.full .seq-big .in { display: none; }
 .instr.full .seq-big .out { display: block; }
 .instr.full .instr-head { cursor: default; }
@@ -1093,6 +1095,9 @@ body.an-mode #btn-run[aria-pressed="false"] { background: var(--accent); color: 
 .math-eq { display: flex; flex-direction: column; max-height: 46vh; overflow-y: auto; font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .math-eq div { display: flex; justify-content: space-between; gap: 14px; padding: 5px 6px; border-top: 1px solid var(--hairline); }
 .math-eq div:first-child { border-top: 0; }
+.math-eq div[data-i], .math-eq b[data-j] { cursor: pointer; }
+.math-eq div.on { background: color-mix(in srgb, #0a84ff 16%, transparent); border-radius: calc(8px * var(--sq)); corner-shape: squircle; }
+.math-eq b.on { background: color-mix(in srgb, #ff9f0a 35%, transparent); border-radius: calc(5px * var(--sq)); corner-shape: squircle; }
 .math-eq b { font-weight: 600; }
 .math-eq i { flex: none; font-style: normal; color: var(--ink-2); }
 .more-hidden { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; margin: 18px 8px 10px; font-size: 0.8125rem; color: var(--ink-2); }

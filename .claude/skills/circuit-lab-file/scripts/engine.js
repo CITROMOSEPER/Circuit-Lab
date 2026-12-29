@@ -319,7 +319,7 @@
         const z = a.f === undefined ? null : Analysis.board(app, 'phasor', SI(a.f)); if (z?.error) { bad(`${title}: ${z.error}`); continue; }
         const M = z ? mathsOfPhasors(z) : mathsOf(app.sim), form = a.form || 'complex'; if (!M) { bad(`${title}: there is nothing to solve`); continue; } M.U ||= unknownsOf(app.sim.net, M.nodes, M.n);
         L.push(`${M.n} unknowns: ${M.nodes} voltages, ${M.n - M.nodes} currents of sources${z ? `; at ${fmtSI(z.f, 'Hz')}, ω = ${fmtSI(M.w, 'rad/s')}` : `; the next step, of ${fmtSI(app.sim.S.dt, 's')}`}`);
-        for (const q of equationsOf(M, form, a.lines || 40)) L.push(`${q.terms.map((t) => t.join('')).join('') || '0'} = ${q.b}      → ${q.x.join(' = ')}   (${[...new Set(q.els)].join(', ')})`); if (M.n > (a.lines || 40)) L.push(`… and ${M.n - (a.lines || 40)} more`); continue;
+        for (const q of equationsOf(M, form, a.lines || 40)) L.push(`${q.terms.map((t) => t[0] + t[1]).join('') || '0'} = ${q.b}      → ${q.x.join(' = ')}   (${[...new Set(q.els)].join(', ')})`); if (M.n > (a.lines || 40)) L.push(`… and ${M.n - (a.lines || 40)} more`); continue;
       }
       const traces = a.kind === 'phasor' || a.kind === 'loop' ? [] : names.map((n) => { const p = probe(n, nets); if (!p) (a.of ? bad : warn)(`${title}: there is no part or drawn net “${n}”`); return p; }).filter(Boolean);
       app.scope.load({ timeDiv: 1e-3, traces });

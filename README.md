@@ -24,7 +24,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **Over 180 parts**, in the dock and the parts browser, with resistors and logic gates in US/ANSI or IEC symbols:
   - *Basics*: resistor, potentiometer (single and dual), capacitor, inductor, transformers, lamp, ground.
   - *Synthesizer*: keyboard (1 V an octave, with a sequencer), oscillator (VCO, with sync in and out: one oscillator can start another anew with each cycle), filter (VCF), envelope generator, gain cell (VCA), and knobs for a front panel, dragged up, down or sideways: a voltage between any two, a part of a signal, a switch, or a potentiometer, single or double.
-  - *Eurorack modules*: VCO, LFO, noise and sample & hold, mixer, VCF, ADSR, dual VCA, wavefolder, bucket brigade delay, reverb, kick, snare, hi-hat, clap, two sequencers and an output, to be patched with wires; and examples of what is inside such modules.
+  - *Eurorack modules*: VCO, LFO, noise and sample & hold, mixer, VCF, ADSR, dual VCA, wavefolder, bucket brigade delay, reverb, kick, snare, hi-hat, clap, four sequencers (eight steps, a drum pattern, and a melody or eight drums on a roll as long as you like) and an output, to be patched with wires; and examples of what is inside such modules.
   - *Sources*: DC, function generator (sine, square, triangle, sawtooth, pulse), voltage rail, current sources, the four
     controlled sources, and a sound file that plays into the circuit. *Switches*: switch, push buttons, changeover, relay.
   - *Semiconductors*: diode, Zener, LED, NPN/PNP, N/P-MOSFET, N/P-JFET, op-amp, voltage regulators (7805 and 7905, 5 to 24 V), optocoupler, vactrol.
@@ -65,7 +65,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
 - **Wiring by clicks**: click a terminal, click to put corners down, click a connection to finish; holding still
   puts a corner down too (Settings). With a finger, a drag on the board selects (two fingers move it), a long
   press opens the menu (or stops putting parts down), and a tap with another finger resting toggles selection.
-- **The maths** (the play button's menu too): the matrix the simulator solves at every step, live, with the parts behind each number; its equations written out; and the two triangles they are solved with. While
+- **The maths** (the play button's menu too): the matrix the simulator solves at every step, live, with the parts behind each number (tap one, or an equation, and they light up in the circuit); its equations written out; and the two triangles they are solved with. While
   the AC phasors are shown, all of it is in complex numbers, as amplitude and angle or as a + bj, colored by the angle.
 - **Analyses** (the play button's menu): time domain, DC operating point and AC phasors (voltages, currents and
   their arrows on the circuit itself, and for phasors each part's complex impedance), DC sweep and AC sweep (Bode plot, also in straight lines as drawn by hand, small-signal around the operating
@@ -126,7 +126,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   real and reactive power.
 - **Modules and sensors**: servo, 16 × 2 LCD (parallel or I²C), 128 × 64 OLED, WS2812 LEDs, ultrasonic, DHT11/22, motion,
   light, temperature, soil moisture, accelerometer, Bluetooth module, and a Wi-Fi module (ESP-01 with AT commands) that puts an Arduino on the app's network. What a sensor senses is set in the side panel.
-- **Examples**: 171 circuits (one for each simulation type among them), from an LED and a switch to a Wien bridge, an analog synthesizer, modular patches with drums, and the exercises of a lab on insulators. Buck, boost and
+- **Examples**: 172 circuits (one for each simulation type among them), from an LED and a switch to a Wien bridge, an analog synthesizer, modular patches with drums, and the exercises of a lab on insulators. Buck, boost and
   buck-boost converters keep their output while a knob takes the input over a whole range (3 to 9 V, 7 to 24 V, 5 to 24 V).
 - **Only what you need**: categories of parts and examples can be hidden (Settings → Shown categories), by hand or by answering a few questions, which the app also asks when it is first opened. Hidden parts keep working in the circuits that have them.
 - **Export** as PNG, JPEG, WebP, BMP, vector SVG or vector PDF (whole circuit, page, view or selection;

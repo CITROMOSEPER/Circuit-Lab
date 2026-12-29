@@ -1718,6 +1718,7 @@ class Editor {
 
     // what the oscilloscope shows, in its traces' colours: a wire's whole node (for its current, the wire), or the part
     if (live && settings.scope && app.scope?.traces.length) this.drawScoped(ctx, pre, net);
+    const maths = live && Instruments.panels.get(MATHS_ID); if (maths?.pick) maths.light(ctx, pre);      // (what was tapped in the maths window: js/maths.js)
 
     // wires
     for (const w of app.circuit.wires) {
@@ -1867,6 +1868,7 @@ class Editor {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (settings.showValues && (s >= 9 || !live)) this.drawLabels(ctx, live); else this.labelRects = [];
     if (res) drawResults(this, ctx, res);
+    if (maths?.pick) maths.tags(ctx, this);
     if (live) {
       this.drawHeld(ctx);
       if (h && !d && !this.placing && settings.tooltips) this.drawTooltip(ctx, h);

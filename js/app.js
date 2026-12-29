@@ -2147,7 +2147,7 @@ class App {
       return i;
     }
     if (p.type === 'range') {
-      const fmt = (x) => (p.fmt ? p.fmt(x) : p.max <= 1 && p.min >= 0 && p.key !== 'k' ? `${Math.round(x * 100)}%` : `${+(+x).toPrecision(4)}`);
+      const fmt = (x) => (p.fmt ? p.fmt(x, c.props) : p.max <= 1 && p.min >= 0 && p.key !== 'k' ? `${Math.round(x * 100)}%` : `${+(+x).toPrecision(4)}`);
       const snap = (t) => { const x = p.min + t * (p.max - p.min); return +(Math.round(x / p.step) * p.step).toFixed(6); };
       return this.slider(this.makeSlider(p.label), {
         get: () => (c.props[p.key] - p.min) / (p.max - p.min),

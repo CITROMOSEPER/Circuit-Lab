@@ -601,6 +601,28 @@ EM14 eu_out 1=N4
 ```
 settings: dt 0.000020833333333333333, rate 1
 
+### Four bars and a fill (Modular synth)
+Two melody sequencers, a bass and a lead, and a beat sequencer that leads them, four bars long. Turn your sound on, and press a sequencer’s screen to change what it plays.
+```
+EM1 eu_beats 1=KICK 2=SNARE 3=HAT 4=OPEN CLOCK_OUT=CLOCK START=START tempo=350m t1=1000100010001000100010001000100010001000100010001000100010000000 t2=0000100000001000000010000000100000001000000010000000100000101011 t3=0010001000100010001000100010001000100010001000100010001000000000 t4=000000000000000100000000000000010000000000000001
+EM2 eu_kick TRIG=KICK OUT=BD drive=300m
+EM3 eu_snare TRIG=SNARE OUT=SD
+EM4 eu_hat CLOSED=HAT OPEN=OPEN OUT=HH closed=350m open=400m
+EM5 eu_mix 1=BD 2=SD 3=HH OUT=DRUMS a=900m b=500m c=350m
+EM6 eu_notes CLOCK=CLOCK RESET=START CV=NOTE GATE=GATE len=700m song=A1;.;.;A1;.;.;A1;.;.;A1;.;.;A2;.;G1;.;F1;.;.;F1;.;.;F1;.;.;F1;.;.;F2;.;F1;.;C2;.;.;C2;.;.;C2;.;.;C2;.;.;C3;.;B1;.;G1;.;.;G1;.;.;G1;.;.;G1;.;.;G2;.;G#1;.
+EM7 eu_vco V/OCT=NOTE SAW=N1
+EM8 eu_vcf IN=N1 CV=ENV LP=BASS cut=300m res=400m cv=700m
+EM9 eu_eg GATE=GATE ENV=ENV a=0 d=500m s=200m r=300m
+EM10 eu_vca IN1=BASS CV1=ENV IN2=LEAD CV2=ENV2 MIX=SYNTHS a=700m b=500m
+EM11 eu_mix 1=SYNTHS 2=DRUMS OUT=N2 a=900m
+EM12 eu_verb IN=N2 OUT=N3 decay=400m mix=200m
+EM13 eu_out 1=N3
+EM14 eu_notes CLOCK=CLOCK RESET=START CV=NOTE2 GATE=GATE2 len=800m song=E4;_;_;.;A4;_;.;C5;_;_;B4;_;A4;_;.;.;C5;_;_;.;A4;_;.;F4;_;_;G4;_;A4;_;_;.;G4;_;_;.;E4;_;.;G4;_;_;C5;_;E5;_;.;.;D5;_;_;.;B4;_;.;G4;_;_;_;_;.;.;G#4;_
+EM15 eu_vco V/OCT=NOTE2 TRI=LEAD
+EM16 eu_eg GATE=GATE2 ENV=ENV2 a=150m d=600m r=450m
+```
+settings: dt 0.000020833333333333333, rate 1
+
 ### Wavefolder in a cave (Modular synth)
 A plain sine, folded by an envelope and a slow LFO, then echo and a long reverb. Turn your sound on, and move FOLD.
 ```

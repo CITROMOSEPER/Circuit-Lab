@@ -14,7 +14,7 @@ schematic, compiles the programs, simulates the circuit, and gives the file, pic
 
 1. Work out what the user wants, and design the circuit: real values, current-limiting resistors, pull-ups, decoupling where it
    matters. Ask only if the answer changes the circuit; otherwise choose and say what you chose.
-2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 171 working circuits to
+2. Look up the parts you use in `references/parts.md` (types, pins, values). `references/examples.md` has 172 working circuits to
    start from; `references/plc.md` PLC programs; `references/blocks.md` the boards' blocks. Search these files rather than reading them whole.
 3. Write the recipe (`recipe.json`) in a working folder, with the programs as files beside it.
 4. `python <this skill>/scripts/make.py recipe.json -o "<where the user wants it>/Name.crctlb"`
@@ -116,7 +116,8 @@ be written `"10k"`. `of`: the nets or parts to look at (`"OUT"`, `"R1 i"`).
 - `spectrum`: the lines in the last three quarters of the `run`, and the harmonics: let it take at least ten periods.
 - `maths`: the equations the simulator solves (A · x = b), one line for each unknown, with its value and the parts in it. Without `f`, those of the next time step, in which capacitors and coils are
   a resistor and a source; with `f`, those of the phasors at that frequency, in complex numbers (`"form": "polar"` for A∠φ). For explaining nodal analysis or checking a
-  calculation by hand; `"lines": 10` is enough of a large circuit. In the app: **The maths**, last in the menu beside the play button, live, with the matrix and its triangles.
+  calculation by hand; `"lines": 10` is enough of a large circuit. In the app: **The maths**, last in the menu beside the play button, live, with the matrix and its triangles; a click on
+  a number or an equation there lights up its nodes and parts in the circuit.
 
 A file doesn't remember an analysis: tell the user to choose it in the menu beside the play button (**Loop analysis**, **AC sweep**…) to see it there; the scope's
 traces are what the sweeps draw, so put those nets in `scope`. The scope's own spectrum is a button on it.
@@ -300,8 +301,11 @@ an instrument's electronics, with resistors and op-amps between them. To show wh
 - `dt` 1/48000 s, `rate` 1 and `fixed: true`, so that it plays live. Modules are quick; a patch of plain parts with diodes and op-amps may be too slow for that, and is then rendered: tell the user.
 - An `eu_out` (or a `speaker`) is what is heard. You can't listen to it: check the notes, the gates and the level (`MIX` some 2 to 6 V; more is distorted), look at its `spectrum`, and say that you haven't heard it.
 - All knobs go from 0 to 1. Voltages are ±5 V for sounds, 1 V an octave for pitch, 5 V for gates and triggers. `eu_vco` is at C4 (261.6 Hz) with `tune=0.5` and 0 V, and an octave is 1/6 of the knob (`tune=0.333`: C3); the report gives its Frequency.
-- `eu_seq`: eight steps, notes `n1` to `n8` (a semitone is 1/24 up from C4), `on` which of them sound. `eu_trig`: rows `t1` to `t4`, sixteen steps each. `tempo` is (BPM − 40) / 200. To keep them together, the
+- `eu_seq`: eight steps, notes `n1` to `n8` (a semitone is 1/24, up from the lowest note, which `low` sets: 0.5 is C4, an octave 1/6, 0 is C1), `on` which of them sound. `eu_trig`: rows `t1` to `t4`, sixteen steps each. `tempo` is (BPM − 40) / 200. To keep them together, the
   drum sequencer's `CLOCK_OUT` and `START` go to the other's `CLOCK` and `RESET`.
+- For anything longer than a bar: `eu_notes` with `song=C2;_;G2;.` (C0 to B8, a sixteenth for each piece, as many bars as needed), and `eu_beats` with eight rows `t1` to `t8` of any length (`names=Kick;Closed_hat`: name the rows after what their outputs `1` to `8` drive).
+  They go round after the last bar with something in it. Let one lead: its `CLOCK_OUT` to every other one's `CLOCK`, its `START` to their `RESET`; different lengths stay in step. See the example "Four bars and a fill".
+  In the app, a click on their screens opens the roll: notes and beats are put down there, and a drum's name is changed by clicking it while paused, or by holding it. Tell the user so.
 - A voice: V/OCT → `eu_vco` → `eu_vcf` → `eu_vca` → `eu_mix` → `eu_out`, and the gate → `eu_eg`, whose `ENV` goes to the `CV` of filter and amplifier. An amplifier with nothing at CV is always open.
 - `keyboard` plays by itself with `play=true bpm=110 song=C4;_;E4;.;G4`: a sixteenth for each piece, `_` holds a note, `.` is a rest. Or the user plays it.
 - `vco`: its `SYNC_OUT` to another one's `SYNC_IN` makes that one start anew with each cycle; its frequency then changes the tone, not the pitch.

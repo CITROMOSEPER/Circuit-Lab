@@ -1265,7 +1265,7 @@ const PART_ORDER = {
   Semiconductors: ['diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'opamp', 'reg78', 'reg79', 'optocoupler', 'vactrol'],
   'Mixed-signal': ['timer555', 'delaytimer', 'adc', 'dac'],
   Synthesizer: ['keyboard', 'knob', 'vco', 'vcf', 'envgen', 'vca'],
-  'Eurorack modules': ['eu_vco', 'eu_lfo', 'eu_noise', 'eu_mix', 'eu_vcf', 'eu_eg', 'eu_vca', 'eu_fold', 'eu_bbd', 'eu_verb', 'eu_kick', 'eu_snare', 'eu_hat', 'eu_clap', 'eu_seq', 'eu_trig', 'eu_out'],
+  'Eurorack modules': ['eu_vco', 'eu_lfo', 'eu_noise', 'eu_mix', 'eu_vcf', 'eu_eg', 'eu_vca', 'eu_fold', 'eu_bbd', 'eu_verb', 'eu_kick', 'eu_snare', 'eu_hat', 'eu_clap', 'eu_seq', 'eu_trig', 'eu_notes', 'eu_beats', 'eu_out'],
   Outputs: ['rgbled', 'seg7', 'ledmatrix', 'buzzer', 'buzzer_a', 'speaker', 'motor'],
   Instruments: ['voltmeter', 'ammeter', 'ohmmeter', 'dmm', 'oscilloscope', 'awg'],
   // boards, and what is wired to them

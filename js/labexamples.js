@@ -9,7 +9,7 @@ const EXAMPLE_ORDER = {
   Oscillators: ['555 oscillator', 'Astable multivibrator', 'Relaxation oscillator', 'Wien bridge oscillator'],
   Filters: ['Sallen–Key low-pass', 'Twin-T notch'],
   Sound: ['Music through effects', 'Analog synthesizer'],
-  'Modular synth': ['A first patch', 'Four drums and a bass', 'Wavefolder in a cave', 'Dice for a melody', 'Inside a VCO', 'Inside a wavefolder', 'Inside a kick drum'],
+  'Modular synth': ['A first patch', 'Four drums and a bass', 'Four bars and a fill', 'Wavefolder in a cave', 'Dice for a melody', 'Inside a VCO', 'Inside a wavefolder', 'Inside a kick drum'],
   'Simulation types': ['Two tones beating', 'Bias point', 'Phasors of a series circuit', 'Zener curve', 'Band-pass curve', 'Damping, step by step', 'Two hundred filters', 'Margins of a loop'],
   'Lab exercises: insulators': ['Insulation resistance', 'Surface resistance', 'Permittivity and loss factor', 'Ceramic capacitors by frequency'],
   Logic: ['Half adder', 'Full adder', 'SR latch from NAND gates', 'Counter with display', 'Delay timers', 'Staircase light'],
@@ -295,11 +295,11 @@ const EXAMPLE_ORDER = {
   const RACK = { dt: 1 / 48000, speed: 800, rate: 1, fixed: true };
   /** A rack: modules side by side, their jacks as id.JACK; cable(from, to, lane): straight to a neighbour, or along a line above or below the rack. */
   const rack = (b, y, list, x0 = 0, gap = 4) => {
-    const at = {}, types = {}; let x = x0;
-    for (const [id, type, props = {}] of list) { const q = boxOf({ type, x: 0, y: 0, rot: 0, props: { ...defaultProps(type), ...props } }), X = x - q[0]; b.c(type, X, y, props); types[id] = type; at[id] = pinsOf(type, X, y, props); x = X + q[2] + gap; }
+    const at = {}, mid = {}; let x = x0;
+    for (const [id, type, props = {}] of list) { const q = boxOf({ type, x: 0, y: 0, rot: 0, props: { ...defaultProps(type), ...props } }), X = x - q[0]; b.c(type, X, y, props); mid[id] = X; at[id] = pinsOf(type, X, y, props); x = X + q[2] + gap; }
     const pin = (s) => { const [id, n] = s.split('.'), p = at[id][n]; if (!p) throw new Error(s); return p; };
     /** The same net label at each of these jacks. */
-    const name = (net, ...jacks) => jacks.forEach((s) => { const [id, n] = s.split('.'), t = TYPES[types[id]]; b.net(net, ...pin(s), t.termNames.indexOf(n) >= t.jacksIn ? 0 : 2); });
+    const name = (net, ...jacks) => jacks.forEach((s) => { const [id] = s.split('.'), p = pin(s); b.net(net, ...p, p[0] > mid[id] ? 0 : 2); });
     return { pin, name,
       cable(from, to, d1 = 2, lane = null, d2 = 2) { const p = pin(from), q = pin(to); return lane === null ? b.w(...p, p[0] + d1, p[1], p[0] + d1, q[1], ...q) : b.w(...p, p[0] + d1, p[1], p[0] + d1, lane, q[0] - d2, lane, q[0] - d2, q[1], ...q); } };
   };
@@ -318,6 +318,17 @@ const EXAMPLE_ORDER = {
     D.name('KICK', 'T.1', 'K.TRIG'); D.name('SNARE', 'T.2', 'S.TRIG'); D.name('HAT', 'T.3', 'H.CLOSED'); D.name('CLAP', 'T.4', 'C.TRIG'); D.name('CLOCK', 'T.CLOCK_OUT'); D.name('START', 'T.START');
     D.name('BD', 'K.OUT', 'M.1'); D.name('SD', 'S.OUT', 'M.2'); D.name('HH', 'H.OUT', 'M.3'); D.name('CP', 'C.OUT', 'M.4'); D.name('DRUMS', 'M.OUT');
     B.name('CLOCK', 'Q.CLOCK'); B.name('START', 'Q.RESET'); B.name('NOTE', 'Q.CV', 'O.V/OCT'); B.name('GATE', 'Q.GATE', 'E.GATE'); B.cable('O.SAW', 'F.IN', 4); B.name('ENV', 'E.ENV', 'A.CV1', 'F.CV'); B.name('BASS', 'F.LP', 'A.IN1'); B.cable('A.OUT1', 'X.1', 4); B.name('DRUMS', 'X.2'); const out = B.cable('X.OUT', 'V.IN', 4); B.cable('V.OUT', 'P.1', 4);
+    return b.done(RACK, { timeDiv: 0.05, traces: [{ id: out, kind: 'v' }] });
+  });
+  synth('Four bars and a fill', 'Two melody sequencers, a bass and a lead, and a beat sequencer that leads them, four bars long. Turn your sound on, and press a sequencer’s screen to change what it plays.', () => {
+    const b = builder(), bar = (n, o, end) => `${n}${o} . . ${n}${o} . . ${n}${o} . . ${n}${o} . . ${n}${o + 1} . ${end} .`;
+    const bass = [bar('A', 1, 'G1'), bar('F', 1, 'F1'), bar('C', 2, 'B1'), bar('G', 1, 'G#1')].join(' '), lead = 'E4 _ _ . A4 _ . C5 _ _ B4 _ A4 _ . . C5 _ _ . A4 _ . F4 _ _ G4 _ A4 _ _ . G4 _ _ . E4 _ . G4 _ _ C5 _ E5 _ . . D5 _ _ . B4 _ . G4 _ _ _ _ . . G#4 _';
+    const beat = (a, last) => a.repeat(3) + last, D = rack(b, 0, [['T', 'eu_beats', { tempo: 0.35, t1: beat('1000100010001000', '1000100010000000'), t2: beat('0000100000001000', '0000100000101011'), t3: beat('0010001000100010', '0010001000000000'), t4: beat('0000000000000001', '') }], ['K', 'eu_kick', { drive: 0.3 }], ['S', 'eu_snare'], ['H', 'eu_hat', { closed: 0.35, open: 0.4 }], ['M', 'eu_mix', { a: 0.9, b: 0.5, c: 0.35 }]], 0, 8);
+    const B = rack(b, 24, [['Q', 'eu_notes', { song: bass, len: 0.7 }], ['O', 'eu_vco'], ['F', 'eu_vcf', { cut: 0.3, res: 0.4, cv: 0.7 }], ['E', 'eu_eg', { a: 0, d: 0.5, s: 0.2, r: 0.3 }], ['A', 'eu_vca', { a: 0.7, b: 0.5 }], ['X', 'eu_mix', { a: 0.9, b: 0.7 }], ['V', 'eu_verb', { decay: 0.4, mix: 0.2 }], ['P', 'eu_out']], 0, 8);
+    const L = rack(b, 48, [['Q', 'eu_notes', { song: lead, len: 0.8 }], ['O', 'eu_vco'], ['E', 'eu_eg', { a: 0.15, d: 0.6, s: 0.6, r: 0.45 }]], 0, 8);
+    D.name('CLOCK', 'T.CLOCK_OUT'); D.name('START', 'T.START'); for (const [n, a, z] of [['KICK', 'T.1', 'K.TRIG'], ['SNARE', 'T.2', 'S.TRIG'], ['HAT', 'T.3', 'H.CLOSED'], ['OPEN', 'T.4', 'H.OPEN'], ['BD', 'K.OUT', 'M.1'], ['SD', 'S.OUT', 'M.2'], ['HH', 'H.OUT', 'M.3']]) D.name(n, a, z); D.name('DRUMS', 'M.OUT');
+    B.name('CLOCK', 'Q.CLOCK'); B.name('START', 'Q.RESET'); B.name('NOTE', 'Q.CV', 'O.V/OCT'); B.name('GATE', 'Q.GATE', 'E.GATE'); B.cable('O.SAW', 'F.IN', 4); B.name('ENV', 'E.ENV', 'A.CV1', 'F.CV'); B.name('BASS', 'F.LP', 'A.IN1'); B.name('LEAD', 'A.IN2'); B.name('ENV2', 'A.CV2'); B.name('SYNTHS', 'A.MIX', 'X.1'); B.name('DRUMS', 'X.2'); const out = B.cable('X.OUT', 'V.IN', 4); B.cable('V.OUT', 'P.1', 4);
+    L.name('CLOCK', 'Q.CLOCK'); L.name('START', 'Q.RESET'); L.name('NOTE2', 'Q.CV', 'O.V/OCT'); L.name('GATE2', 'Q.GATE', 'E.GATE'); L.name('LEAD', 'O.TRI'); L.name('ENV2', 'E.ENV');
     return b.done(RACK, { timeDiv: 0.05, traces: [{ id: out, kind: 'v' }] });
   });
   synth('Wavefolder in a cave', 'A plain sine, folded by an envelope and a slow LFO, then echo and a long reverb. Turn your sound on, and move FOLD.', () => {

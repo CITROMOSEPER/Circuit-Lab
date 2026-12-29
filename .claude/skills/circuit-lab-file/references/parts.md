@@ -406,16 +406,28 @@ Noise in three quick bursts and a tail, as hands never clap at quite the same mo
 - values: `tone` TONE = 400m; `spread` SPREAD = 400m; `decay` DECAY = 500m
 
 ### `eu_seq` Sequencer Module
-Eight steps, each with a knob for its note and a field to switch it off. A clock at CLOCK sets the pace; without one, TEMPO does.
+Eight steps, each with a knob for its note and a field to switch it off. OCTAVE is the lowest note the knobs reach; they go two octaves up from there. A clock at CLOCK sets the pace; without one, TEMPO does.
 - pins: CLOCK@-18,3  RESET@-18,5  CV@18,-1  GATE@18,1  CLOCK_OUT@18,3
 - box: -18 -8 18 8
-- values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `len` GATE = 500m; `play` RUN = true; `n1` NOTE 1 = 0; `n2` NOTE 2 = 292m; `n3` NOTE 3 = 500m; `n4` NOTE 4 = 417m; `n5` NOTE 5 = 0; `n6` NOTE 6 = 292m; `n7` NOTE 7 = 625m; `n8` NOTE 8 = 500m; `on` which of the eight steps sound = 11111111
+- values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `low` OCTAVE = 500m; `len` GATE = 500m; `play` RUN = true; `n1` NOTE 1 = 0; `n2` NOTE 2 = 292m; `n3` NOTE 3 = 500m; `n4` NOTE 4 = 417m; `n5` NOTE 5 = 0; `n6` NOTE 6 = 292m; `n7` NOTE 7 = 625m; `n8` NOTE 8 = 500m; `on` which of the eight steps sound = 11111111
 
 ### `eu_trig` Drum Sequencer Module
 Four rows of sixteen steps; each lit one sends a trigger. CLOCK and START keep other sequencers in step. SWING delays every second step.
 - pins: CLOCK@-18,3  RESET@-18,5  1@18,-4  2@18,-2  3@18,0  4@18,2  CLOCK_OUT@18,4  START@18,6
 - box: -18 -8 18 8
 - values: `tempo` TEMPO = 400m; `steps` STEPS = 1; `swing` SWING = 0; `play` RUN = true; `t1` the sixteen steps of row 1, 1 where it plays = 1000100010001000; `t2` the sixteen steps of row 2, 1 where it plays = 0000100000001000; `t3` the sixteen steps of row 3, 1 where it plays = 1010101010101010; `t4` the sixteen steps of row 4, 1 where it plays = 0000000000000000
+
+### `eu_notes` Melody Sequencer Module
+A melody as long as you like, from C0 up to B8. Press its screen for the roll: there you put down notes, hold them and move them. CLOCK takes the pace from another sequencer.
+- pins: CLOCK@-18,0  RESET@-18,2  CV@18,-2  GATE@18,0  CLOCK_OUT@18,2  START@18,4
+- box: -18 -8 18 8
+- values: `tempo` TEMPO = 400m; `swing` SWING = 0; `len` GATE = 500m; `play` RUN = true; `song` its melody, a sixteenth for each piece: a note (C2, F#3), _ holds the last one, . is a rest = C3;.;C4;.;G3;.;D#4;.;C3;.;C4;.;G3;.;A#3;.
+
+### `eu_beats` Beat Sequencer Module
+Eight drums, for as many bars as you like. Press its screen for the roll, and put down the beats there. A step sends a trigger to each drum that has a beat on it. CLOCK and START lead other sequencers.
+- pins: CLOCK@-18,-4  RESET@-18,-2  1@18,-7  2@18,-5  3@18,-3  4@18,-1  5@18,1  6@18,3  7@18,5  8@18,7  CLOCK_OUT@-18,0  START@-18,2
+- box: -18 -8 18 8
+- values: `tempo` TEMPO = 400m; `swing` SWING = 0; `play` RUN = true; `names` what its eight rows are called = Kick;Snare;Closed_hat;Open_hat;Clap; `t1` row 1, a sixteenth for each figure, 1 where it plays, for as many bars as needed = 1000100010001; `t2` row 2, a sixteenth for each figure, 1 where it plays, for as many bars as needed = 0000100000001; `t3` row 3, a sixteenth for each figure, 1 where it plays, for as many bars as needed = 1010101010101; `t4` row 4, a sixteenth for each figure, 1 where it plays, for as many bars as needed = 000000000000001; `t5` row 5, a sixteenth for each figure, 1 where it plays, for as many bars as needed; `t6` row 6, a sixteenth for each figure, 1 where it plays, for as many bars as needed; `t7` row 7, a sixteenth for each figure, 1 where it plays, for as many bars as needed; `t8` row 8, a sixteenth for each figure, 1 where it plays, for as many bars as needed
 
 ### `eu_out` Output Module
 Plays what comes in through your speakers. The lights show how loud it is; red is too much.

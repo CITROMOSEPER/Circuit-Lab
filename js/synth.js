@@ -359,84 +359,159 @@ def('keyboard', {
   measure: (el, S) => ({ v: S.V(el.n[0]), i: 0 }),
   readout: (el, S) => [['Note played', noteName(el.st.note)], ['CV', fmtSI(S.V(el.n[0]), 'V', 4)], ['Gate', el.st.on ? 'high' : 'low']],
   open(app, c) { Instruments.open(app, c); }, openLabel: 'Open the sequencer', panel: () => SeqPanel,
+  roll: { low: keyLow, rows: (c) => 12 * keyOct(c), len: (c) => songOf(c.props.song).n, bpm: { min: 20, max: 400, get: (p) => +p.bpm, set: (v) => ['bpm', v] }, jump(el, i) { el.st.pos = i; } },
   inspect(app, host, c) { app.actions(host, [['inspector', 'Sequencer', () => Instruments.open(app, c)]]).classList.add('one'); },
 });
 
-/* The keyboard's sequencer, in a window of its own: a roll without an end, its keys (which play) up the side, a column for each sixteenth. It goes round at the
-   end of the last bar that has a note in it. Press an empty place for a note, and drag to the right to hold it or up and down to move it; press a
-   note to take it away. Along the top: the bars; pressed there, it plays from there; dragged, the roll moves (as with two fingers anywhere). */
-const SEQ_X = 46, SEQ_Y = 20, SEQ_W = 24, SEQ_H = 14;
+/* A sequencer in a window of its own (the keyboard's, and those of js/euro.js): a roll without an end, its keys (which play) up the side, a column for each sixteenth. It goes round
+   at the end of the last bar that has a note in it. Press an empty place for a note, and drag to the right to hold it or up and down to move it; press a
+   note to take it away. Along the top: the bars; pressed there, it plays from there; dragged, the roll moves (as with two fingers anywhere).
+   The part says in `roll`: low and rows (its lowest note, how many there are), len (how many steps it goes round), bpm: { min, max, get(p), set: its value and what it is set to },
+   jump(el, i): it plays on from step i; and led(el), if there is such a thing: whether another one's clock sets its pace. */
+const SEQ_Y = 20, SEQ_W = 24;
 class SeqPanel extends InstrPanel {
   constructor(app, elId, type) { super(app, elId, type, 700); }
+  get of() { return TYPES[this.type].roll; }
+  get rh() { return 14; }                              // (how high a row is, how wide the column at the left)
+  get cx() { return 46; }
+  low(c = this.el().c) { return this.of.low(c); }
   grow(on) { this.big = on; this.root.classList.toggle('full', on); this.front(); this.build(); }
   close() { if (this.big) { this.grow(false); return; } super.close(); }
   words() { return [...songOf(this.p.song)]; }
-  put(list) { const el = this.el(); if (!el) return; const l = Array.from(list, (w) => (w === '_' ? '_' : typeof w === 'number' ? noteName(w, '#') : '.')); while (l.length && l[l.length - 1] === '.') l.pop(); el.c.props.song = l.join(' '); this.sig = JSON.stringify(el.c.props); this.changed(false); this.dirty = true; }
+  put(list) { const l = Array.from(list, (w) => (w === '_' ? '_' : typeof w === 'number' ? noteName(w, '#') : '.')); while (l.length && l[l.length - 1] === '.') l.pop(); this.write({ song: l.join(' ') }); }
+  write(props) { const el = this.el(); if (!el) return; Object.assign(el.c.props, props); this.sig = JSON.stringify(el.c.props); this.changed(false); this.dirty = true; }
+  wipe() { this.put([]); }
+  help() { return 'Press for a note and drag right to hold it. Press a note to take it away. It goes round after the last bar with a note in it.'; }
+  /** Where the roll is to begin with: how far down. */
+  first(el) { const w = this.words().filter((x) => typeof x === 'number'), mid = w.length ? (Math.max(...w) + Math.min(...w)) / 2 : this.of.mid ?? this.low(el.c) + this.rows / 2; return (this.low(el.c) + this.rows - mid) * this.rh - this.roll.clientHeight / 2; }
   render(el) {
     // over the whole window, or back
     const big = document.createElement('button'); big.type = 'button'; big.className = 'ibtn sm seq-big'; big.innerHTML = document.querySelector('#cd-big').innerHTML; big.title = this.big ? 'Exit full screen' : 'Full screen'; big.setAttribute('aria-label', big.title); big.onclick = () => this.grow(!this.big); this.tools.append(big);
-    const p = el.c.props, top = document.createElement('div'); top.className = 'ipills';
+    const p = el.c.props, top = document.createElement('div'), B = this.of.bpm; top.className = 'ipills';
     const run = this.pill(p.play ? 'Pause' : 'Play', () => { this.set('play', !this.p.play); }, !!p.play), back = this.pill('Reset', () => { const e = this.el(); if (e) { e.c._rewind = true; e.st.pos = 0; this.roll.scrollLeft = 0; this.seen = [0, this.roll.scrollTop]; this.app.editor.dirty = this.dirty = true; } });
-    top.append(run, back, this.number(+p.bpm, 'BPM', (v) => this.set('bpm', v), { min: 20, max: 400 }), this.pill('Clear', () => this.put([]))); this.body.appendChild(top);
-    this.rows = 12 * keyOct(el.c);
+    top.append(run, back, ...(this.of.led?.(el) ? [] : [this.number(B.get(p), 'BPM', (v) => this.set(...B.set(v)), { min: B.min, max: B.max })]), this.pill('Clear', () => this.wipe())); this.body.appendChild(top);
+    this.rows = this.of.rows(el.c);
     const seen = this.seen, roll = this.roll = document.createElement('div'), far = this.far = document.createElement('div'); roll.className = 'seq-roll'; roll.append(far); this.body.appendChild(roll);
     const cv = this.cv = this.screen(far, 100); this.fingers = new Map(); this.hold = this.pan = null;
-    this.note(this.body, 'Press for a note and drag right to hold it. Press a note to take it away. It goes round after the last bar with a note in it.');
+    this.note(this.body, this.help());
     roll.addEventListener('scroll', () => { if (this.roll === roll && roll.isConnected) this.seen = [roll.scrollLeft, roll.scrollTop]; this.dirty = true; if (!this.led) this.looked = performance.now(); this.led = false; this.reach(); });
     cv.addEventListener('pointerdown', (e) => this.press(e)); cv.addEventListener('pointermove', (e) => this.drag(e)); for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => this.lift(e));
     this.dirty = true; this.reach();
-    if (seen) [roll.scrollLeft, roll.scrollTop] = seen; else { const w = this.words().filter((x) => typeof x === 'number'), mid = w.length ? (Math.max(...w) + Math.min(...w)) / 2 : keyLow(el.c) + this.rows / 2; roll.scrollTop = (keyLow(el.c) + this.rows - mid) * SEQ_H - roll.clientHeight / 2; }
+    if (seen) [roll.scrollLeft, roll.scrollTop] = seen; else roll.scrollTop = this.first(el);
   }
   /** As much roll as there is something on, or as was looked at, and some more. */
   reach() {
-    const R = this.roll, W = R.clientWidth, H = Math.min(R.clientHeight, SEQ_Y + this.rows * SEQ_H), steps = Math.max(songOf(this.p.song).n + 2 * BAR, Math.ceil((R.scrollLeft + 2 * W) / SEQ_W));
-    this.far.style.width = SEQ_X + steps * SEQ_W + 'px'; this.far.style.height = SEQ_Y + this.rows * SEQ_H + 'px'; this.cv.style.width = W + 'px'; this.cv.style.height = H + 'px';
+    const R = this.roll, W = R.clientWidth, H = Math.min(R.clientHeight, SEQ_Y + this.rows * this.rh), steps = Math.max(this.of.len(this.el().c) + 2 * BAR, Math.ceil((R.scrollLeft + 2 * W) / SEQ_W));
+    this.far.style.width = this.cx + steps * SEQ_W + 'px'; this.far.style.height = SEQ_Y + this.rows * this.rh + 'px'; this.cv.style.width = W + 'px'; this.cv.style.height = H + 'px';
   }
-  where(e) { const b = this.cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, low = keyLow(this.el().c); return { x, y, i: Math.max(0, Math.floor((x - SEQ_X + this.roll.scrollLeft) / SEQ_W)), note: low + this.rows - 1 - clamp(Math.floor((y - SEQ_Y + this.roll.scrollTop) / SEQ_H), 0, this.rows - 1), top: y < SEQ_Y, keys: x < SEQ_X && y >= SEQ_Y }; }
+  where(e) { const b = this.cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, row = clamp(Math.floor((y - SEQ_Y + this.roll.scrollTop) / this.rh), 0, this.rows - 1); return { x, y, row, i: Math.max(0, Math.floor((x - this.cx + this.roll.scrollLeft) / SEQ_W)), note: this.low() + this.rows - 1 - row, top: y < SEQ_Y, keys: x < this.cx && y >= SEQ_Y }; }
   /** Which step the note that sounds at step i began at, or −1. */
   start(l, i) { let k = i; while (k > 0 && l[k] === '_') k--; return typeof l[k] === 'number' ? k : -1; }
-  press(e) {
-    const w = this.where(e), c = this.el().c; e.preventDefault(); try { this.cv.setPointerCapture(e.pointerId); } catch { /* (gone already) */ }
-    if (w.keys) { Keys.down(c, w.note - keyLow(c), { id: 'q' + e.pointerId, shift: e.shiftKey }); this.fingers.set(e.pointerId, 'key'); this.app.editor.dirty = this.dirty = true; return; }
-    this.fingers.set(e.pointerId, 'roll');
-    if (e.pointerType === 'touch' && [...this.fingers.values()].filter((v) => v === 'roll').length > 1) { if (this.hold) { this.put(this.hold.was); this.hold = null; } this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY, l: this.roll.scrollLeft, t: this.roll.scrollTop }; return; }
-    if (w.top) { this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY, l: this.roll.scrollLeft, t: this.roll.scrollTop, bar: w.x >= SEQ_X ? w.i : null }; return; }
+  // the keys at the left: pressed, slid along, let go
+  keyDown(w, e, id) { Keys.down(this.el().c, w.note - this.low(), { id, shift: e.shiftKey }); }
+  keyMove(w, id) { return Keys.slide(this.el().c, w.note - this.low(), id); }
+  keyUp(id, c = this.el().c) { Keys.up(c, id); }
+  // a finger on the roll: put down (what it begins: this.hold, with `was`, how it was before), moved along
+  begin(w, e) {
     const l = this.words(), was = l.slice(), k = this.start(l, w.i), cut = (from) => { for (let q = from; q < l.length && l[q] === '_'; q++) l[q] = null; };
     if (k >= 0 && l[k] === w.note) { if (k === w.i) { l[k] = null; cut(k + 1); } else cut(w.i); this.put(l); return; }
     cut(w.i + 1); l[w.i] = w.note; this.hold = { id: e.pointerId, i: w.i, note: w.note, to: w.i, was }; this.put(l);
   }
+  go(h, { i, note }) {
+    const l = this.words(), to = Math.max(h.i, i); if (to === h.to && note === h.note) return;
+    for (let q = h.i + 1; q <= Math.max(h.to, to); q++) l[q] = q <= to ? '_' : null; if (l[to + 1] === '_') l[to + 1] = null; l[h.i] = note; h.to = to; h.note = note; this.put(l);
+  }
+  press(e) {
+    const w = this.where(e); e.preventDefault(); try { this.cv.setPointerCapture(e.pointerId); } catch { /* (gone already) */ }
+    if (w.keys) { this.keyDown(w, e, 'q' + e.pointerId); this.fingers.set(e.pointerId, 'key'); this.app.editor.dirty = this.dirty = true; return; }
+    this.fingers.set(e.pointerId, 'roll');
+    if (e.pointerType === 'touch' && [...this.fingers.values()].filter((v) => v === 'roll').length > 1) { if (this.hold) { this.put(this.hold.was); this.hold = null; } this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY, l: this.roll.scrollLeft, t: this.roll.scrollTop }; return; }
+    if (w.top) { this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY, l: this.roll.scrollLeft, t: this.roll.scrollTop, bar: w.x >= this.cx ? w.i : null }; return; }
+    this.begin(w, e);
+  }
   drag(e) {
     const h = this.hold, n = this.pan;
     if (n?.id === e.pointerId) { if (Math.hypot(e.clientX - n.x, e.clientY - n.y) > 4) n.moved = true; if (n.moved) { this.roll.scrollLeft = n.l - e.clientX + n.x; if (n.bar === undefined) this.roll.scrollTop = n.t - e.clientY + n.y; } return; }
-    if (this.fingers.get(e.pointerId) === 'key') { const w = this.where(e), c = this.el().c; if (Keys.slide(c, w.note - keyLow(c), 'q' + e.pointerId)) this.app.editor.dirty = this.dirty = true; return; }
-    if (h?.id !== e.pointerId) return; const { i, note } = this.where(e), l = this.words(), to = Math.max(h.i, i); if (to === h.to && note === h.note) return;
-    for (let q = h.i + 1; q <= Math.max(h.to, to); q++) l[q] = q <= to ? '_' : null; if (l[to + 1] === '_') l[to + 1] = null; l[h.i] = note; h.to = to; h.note = note; this.put(l);
+    if (this.fingers.get(e.pointerId) === 'key') { if (this.keyMove(this.where(e), 'q' + e.pointerId)) this.app.editor.dirty = this.dirty = true; return; }
+    if (h?.id === e.pointerId) this.go(h, this.where(e));
   }
   lift(e) {
-    if (this.fingers.get(e.pointerId) === 'key') { Keys.up(this.el().c, 'q' + e.pointerId); this.app.editor.dirty = this.dirty = true; }
-    const n = this.pan; if (n?.id === e.pointerId) { if (!n.moved && n.bar != null) { const el = this.el(), N = songOf(this.p.song).n; if (N) { el.st.pos = n.bar % N; this.dirty = true; } } this.pan = null; }
+    if (this.fingers.get(e.pointerId) === 'key') { this.keyUp('q' + e.pointerId); this.app.editor.dirty = this.dirty = true; }
+    const n = this.pan; if (n?.id === e.pointerId) { if (!n.moved && n.bar != null) { const el = this.el(), N = this.of.len(el.c); if (N) { this.of.jump(el, n.bar % N); this.app.editor.dirty = this.dirty = true; } } this.pan = null; }
     if (this.hold?.id === e.pointerId) this.hold = null; this.fingers.delete(e.pointerId);
   }
-  closing() { const c = this.el()?.c; if (c) for (const id of this.fingers?.keys() || []) Keys.up(c, 'q' + id); }
+  closing() { const c = this.el()?.c; if (c) for (const id of this.fingers?.keys() || []) this.keyUp('q' + id, c); }
+  /** What sounds, and what is written: when neither changes, nothing is drawn again. */
+  lit(el) { const D = new Set((el.c._down || []).map((k) => k + this.low(el.c))); if (!D.size && el.st.on) D.add(el.st.note); return D; }
+  text(p) { return p.song; }
   tick(el) {
-    const R = this.roll, c = el.c, song = songOf(c.props.song), n = song.n, pos = c._rewind ? 0 : Math.min(el.st.pos || 0, Math.max(0, n - 1e-9)), at = n ? Math.floor(pos) : -1, D = new Set((c._down || []).map((k) => k + keyLow(c))); if (!D.size && el.st.on) D.add(el.st.note);
-    const sig = `${at}|${[...D]}|${R.clientWidth}|${c.props.song}`; if (!this.dirty && sig === this.was) return; this.was = sig; this.dirty = false;
+    const R = this.roll, c = el.c, n = this.of.len(c), pos = c._rewind ? 0 : Math.min(el.st.pos || 0, Math.max(0, n - 1e-9)), at = n ? Math.floor(pos) : -1, D = this.lit(el);
+    const sig = `${at}|${[...D]}|${R.clientWidth}|${this.text(c.props)}`; if (!this.dirty && sig === this.was) return; this.was = sig; this.dirty = false;
     // it follows what plays, unless someone just looked elsewhere
-    if (c.props.play && this.app.running && at >= 0 && !this.hold && !this.pan && performance.now() - (this.looked || 0) > 2500) { const x = at * SEQ_W, W = R.clientWidth - SEQ_X; if (x < R.scrollLeft || x > R.scrollLeft + W - SEQ_W) { this.led = true; R.scrollLeft = Math.floor(at / 4) * 4 * SEQ_W; } }
+    if (c.props.play && this.app.running && at >= 0 && !this.hold && !this.pan && performance.now() - (this.looked || 0) > 2500) { const x = at * SEQ_W, W = R.clientWidth - this.cx; if (x < R.scrollLeft || x > R.scrollLeft + W - SEQ_W) { this.led = true; R.scrollLeft = Math.floor(at / 4) * 4 * SEQ_W; } }
     this.reach(); const f = this.fit(this.cv); if (!f) { this.dirty = true; return; }
-    const { ctx, W, H } = f, low = keyLow(c), top = low + this.rows - 1, sx = R.scrollLeft, sy = R.scrollTop, X = (i) => SEQ_X + i * SEQ_W - sx, Y = (q) => SEQ_Y + (top - q) * SEQ_H - sy, ink = this.css('--ink'), dim = this.css('--ink-2'), acc = this.css('--accent') || '#0a84ff', i0 = Math.floor(sx / SEQ_W), i1 = Math.ceil((sx + W) / SEQ_W), q1 = Math.min(top, top - Math.floor(sy / SEQ_H)), q0 = Math.max(low, top - Math.ceil((sy + H) / SEQ_H));
-    ctx.save(); ctx.beginPath(); ctx.rect(SEQ_X, SEQ_Y, W, H); ctx.clip();
-    for (let q = q0; q <= q1; q++) { ctx.fillStyle = isBlack(q) ? 'rgba(120,120,128,0.20)' : 'rgba(120,120,128,0.07)'; ctx.fillRect(SEQ_X, Y(q), W, SEQ_H - 1); }
+    const { ctx, W, H } = f, CX = this.cx, rh = this.rh, sx = R.scrollLeft, sy = R.scrollTop, X = (i) => CX + i * SEQ_W - sx, Y = (row) => SEQ_Y + row * rh - sy, ink = this.css('--ink'), dim = this.css('--ink-2'), acc = this.css('--accent') || '#0a84ff', i0 = Math.floor(sx / SEQ_W), i1 = Math.ceil((sx + W) / SEQ_W), r0 = Math.floor(sy / rh), r1 = Math.min(this.rows - 1, Math.ceil((sy + H) / rh)), v = { ctx, W, X, Y, i0, i1, r0, r1, D, ink, dim, acc };
+    ctx.save(); ctx.beginPath(); ctx.rect(CX, SEQ_Y, W, H); ctx.clip();
+    for (let r = r0; r <= r1; r++) { ctx.fillStyle = this.dark(c, r) ? 'rgba(120,120,128,0.20)' : 'rgba(120,120,128,0.07)'; ctx.fillRect(CX, Y(r), W, rh - 1); }
     ctx.strokeStyle = dim; ctx.lineWidth = 1; for (let i = i0; i <= i1; i++) { ctx.globalAlpha = i % BAR === 0 ? 0.7 : i % 4 === 0 ? 0.32 : 0.1; ctx.beginPath(); ctx.moveTo(Math.round(X(i)) + 0.5, SEQ_Y); ctx.lineTo(Math.round(X(i)) + 0.5, H); ctx.stroke(); } ctx.globalAlpha = 1;
     if (X(n) < W) { ctx.fillStyle = 'rgba(120,120,128,0.16)'; ctx.fillRect(X(n), SEQ_Y, W, H); }                    // (after the end: not played)
     if (at >= 0) { ctx.fillStyle = acc; ctx.globalAlpha = 0.18; ctx.fillRect(X(at), SEQ_Y, SEQ_W, H); ctx.globalAlpha = 1; }
-    for (let i = 0; i < song.length; i++) if (typeof song[i] === 'number' && song[i] >= low && song[i] <= top) { let k = i + 1; while (song[k] === '_') k++; ctx.fillStyle = acc; ctx.beginPath(); ctx.roundRect(X(i) + 1, Y(song[i]), (k - i) * SEQ_W - 2, SEQ_H - 1, 4); ctx.fill(); }
-    if (n) { ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(n), SEQ_Y); ctx.lineTo(X(n), H); ctx.stroke(); } ctx.restore();
-    ctx.save(); ctx.beginPath(); ctx.rect(0, SEQ_Y, SEQ_X, H); ctx.clip();
-    for (let q = q0; q <= q1; q++) { const b = isBlack(q), d = D.has(q); ctx.fillStyle = d ? (b ? '#0a84ff' : '#6cb8ff') : b ? '#1c1c1f' : '#f9f9fb'; ctx.beginPath(); ctx.roundRect(1, Y(q), SEQ_X - 4, SEQ_H - 1, [0, 3, 3, 0]); ctx.fill(); if (b && d) { ctx.strokeStyle = '#d6ebff'; ctx.lineWidth = 1.5; ctx.stroke(); } else if (!b) { ctx.strokeStyle = '#c4c4ca'; ctx.lineWidth = 0.75; ctx.stroke(); } if (q % 12 === 0) { ctx.fillStyle = '#5b5b60'; ctx.font = `600 9.5px ${FONT}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(noteName(q), SEQ_X - 7, Y(q) + SEQ_H / 2); } }
-    ctx.restore(); ctx.save(); ctx.beginPath(); ctx.rect(SEQ_X, 0, W, SEQ_Y); ctx.clip(); ctx.font = `600 10.5px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    this.notes(v, c); if (n) { ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(n), SEQ_Y); ctx.lineTo(X(n), H); ctx.stroke(); } ctx.restore();
+    ctx.save(); ctx.beginPath(); ctx.rect(0, SEQ_Y, CX, H); ctx.clip(); this.side(v, c);
+    ctx.restore(); ctx.save(); ctx.beginPath(); ctx.rect(CX, 0, W, SEQ_Y); ctx.clip(); ctx.font = `600 10.5px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     for (let b = Math.floor(i0 / BAR); b * BAR <= i1; b++) { ctx.fillStyle = b * BAR < n ? ink : dim; ctx.fillText(String(b + 1), X(b * BAR) + 5, SEQ_Y / 2); } if (at >= 0) { ctx.fillStyle = acc; ctx.beginPath(); ctx.roundRect(X(at), SEQ_Y - 5, SEQ_W, 4, 2); ctx.fill(); } ctx.restore();
   }
+  // what differs from roll to roll: which rows are darker, what is on it, the column at its left
+  dark(c, r) { return isBlack(this.low(c) + this.rows - 1 - r); }
+  notes({ ctx, X, Y, acc }, c) {
+    const song = songOf(c.props.song), top = this.low(c) + this.rows - 1; for (let i = 0; i < song.length; i++) if (typeof song[i] === 'number' && song[i] >= this.low(c) && song[i] <= top) { let k = i + 1; while (song[k] === '_') k++; ctx.fillStyle = acc; ctx.beginPath(); ctx.roundRect(X(i) + 1, Y(top - song[i]), (k - i) * SEQ_W - 2, this.rh - 1, 4); ctx.fill(); }
+  }
+  side({ ctx, Y, r0, r1, D }, c) {
+    for (let r = r0; r <= r1; r++) { const q = this.low(c) + this.rows - 1 - r, b = isBlack(q), d = D.has(q); ctx.fillStyle = d ? (b ? '#0a84ff' : '#6cb8ff') : b ? '#1c1c1f' : '#f9f9fb'; ctx.beginPath(); ctx.roundRect(1, Y(r), this.cx - 4, this.rh - 1, [0, 3, 3, 0]); ctx.fill(); if (b && d) { ctx.strokeStyle = '#d6ebff'; ctx.lineWidth = 1.5; ctx.stroke(); } else if (!b) { ctx.strokeStyle = '#c4c4ca'; ctx.lineWidth = 0.75; ctx.stroke(); } if (q % 12 === 0) { ctx.fillStyle = '#5b5b60'; ctx.font = `600 9.5px ${FONT}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(noteName(q), this.cx - 7, Y(r) + this.rh / 2); } }
+  }
+}
+
+/* The same for drums: a row for each, whose names at the left play it. Press a place for a beat, or a beat to take it away, and drag to go on so. */
+const BEATS = 8, beatRow = (p, k) => String(p['t' + (k + 1)] || ''), beatNames = (c) => { const l = String(c.props.names || '').split(',').map((s) => s.trim()); return range(BEATS, (k) => l[k] || String(k + 1)); };
+/** How many steps there are to go round: whole bars, one at least. */
+const beatLen = (p) => { let n = 0; for (let k = 0; k < BEATS; k++) n = Math.max(n, beatRow(p, k).lastIndexOf('1') + 1); return Math.max(1, Math.ceil(n / BAR)) * BAR; };
+class BeatPanel extends SeqPanel {
+  get rh() { const h = this.roll?.clientHeight; return h ? clamp(Math.floor((h - SEQ_Y) / BEATS), 26, 60) : 30; }      // (the rows fill the window)
+  get cx() { return 92; }
+  low() { return 0; }
+  put(rows) { this.write(Object.fromEntries(rows.map((s, k) => ['t' + (k + 1), s.replace(/0+$/, '')]))); }
+  words() { const p = this.p; return range(BEATS, (k) => beatRow(p, k)); }
+  wipe() { this.put(range(BEATS, () => '')); }
+  help() { return 'Press for a beat, or drag to put down several. Press a beat to take it away. The names at the left play the drums; to change one, click it while paused, or hold it. It goes round after the last bar with a beat in it.'; }
+  first() { return 0; }
+  paint(row, a, b, on) { const l = this.words(), s = l[row].padEnd(b + 1, '0').split(''); for (let i = a; i <= b; i++) s[i] = on ? '1' : '0'; l[row] = s.join(''); this.put(l); }
+  begin(w, e) { const was = this.words(), on = was[w.row][w.i] !== '1'; this.hold = { id: e.pointerId, row: w.row, i: w.i, on, was }; this.paint(w.row, w.i, w.i, on); }
+  go(h, { i }) { if (i === h.i) return; this.paint(h.row, Math.min(i, h.i), Math.max(i, h.i), h.on); h.i = i; }
+  // the names: pressed, they play; held, or clicked while nothing plays, they can be written
+  keyDown(w, e, id) { (this.el().c._hits ||= new Map()).set(id, w.row); clearTimeout(this.held?.t); this.held = { id, row: w.row, t: setTimeout(() => { this.held = null; this.keyUp(id); this.app.editor.dirty = this.dirty = true; this.rename(w.row); }, 500) }; }
+  keyMove(w, id) { const H = this.el().c._hits; if (!H?.has(id) || H.get(id) === w.row) return false; H.set(id, w.row); this.letBe(); return true; }
+  keyUp(id, c = this.el().c) { c._hits?.delete(id); }
+  letBe() { clearTimeout(this.held?.t); this.held = null; }
+  lift(e) { const h = this.held, mine = h?.id === 'q' + e.pointerId; super.lift(e); if (mine) this.letBe(); if (mine && e.type !== 'pointercancel' && !(this.p.play && this.app.running)) this.rename(h.row); else this.field?.focus(); }      // (again, as a phone shows its keyboard only when a finger is lifted)
+  /** A field over the name of a row. Enter keeps what is written, Tab goes on to the next one, Escape leaves it as it was. */
+  rename(row) {
+    this.field?.done(true); const el = this.el(); if (!el) return; const r = this.root.getBoundingClientRect(), b = this.cv.getBoundingClientRect(), old = beatNames(el.c)[row], f = this.field = document.createElement('input');
+    f.type = 'text'; f.className = 'seq-name'; f.maxLength = 20; f.value = old; f.autocomplete = 'off'; f.spellcheck = false; f.setAttribute('aria-label', 'Name'); f.dataset.row = row;
+    Object.assign(f.style, { left: b.left - r.left + 2 + 'px', top: b.top - r.top + SEQ_Y + row * this.rh - this.roll.scrollTop + 'px', width: this.cx + 44 + 'px', height: this.rh - 1 + 'px' });
+    f.done = (keep) => {
+      if (this.field !== f) return; this.field = null; const v = f.value.replace(/[,;]/g, ' ').replace(/\s+/g, ' ').trim(); f.remove(); if (!keep || v === old || !this.el()) return;
+      const l = range(BEATS, (k) => String(this.p.names || '').split(',')[k]?.trim() || ''); l[row] = v === String(row + 1) ? '' : v; while (l.length && !l[l.length - 1]) l.pop(); this.write({ names: l.join(', ') });
+    };
+    f.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') f.done(true); else if (e.key === 'Escape') f.done(false); else if (e.key === 'Tab') { e.preventDefault(); f.done(true); this.rename((row + (e.shiftKey ? BEATS - 1 : 1)) % BEATS); } });
+    f.addEventListener('blur', () => f.done(true)); this.root.appendChild(f); f.focus(); f.select();
+  }
+  render(el) { this.field?.done(false); super.render(el); this.roll.addEventListener('scroll', () => { if (this.field && this.roll.scrollTop) this.field.done(true); }); }
+  closing() { this.letBe(); this.field?.done(true); super.closing(); }
+  lit(el) { return new Set(range(BEATS, (k) => k).filter((k) => el.st.y?.[k] > 0)); }
+  text(p) { return this.words().join('|') + p.names; }
+  dark(c, r) { return r % 2 === 1; }
+  notes({ ctx, X, Y, i0, i1, acc }, c) { for (let k = 0; k < BEATS; k++) { const s = beatRow(c.props, k); for (let i = Math.max(0, i0); i <= Math.min(i1, s.length - 1); i++) if (s[i] === '1') { ctx.fillStyle = acc; ctx.beginPath(); ctx.roundRect(X(i) + 2, Y(k) + 3, SEQ_W - 4, this.rh - 7, 5); ctx.fill(); } } }
+  side({ ctx, Y, D, ink }, c) { const N = beatNames(c); ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; for (let k = 0; k < BEATS; k++) { const d = D.has(k); ctx.fillStyle = d ? '#0a84ff' : 'rgba(120,120,128,0.22)'; ctx.beginPath(); ctx.roundRect(2, Y(k) + 1, this.cx - 6, this.rh - 3, 7); ctx.fill(); ctx.fillStyle = d ? '#fff' : ink; ctx.fillText(N[k], 10, Y(k) + this.rh / 2, this.cx - 20); } }
 }
 
 /* ---------- a switch with more than two positions ---------- */
