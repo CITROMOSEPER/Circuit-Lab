@@ -812,6 +812,12 @@ class Simulator {
     const k = Math.ceil(Math.log2(20 * f * this.dt));
     return k > 0 && k <= FINEST ? k : 0;
   }
+  /** The clocks that change more often than the steps look at them: a step longer than half a period misses edges, and one
+      of a whole period sees no edge at all. (At two steps to a period only rounding loses one now and then: measured, 5 in 200 000 at most.) */
+  missedClocks() {
+    const step = this.dt / 2 ** (this.adaptive && this.reactive ? this.waveFloor() : 0);
+    return this.waves.filter((el) => el.type === 'clock' && !el.internal && +el.c.props.f * step > 0.5 * (1 + 1e-6));
+  }
   /** One part of h: 1 taken, 0 not good enough (fine is raised: try again), -1 it can't be solved.
       shy: the generators as they are this much before its end (an edge falls right on it). */
   attempt(h, last, shy = 0) {

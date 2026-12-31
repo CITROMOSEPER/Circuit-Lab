@@ -256,6 +256,10 @@ class App {
       return m && { msg: `${e.c.name || e.def.name}: the value ${m.value} doesn’t fit in ${m.bits} bits`, places: [{ scope: e.scope, id: e.c.id, x, y }] };
     }).filter(Boolean);
     for (const e of this.net.elements) { const w = !e.internal && e.def.wrong?.(e.c, e); if (w) { const [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y]; this.valueErrors.push({ msg: `${e.c.name || e.def.name}: ${WB.l10n ? WB.l10n.t(w) : w}`, places: [{ scope: e.scope, id: e.c.id, x, y }] }); } }
+    for (const e of this.sim.missedClocks()) {
+      const most = 0.5 / e.c.props.f, p = 10 ** (Math.floor(Math.log10(most)) - 2), [x, y] = termPos(e.c)[0] || [e.c.x, e.c.y];       // (rounded down: it has to be short enough)
+      this.valueErrors.push({ msg: `${e.c.name || e.def.name} is too fast for the time step (${fmtSI(this.sim.dt, 's')}): set it to ${fmtSI(Math.floor((most / p) * (1 + 1e-9)) * p, 's')} or less`, places: [{ scope: e.scope, id: e.c.id, x, y }] });
+    }
     this.clashes = new Map(); this.clashKey = '';
     this.renderErrors();
     if (this.results) { clearTimeout(this.resT); this.resT = setTimeout(() => this.showResults(), 120); }
