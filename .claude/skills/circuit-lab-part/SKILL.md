@@ -87,7 +87,7 @@ on a side gets a 2-step lead outside the body; the body grows to fit its pins.
 kind (drawing only): input, output, bidirectional, power, passive.
 Pin names have no spaces; in formulas write odd names in backticks: `` `CS+` ``.
 Pins with the same name (two GNDs) are joined inside the part. A bus is one pin
-with its number of bits in square brackets: `D[8]` (2 to 32 bits; only for the
+with its number of bits in square brackets: `D[8]` (2 to 64 bits; only for the
 Logic section, and for the bus pins of logic parts in the Netlist).
 
     - 1 1A left 2 input
@@ -240,7 +240,9 @@ Numbers (with SI prefixes, 0x… or 0b…), parameters, pins, remembered values,
 `t` (time, s) and `pi`. Operators: `+ - * / %`, shifts `<< >>`, comparisons
 `< <= > >= == !=`, `!` (not), `& | ^` and `~` (bit by bit on numbers), `&& ||`, and
 `a ? b : c`. Bits: `x[3]`, `x[7:4]`, and `{a, b[3:0]}` puts bits together, the
-highest first. Functions: V(pin) V(pin, pin) bit(x, n) min max abs sign sqrt exp
+highest first. In a part with a pin of more than 32 bits, whole numbers are exact
+however long they get (a division that leaves something over is not a whole
+number: write `(a - a % b) / b`). Functions: V(pin) V(pin, pin) bit(x, n) min max abs sign sqrt exp
 log log10 pow sin cos tan asin acos atan atan2 tanh floor ceil round
 clamp(x, lo, hi) if(c, a, b); only in Logic: rising(pin) falling(pin) and
 after(time, x), what x was that long ago. A time shorter than the circuit's time

@@ -33,7 +33,7 @@ Pages. The compilers for the boards run in the browser too: there is no server.
   - *Boards*: Arduino Uno, Nano and Mega, Raspberry Pi Pico, ESP32, FPGA. *Modules and sensors*: see below.
   - *Mixed-signal*: 555 timer, delay timer (on, off or on-off delay), ADC, DAC.
   - *Digital*: gates and three-state buffers, latches and flip-flops, multiplexers, decoders, arithmetic (whole numbers and
-    floating point), registers, counters, RAM and ROM with a memory editor; buses of up to 32 wires, with splitters.
+    floating point), registers, counters, RAM and ROM with a memory editor; buses of up to 64 wires, with splitters.
   - *Instruments*: voltmeter, ammeter, ohmmeter, and the three below. Net labels (KiCad's shapes) and text notes.
 - **Bench instruments**, each a part to wire up with a front panel of its own (double-tap it):
   a **multimeter** (DC/AC/AC+DC volts, DC/AC amps, ohms, continuity, diode, frequency, duty; auto range,

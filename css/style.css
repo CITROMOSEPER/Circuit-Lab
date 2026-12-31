@@ -634,10 +634,11 @@ button.pe-note:hover { background: var(--fill-strong); }
 /* ---------- Feedback ---------- */
 .banner {
   position: fixed; top: var(--banner-top, 120px); left: 50%; transform: translateX(-50%); z-index: 30;
-  display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 16px; width: max-content; max-width: min(620px, calc(100vw - 24px)); font-weight: 500;
+  display: flex; align-items: center; gap: 14px; padding: 6px; padding-inline-start: 20px; width: max-content; max-width: min(620px, calc(100vw - 24px)); font-weight: 500;
 }
 /* The errors: the first one (clicked: where it is), how many there are (their list), and a reset. */
 .banner .err-msg { flex: 1 1 auto; min-width: 0; padding: 4px 0; text-align: start; font-weight: 500; color: inherit; background: none; cursor: pointer; }
+.banner .err-msg:last-child { margin-inline-end: 14px; }             /* (alone: as much room after it as before) */
 .banner .err-msg:hover { text-decoration: underline; text-decoration-color: #ff3b30; text-underline-offset: 3px; }
 .banner .err-more { display: flex; align-items: center; gap: 4px; flex: none; height: 34px; padding: 0 8px 0 12px; border-radius: calc(10px * var(--sq)); corner-shape: squircle; background: var(--fill); color: #ff3b30; font-weight: 600; white-space: nowrap; }
 .banner .err-more svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

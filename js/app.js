@@ -2060,21 +2060,22 @@ class App {
     return r;
   }
 
-  numberInput(value, unit, onSet, { min } = {}) {
+  numberInput(value, unit, onSet, { min, whole } = {}) {
     const wrap = document.createElement('div');
     wrap.className = 'inum';
     const inp = document.createElement('input');
     inp.type = 'text'; inp.inputMode = 'decimal'; inp.spellcheck = false;
-    inp.value = fmtEdit(value);
+    const show = (v) => (whole ? String(v) : fmtEdit(v)), read = () => (whole ? wholeIn(inp.value) ?? NaN : parseSI(inp.value));       // (whole: up to 64 bits, all its digits)
+    inp.value = show(value);
     wrap.appendChild(inp);
     if (unit) { const u = document.createElement('span'); u.className = 'unit'; u.textContent = unit; wrap.appendChild(u); }
-    const valid = () => { const v = parseSI(inp.value); return Number.isFinite(v) && (min === undefined || v >= min) ? v : null; };
+    const valid = () => { const v = read(); return Number.isFinite(+v) && (min === undefined || v >= min) ? v : null; };
     inp.oninput = () => wrap.classList.toggle('invalid', valid() === null);
     const apply = () => {
       const v = valid();
-      if (v === null) { inp.value = fmtEdit(value); wrap.classList.remove('invalid'); wrap.classList.add('shake'); setTimeout(() => wrap.classList.remove('shake'), 400); return; }
+      if (v === null) { inp.value = show(value); wrap.classList.remove('invalid'); wrap.classList.add('shake'); setTimeout(() => wrap.classList.remove('shake'), 400); return; }
       if (v !== value) { value = v; onSet(v); }
-      inp.value = fmtEdit(v);
+      inp.value = show(v);
     };
     inp.onchange = apply;
     inp.onkeydown = (e) => {
@@ -2086,7 +2087,7 @@ class App {
         const v = valid() ?? value;
         const dec = Math.pow(10, Math.floor(Math.log10(Math.abs(v) || 1)));
         const nv = +(v + (e.key === 'ArrowUp' ? 1 : -1) * dec * (e.shiftKey ? 1 : 0.1)).toPrecision(6);
-        if (min === undefined || nv >= min) { inp.value = fmtEdit(nv); apply(); }
+        if (min === undefined || nv >= min) { inp.value = whole ? String(keepWhole(BigInt(Math.round(nv)))) : fmtEdit(nv); apply(); }
       }
     };
     return wrap;
@@ -2138,7 +2139,7 @@ class App {
     if (p.int || p.max !== undefined) {         // a whole number in a range (a width, a count): the part's pins may change with it
       return this.numberInput(v, p.unit, (x) => { set(clamp(p.int ? Math.round(x) : x, p.min ?? -Infinity, p.max ?? Infinity), true); this.refreshInspector(true); }, { min: p.min });
     }
-    return this.numberInput(v, p.unit, (x) => set(x), { min: p.min });
+    return this.numberInput(v, p.unit, (x) => set(x), { min: p.min, whole: p.whole });
   }
 
   actions(host, list) {

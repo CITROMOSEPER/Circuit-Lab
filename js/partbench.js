@@ -41,7 +41,7 @@ class PartBench {
         return c;
       };
       if (d.kind === 'open') continue;
-      if (p.w > 1) { p.src = part('logicin', 0, { bits: p.w, value: d.v || 0 }, [net]); continue; }
+      if (p.w > 1) { p.src = part('logicin', 0, { bits: p.w, value: keepWhole(d.v || 0) }, [net]); continue; }
       if (d.kind === 'amps') { p.src = part('isrc', 0, { i: d.v }, TYPES.isrc.terms[0][1] < TYPES.isrc.terms[1][1] ? [net, 'gnd'] : ['gnd', net]); continue; }
       const wavy = d.kind === 'clock' || d.kind === 'sine';
       if (d.kind === 'load') { p.res = part('resistor', 0, { r: Math.max(1e-3, d.r) }, [net, d.to ? net + 's' : 'gnd']); if (d.to) p.src = part('dc', 20, { v: d.to }, [net + 's', 'gnd']); continue; }
@@ -143,8 +143,8 @@ const PartTests = {
     if (cut.length > 2) throw new Error(`can’t read “${s}”`);
     const pins = new Map(def.geo.pins.map((p) => [p.name, p])), params = new Map(def.props.map((p) => [p.key, p]));
     // (spaces around the signs, and before a unit, are left out)
-    const tidy = (t) => t.replace(/\s*(±|<=|>=|!=|==|=|<|>)\s*/g, '$1').replace(/(\d)\s+((?:[pnuµmkMG]|meg)?(?:V|A|ohms?|Hz)\b)(?![=<>!(\[])/g, '$1$2').replace(/(\d)\s+Ω/g, '$1Ω').replace(/,(?=\s|$)/g, ' ');
-    const words = (t) => tidy(t).match(/(?:`[^`]*`|"[^"]*"|\([^)]*\)|[^\s"`(])+/g) || [];
+    const tight = (t) => t.replace(/\s*(±|<=|>=|!=|==|=|<|>)\s*/g, '$1').replace(/(\d)\s+((?:[pnuµmkMG]|meg)?(?:V|A|ohms?|Hz)\b)(?![=<>!(\[])/g, '$1$2').replace(/(\d)\s+Ω/g, '$1Ω').replace(/,(?=\s|$)/g, ' ');
+    const words = (t) => tight(t).match(/(?:`[^`]*`|"[^"]*"|\([^)]*\)|[^\s"`(])+/g) || [];
     const nameOf = (w) => { const n = unquote(w); if (pins.has(n)) return n; const b = n.replace(/\[[\d:]+\]$/, ''); if (pins.has(b)) return b; if (pins.has('~' + n)) throw new Error(`the pin is called “~${n}”`); throw new Error(`there is no pin “${n}”`); };
     const si = (t, unit) => { const m = t.match(new RegExp(`^([-+]?[\\d.]+(?:e[-+]?\\d+)?)(meg|[pnuµμmkKMG]?)(?:${unit})$`, 'i')); return m ? parseSI(m[1] + m[2]) : NaN; };
     const out = { set: [], wait: 1e-3, want: [] }, left = words(cut[0]);
@@ -167,7 +167,7 @@ const PartTests = {
         out.set.push({ param: key, v: x });
         continue;
       }
-      const name = nameOf(m[1]), p = pins.get(name), n = INT_RE.test(v) || /^\d+$/.test(v) ? Number(v) : NaN;
+      const name = nameOf(m[1]), p = pins.get(name), n = INT_RE.test(v) || /^\d+$/.test(v) ? tidy(BigInt(v)) : NaN;
       let drive;
       if (/^(open|z|nc)$/i.test(v)) drive = { kind: 'open' };
       else if (p.w > 1) { if (!(n >= 0 && n < 2 ** p.w)) throw new Error(`“${name}” has only ${p.w} bits`); drive = { kind: 'logic', v: n }; }
@@ -186,10 +186,10 @@ const PartTests = {
       if (!m) throw new Error(`can’t read “${w}”`);
       const amps = !!m[2] && !pins.has(m[1]), name = nameOf(amps ? m[2] : m[1]), p = pins.get(name), op = m[3] === '==' ? '=' : m[3], [v, tol] = m[4].split('±');
       const want = { text: w, name, op, amps };
-      const n = INT_RE.test(v) || /^\d+$/.test(v) ? Number(v) : NaN, unit = amps ? 'A' : 'V', x = si(v, unit);
+      const n = INT_RE.test(v) || /^\d+$/.test(v) ? tidy(BigInt(v)) : NaN, unit = amps ? 'A' : 'V', x = si(v, unit);
       if (/^z$/i.test(v)) want.z = true;
-      else if (!amps && (Number.isFinite(n) || /^(low|high)$/i.test(v))) {
-        want.n = Number.isFinite(n) ? n : /^high$/i.test(v) ? 1 : 0;
+      else if (!amps && (isWhole(n) || /^(low|high)$/i.test(v))) {
+        want.n = isWhole(n) ? n : /^high$/i.test(v) ? 1 : 0;
         if (want.n >= 2 ** p.w) throw new Error(p.w > 1 ? `“${name}” has only ${p.w} bits` : `“${w}” is written ${w}V`);
         if (p.w === 1 && op !== '=' && op !== '!=') throw new Error(`“${w}” is written ${w}V`);
       } else if (Number.isFinite(x)) {
@@ -210,7 +210,7 @@ const PartTests = {
     if (q.z) { const d = bench.driven(q.name); return { ok: (q.op === '!=') !== (d === false), got: d === false ? 'z' : bench.text(q.name) }; }
     if (q.n !== undefined) {
       if (p.w > 1) {
-        const c = bench.codes(q.name), known = c.every((b) => b < 2), v = c.reduce((a, b, i) => a + (b === 1 ? 2 ** i : 0), 0);
+        const c = bench.codes(q.name), known = c.every((b) => b < 2), v = tidy(c.reduceRight((a, b) => (a << 1n) | (b === 1 ? 1n : 0n), 0n));
         const ok = known && (q.op === '=' ? v === q.n : q.op === '!=' ? v !== q.n : q.op === '<' ? v < q.n : q.op === '>' ? v > q.n : q.op === '<=' ? v <= q.n : v >= q.n);
         return { ok, got: known && !/0x/i.test(q.text) ? String(v) : codesText(c) };
       }

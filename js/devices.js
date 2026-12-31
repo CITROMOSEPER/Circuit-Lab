@@ -1148,8 +1148,8 @@ ddef('adc', {
   name: 'ADC', cat: 'Mixed-signal', prefix: 'U', labelOff: [0, -2.6],
   desc: 'Analog to digital: on each rising clock (or all the time, with CLK not wired) VIN as a number, from REF− (0) to REF+ (all ones).',
   props: [BITS(4)],
-  lkey: (c) => pv(c, 'bits', 4, 1, 32),
-  layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'VIN', side: 'l', w: 1, a: true }, { name: 'REF+', side: 'l', w: 1, a: true }, { name: 'REF−', side: 'l', w: 1, a: true }, { name: 'CLK', side: 'l', w: 1, clk: true }, { name: 'D', side: 'r', w: pv(c, 'bits', 4, 1, 32), o: true }] }); },
+  lkey: (c) => pv(c, 'bits', 4, 1, BUS_MAX),
+  layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'VIN', side: 'l', w: 1, a: true }, { name: 'REF+', side: 'l', w: 1, a: true }, { name: 'REF−', side: 'l', w: 1, a: true }, { name: 'CLK', side: 'l', w: 1, clk: true }, { name: 'D', side: 'r', w: pv(c, 'bits', 4, 1, BUS_MAX), o: true }] }); },
   draw(g, c) { drawBlock(g, this.lay(c), 'ADC'); },
   setup(el) { el.st.code = 0; },
   eval(el, D) {
@@ -1157,7 +1157,8 @@ ddef('adc', {
     if (D.open(3) || D.rise(3)) {
       const vm = D.open(2) ? 0 : D.V(2), vp = D.open(1) ? LOGIC_HIGH : D.V(1);
       const x = (D.V(0) - vm) / (Math.abs(vp - vm) > 1e-9 ? vp - vm : 1e-9);
-      el.st.code = clamp(Math.floor(x * 2 ** n), 0, 2 ** n - 1);
+      const y = Math.floor(x * 2 ** n);
+      el.st.code = n > 32 ? (y >= 2 ** n ? wmask(n) : y > 0 ? BigInt(y) : 0n) : clamp(y, 0, 2 ** n - 1);
     }
     D.out(4, el.st.code);
   },
@@ -1167,8 +1168,8 @@ ddef('dac', {
   name: 'DAC', cat: 'Mixed-signal', prefix: 'U', labelOff: [0, -2.6], vsrc: 1,
   desc: 'Digital to analog: VOUT from REF− (0) to REF+ (all ones would reach it), an ideal voltage source.',
   props: [BITS(4)],
-  lkey: (c) => pv(c, 'bits', 4, 1, 32),
-  layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'D', side: 'l', w: pv(c, 'bits', 4, 1, 32) }, { name: 'REF+', side: 'l', w: 1, a: true }, { name: 'REF−', side: 'l', w: 1, a: true }, { name: 'VOUT', side: 'r', w: 1, a: true }] }); },
+  lkey: (c) => pv(c, 'bits', 4, 1, BUS_MAX),
+  layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'D', side: 'l', w: pv(c, 'bits', 4, 1, BUS_MAX) }, { name: 'REF+', side: 'l', w: 1, a: true }, { name: 'REF−', side: 'l', w: 1, a: true }, { name: 'VOUT', side: 'r', w: 1, a: true }] }); },
   draw(g, c) { drawBlock(g, this.lay(c), 'DAC'); },
   setup(el) { el.st.k = 0; },
   astamp(el, S) {
@@ -1178,7 +1179,7 @@ ddef('dac', {
     if (el.pts[2].deg > 1 && rm > 0) S.M(r, rm - 1, -(1 - k));
   },
   aaccept(el, S, ti) { ti[3] = S.I(el.vrow); },
-  eval(el, D) { const n = el.g[0].length; if (D.ok(0)) el.st.k = D.v(0) / 2 ** n; },
+  eval(el, D) { const n = el.g[0].length; if (D.ok(0)) el.st.k = Number(D.v(0)) / 2 ** n; },
   measure(el, S) { return { v: S.V(el.n[3]), i: el.ti ? -el.ti[3] : 0 }; },
   more: (el, S) => [['VOUT', fmtSI(S.V(el.n[3]), 'V')]],
 });

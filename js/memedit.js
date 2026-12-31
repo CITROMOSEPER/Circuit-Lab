@@ -15,12 +15,12 @@ const MEM_ROW_H = 24;
    format chosen) and written. Words wider than a byte are split little-endian in the byte formats. */
 const MemFile = {
   parse(bytes, w, n, fmt) {
-    const B = Math.max(1, Math.ceil(w / 8)), mask = wmask(w), out = new Uint32Array(n);
+    const B = Math.max(1, Math.ceil(w / 8)), big = w > 32, mask = wmask(w), out = memArray(n, w), fit = big ? (v) => BigInt(v) & mask : (v) => v % (mask + 1);
     const fromBytes = (arr, le) => {
       for (let i = 0; i < n && i * B < arr.length; i++) {
-        let v = 0;
-        for (let k = 0; k < B; k++) { const b = arr[i * B + k] ?? 0; v = le ? v + b * 2 ** (8 * k) : v * 256 + b; }
-        out[i] = v % (mask + 1);
+        let v = big ? 0n : 0;
+        for (let k = 0; k < B; k++) { const b = arr[i * B + k] ?? 0; v = big ? (le ? v | (BigInt(b) << BigInt(8 * k)) : (v << 8n) | BigInt(b)) : le ? v + b * 2 ** (8 * k) : v * 256 + b; }
+        out[i] = fit(v);
       }
       return out;
     };
@@ -30,16 +30,16 @@ const MemFile = {
     const lines = new TextDecoder().decode(bytes).split(/\r?\n/).map((l) => l.replace(/#.*/, '').trim());
     const first = lines.findIndex((l) => l), head = first >= 0 ? lines[first] : '';
     const bad = () => { throw new Error('That isn’t a memory image Circuit Lab can read'); };
-    const hex = (t) => { if (!/^[0-9a-fA-F]+$/.test(t)) bad(); return parseInt(t, 16); };
+    const hex = (t) => { if (!/^[0-9a-fA-F]+$/.test(t)) bad(); return parseInt(t, 16); }, word = (t) => (big ? (hex(t), BigInt('0x' + t)) : hex(t));
     const words = (toks, at, put) => {
       for (const t of toks) {
         const m = t.match(/^(\d+)\*([0-9a-fA-F]+)$/);
-        if (m) { const v = hex(m[2]); for (let k = 0; k < +m[1] && at < n; k++) put(at++, v); }
-        else put(at++, hex(t));
+        if (m) { const v = word(m[2]); for (let k = 0; k < +m[1] && at < n; k++) put(at++, v); }
+        else put(at++, word(t));
       }
       return at;
     };
-    const putWord = (i, v) => { if (i < n) out[i] = v % (mask + 1); };
+    const putWord = (i, v) => { if (i < n) out[i] = fit(v); };
     const toks = (l) => l.split(/[\s,;]+/).filter(Boolean);
     if (head.startsWith(':')) {                                 // Intel HEX
       const mem = [];
@@ -87,10 +87,10 @@ const MemFile = {
     const d = Math.max(1, Math.ceil(w / 4)), B = Math.max(1, Math.ceil(w / 8)), ad = Math.max(1, Math.ceil(addrBits / 4));
     const hx = (v, k = d) => v.toString(16).padStart(k, '0');
     let end = a.length;
-    while (end > 0 && a[end - 1] === 0) end--;
+    while (end > 0 && !a[end - 1]) end--;
     const bytes = (count, le) => {
       const out = new Uint8Array(count * B);
-      for (let i = 0; i < count; i++) for (let k = 0; k < B; k++) out[i * B + (le ? k : B - 1 - k)] = Math.floor(a[i] / 2 ** (8 * k)) & 255;
+      for (let i = 0; i < count; i++) for (let k = 0; k < B; k++) out[i * B + (le ? k : B - 1 - k)] = w > 32 ? Number((a[i] >> BigInt(8 * k)) & 255n) : Math.floor(a[i] / 2 ** (8 * k)) & 255;
       return out;
     };
     const rows = (vals, per, fn) => { const L = []; for (let i = 0; i < vals.length; i += per) { const r = vals.slice(i, i + per); if (fn) { const s = fn(r, i); if (s) L.push(s); } else L.push(r.join(' ')); } return L; };
@@ -136,7 +136,8 @@ const MemEdit = {
     if (!this.built) this.build();
     const t = TYPES[c.type];
     $('#me-title').textContent = c.name ? `${c.name} · ${t.name}` : t.name;
-    $('#me-sub').textContent = `${this.n()} × ${this.w()} bits`;
+    const size = 2n ** BigInt(addrBits(c));
+    $('#me-sub').textContent = `${size} × ${this.w()} bits` + (size > this.n() ? ` · the first ${this.n()} are shown` : '');
     $('#me-rows').style.height = Math.ceil(this.n() / this.cols()) * MEM_ROW_H + 'px';
     $('#me-rows').style.width = '';
     $('#me-scroll').scrollTop = 0;
@@ -148,7 +149,7 @@ const MemEdit = {
       if (this.c.type === 'ram' && this.app.running) this.render();
     }, 250);
   },
-  n() { return memSize(this.c); },
+  n() { return memShown(this.c); },
   w() { return W8(this.c); },
   cols() { const w = this.w(); return w <= 8 ? 16 : w <= 16 ? 8 : 4; },
   digits() { return Math.max(1, Math.ceil(this.w() / 4)); },
@@ -157,14 +158,14 @@ const MemEdit = {
   /** Put the words in the part (and in a running RAM), as one undo step a moment later. */
   store(a) {
     const el = this.app.elOf(this.c);
-    if (this.c.type === 'ram' && el?.st && a !== el.st.mem) { if (el.st.mem instanceof Uint32Array && el.st.mem.length === a.length) el.st.mem.set(a); else el.st.mem = Uint32Array.from(a); }
+    if (this.c.type === 'ram' && el?.st && a !== el.st.mem) { const m = el.st.mem; if (!memFits(m, this.c)) { this.c.props.data = memToText(a, this.w()); el.st.mem = memFromText(this.c); } else if (m instanceof BigMem) m.put(a); else m.set(a); }
     this.c.props.data = memToText(a, this.w());
     this.app.commitSoon ? this.app.commitSoon() : this.app.commit();
     this.render();
   },
   setWord(i, v) {
     const a = this.words();
-    a[i] = (v >>> 0) % (wmask(this.w()) + 1);
+    a[i] = this.w() > 32 ? BigInt(v) & wmask(this.w()) : (v >>> 0) % (wmask(this.w()) + 1);
     this.store(a);
   },
 
@@ -196,7 +197,9 @@ const MemEdit = {
     $('#me-clear').onclick = async () => {
       const ok = await this.app.ask('Clear this memory? Every word becomes 0.', { ok: 'Clear', danger: true });
       if (ok !== true) return;
-      this.store(new Uint32Array(this.n()));
+      const m = this.app.elOf(this.c)?.st?.mem;
+      if (this.c.type === 'ram' && m instanceof BigMem) m.clear();             // (also what isn't shown)
+      this.store(memArray(this.n(), this.w()));
       this.app.toast('Memory cleared', 'Undo', () => { this.app.undo(); this.render(); }, 5000);
     };
     const fmt = this.app.dropdown(MEM_FORMATS.map((f) => ({ value: f, label: f })), this.fmt(), (f) => { this.app.settings.memFormat = f; this.app.saveSettings(); });
@@ -214,7 +217,7 @@ const MemEdit = {
       } catch (err) { this.app.toast(err.message || String(err)); }
     };
     $('#me-save').onclick = async () => {
-      const f = MemFile.write(this.words(), this.w(), pv(this.c, 'addr', 4, 1, 16), this.fmt());
+      const f = MemFile.write(this.words(), this.w(), Math.log2(this.n()), this.fmt());
       const name = `${this.c.name || this.c.type}.${f.ext}`;
       await this.app.saveBlob(new Blob([f.data], { type: f.mime }), name, 'Memory image', f.ext);
     };
@@ -259,9 +262,9 @@ const MemEdit = {
     const t = $('#me-val').value.trim().replace(/^0x/i, '');
     if (!t) return;
     if (!/^[0-9a-fA-F]+$/.test(t)) { $('#me-val').value = this.hex(this.words()[this.sel]); return; }
-    this.setWord(this.sel, parseInt(t, 16));
+    this.setWord(this.sel, this.w() > 32 ? BigInt('0x' + t) : parseInt(t, 16));
   },
-  hex(v, k = this.digits()) { return (v >>> 0).toString(16).toUpperCase().padStart(k, '0'); },
+  hex(v, k = this.digits()) { return (typeof v === 'bigint' ? v : v >>> 0).toString(16).toUpperCase().padStart(k, '0'); },
 
   select(i, centre = false) {
     this.sel = clamp(i, 0, this.n() - 1); this.typed = 0;
@@ -278,7 +281,7 @@ const MemEdit = {
     if (/^[0-9a-fA-F]$/.test(k) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       const a = this.words(), d = parseInt(k, 16);
-      const v = this.typed ? a[this.sel] * 16 + d : d;
+      const v = !this.typed ? d : this.w() > 32 ? a[this.sel] * 16n + BigInt(d) : a[this.sel] * 16 + d;
       this.typed++;
       const full = this.typed >= this.digits(), at = this.sel;
       this.setWord(at, v);
@@ -289,7 +292,7 @@ const MemEdit = {
     if (move) { e.preventDefault(); this.select(this.sel + move); return; }
     if (k === 'Home') { e.preventDefault(); this.select(0); return; }
     if (k === 'End') { e.preventDefault(); this.select(this.n() - 1); return; }
-    if (k === 'Backspace') { e.preventDefault(); this.setWord(this.sel, Math.floor(this.words()[this.sel] / 16)); this.typed = Math.max(0, this.typed - 1); return; }
+    if (k === 'Backspace') { e.preventDefault(); const v = this.words()[this.sel]; this.setWord(this.sel, typeof v === 'bigint' ? v >> 4n : Math.floor(v / 16)); this.typed = Math.max(0, this.typed - 1); return; }
     if (k === 'Delete') { e.preventDefault(); this.setWord(this.sel, 0); this.typed = 0; return; }
     if (k === 'Escape') { e.preventDefault(); this.app.closeSheet('#memedit'); }
   },
@@ -298,7 +301,7 @@ const MemEdit = {
   render() {
     if (!this.c) return;
     const sc = $('#me-scroll'), host = $('#me-rows'), a = this.words(), cols = this.cols(), n = this.n();
-    const ad = Math.max(2, Math.ceil(pv(this.c, 'addr', 4, 1, 16) / 4));
+    const ad = Math.max(2, Math.ceil(Math.log2(n) / 4));
     const r0 = Math.max(0, Math.floor(sc.scrollTop / MEM_ROW_H) - 4), r1 = Math.min(Math.ceil(n / cols), Math.ceil((sc.scrollTop + (sc.clientHeight || 400)) / MEM_ROW_H) + 4);
     let html = '';
     for (let r = r0; r < r1; r++) {

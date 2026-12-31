@@ -159,7 +159,7 @@ function schematicVerilog(sheet, scope = '') {
         if (!decl.has(y)) { decl.set(y, 1); L.push(`wire ${bus(w)}${y};`); }
         L.push(`assign ${y} = ${en ? `${en} ? ${a} : ${w}'bz` : a};`); break;
       }
-      case 'const': wire(0, `${W(0)}'h${(((parseNum(P.value) % 2 ** W(0)) + 2 ** W(0)) % 2 ** W(0)).toString(16)}`); break;
+      case 'const': wire(0, `${W(0)}'h${W(0) > 32 ? constVal(c, W(0)).toString(16) : (((parseNum(P.value) % 2 ** W(0)) + 2 ** W(0)) % 2 ** W(0)).toString(16)}`); break;
       case 'fpgain': { const p = fabricPins(c); for (const q of p) ports.set(q, ports.get(q) === 'output' ? 'inout' : ports.get(q) || 'input'); if (p.length > 1) wire(0, `{${[...p].reverse().join(', ')}}`); break; }
       case 'fpgaout': { const p = fabricPins(c); for (const q of p) { if (/^(out|inout)/.test(ports.get(q) || '')) say(errors, e, `${called(e)}: another output goes to ${q} already`); ports.set(q, ports.get(q) === 'input' ? 'inout' : 'output'); } L.push(`assign ${p.length > 1 ? `{${[...p].reverse().join(', ')}}` : p[0]} = ${read(e, 0)};`); break; }
       case 'clkdiv': {
@@ -189,7 +189,7 @@ function schematicVerilog(sheet, scope = '') {
       case 'decoder': { const n = l.pins.length - 1, a = read(e, 0); for (let i = 0; i < n; i++) wire(i + 1, `${a} == ${i}`); break; }
       case 'encoder': { const n = l.pins.length - 2, x = range(n, (i) => read(e, i)); wire(n, range(n - 1, (i) => `${x[n - 1 - i]} ? ${lit(W(n), n - 1 - i)} : `).join('') + lit(W(n), 0)); wire(n + 1, x.join(' | ')); break; }
       case 'bitsel': wire(2, `${read(e, 0)} >> (${read(e, 1)} * ${W(2)})`); break;
-      case 'bin2bcd': { const n = l.pins.length - 1, a = read(e, 0); for (let i = 1; i <= n; i++) { const d = 10 ** (n - i); wire(i, d === 1 ? `${a} % 10` : i === 1 ? `${a} / ${d}` : `(${a} / ${d}) % 10`); } break; }
+      case 'bin2bcd': { const n = l.pins.length - 1, a = read(e, 0); for (let i = 1; i <= n; i++) { const x = 10 ** (n - i), d = x >= 2 ** 31 ? lit(W(0), x) : x; wire(i, d === 1 ? `${a} % 10` : i === 1 ? `${a} / ${d}` : `(${a} / ${d}) % 10`); } break; }
       case 'bcd7': {
         const y = out(4).replace(/_a$/, '') + '_seg', low = String(P.active || '').startsWith('low'), n = P.hex ? 16 : 10;
         L.push(`reg  [6:0] ${y};                 // g f e d c b a`, 'always @*', `  case (${([0, 1, 2, 3].forEach((k) => read(e, k)), spelled([0, 1, 2, 3].map((k) => drives.get(e.g[k][0])?.[0])))})`, ...range(n, (i) => `    ${i}: ${y} = 7'b${SEG7[i].toString(2).padStart(7, '0')};`), `    default: ${y} = 7'b0000000;`, '  endcase', ...range(7, (i) => `wire ${out(4 + i)} = ${low ? '~' : ''}${y}[${i}];`)); break;
@@ -208,11 +208,11 @@ function schematicVerilog(sheet, scope = '') {
       case 'register': { const q = out(3), en = read(e, 1, null); reg(3); clocked(2, 4, `${en ? `if (${en}) ` : ''}${q} <= ${read(e, 0)};`, `${q} <= 0;`); break; }
       case 'counter': {
         if (P.edge === 'both edges') say(errors, e, `${called(e)} counts on both edges of its clock: in an FPGA it can only on one`);
-        const q = out(4), w = W(4), m = wmask(w), top = +P.max > 0 ? Math.min(+P.max, m) : m, dn = read(e, 7, null), always = P.dir === 'down', ld = read(e, 1, null), en = read(e, 2, null), whole = top === m;
+        const q = out(4), w = W(4), m = wmask(w), top = counterTop(c, w), dn = read(e, 7, null), always = P.dir === 'down', ld = read(e, 1, null), en = read(e, 2, null), whole = top === m;
         const up = whole ? `${q} + 1` : `${q} >= ${lit(w, top)} ? ${lit(w, 0)} : ${q} + 1`, down = whole ? `${q} - 1` : `${q} == 0 ? ${lit(w, top)} : ${q} - 1`;
         const step = always ? `${q} <= ${down};` : dn ? `if (${dn}) ${q} <= ${down}; else ${q} <= ${up};` : `${q} <= ${up};`;
         reg(4);
-        clocked(3, 6, `${ld ? `if (${ld}) ${q} <= ${whole ? read(e, 0) : `${read(e, 0)} % ${top + 1}`}; else ` : ''}${en ? `if (${en}) ` : ''}${step}`, `${q} <= 0;`);
+        clocked(3, 6, `${ld ? `if (${ld}) ${q} <= ${whole ? read(e, 0) : `${read(e, 0)} % ${w > 32 ? lit(w, top + 1n) : top + 1}`}; else ` : ''}${en ? `if (${en}) ` : ''}${step}`, `${q} <= 0;`);
         const atTop = `${q} == ${lit(w, top)}`, at0 = `${q} == 0`; wire(5, always ? at0 : dn ? `${dn} ? ${at0} : ${atTop}` : atTop); break;
       }
       case 'shiftreg': {
@@ -221,6 +221,7 @@ function schematicVerilog(sheet, scope = '') {
         clocked(2, n + 3, `${sh ? `if (${sh}) ` : ''}begin ${q.map((x, i) => `${x} <= ${i ? q[i - 1] : read(e, 0)};`).join(' ')} end`, `begin ${q.map((x) => `${x} <= 0;`).join(' ')} end`); break;
       }
       case 'rom': case 'ram': {
+        if (addrBits(c) > 16) { say(errors, e, `${called(e)}: too many address bits for the chip’s memory (at most 16)`); break; }
         const ram = e.type === 'ram', q = out(ram ? 5 : 1), w = W(ram ? 5 : 1), n = memSize(c), mem = `${q}_mem`, a = read(e, 0), file = `${q}.hex`, words = memFromText(c);
         L.push(`reg  ${bus(w)}${mem} [0:${n - 1}];`);
         if (words.some((v) => v)) { files.push({ name: file, text: [...words].map((v) => v.toString(16)).join('\n') + '\n' }); L.push(`initial $readmemh("${file}", ${mem});`); }

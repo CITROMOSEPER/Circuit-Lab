@@ -87,6 +87,7 @@ function propByName(type, key) {
 }
 /** A value as the part keeps it (undefined: it makes no sense). */
 function propValue(p, v) {
+  if (p.whole) { const x = wholeIn(v); return x === null || x < 0 ? undefined : x; }
   if (typeof p.def === 'number') {
     let x = typeof v === 'number' ? v : parseSI(v);
     if (/%\s*$/.test(String(v))) x /= 100;

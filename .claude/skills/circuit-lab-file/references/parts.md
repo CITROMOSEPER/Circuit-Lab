@@ -894,25 +894,25 @@ How many of A’s bits are 1.
 Floating-point (IEEE 754) arithmetic; E is 1 when the result is not a number.
 - pins: A@-4,-1  B@-4,1  Y@4,-1  E@0,4
 - box: -4 -2 4 4
-- values: `op` Operation: add / subtract / multiply / divide / minimum / maximum / square root = add; `format` Format: single / half = single
+- values: `op` Operation: add / subtract / multiply / divide / minimum / maximum / square root = add; `format` Format: double / single / half = single
 
 ### `fpcmp` FP Comparator
 Compares two floating-point numbers (not-a-number: none of them).
 - pins: A@-4,-2  B@-4,0  >@4,-2  =@4,0  <@4,2
 - box: -4 -3 4 3
-- values: `format` Format: single / half = single
+- values: `format` Format: double / single / half = single
 
 ### `int2fp` Integer to FP
 Turns an integer into a floating-point number.
 - pins: A@-4,0  Y@4,0
 - box: -4 -1 4 1
-- values: `bits` Integer bits = 8; `signed` Numbers: unsigned / signed = signed; `format` Format: single / half = single
+- values: `bits` Integer bits = 8; `signed` Numbers: unsigned / signed = signed; `format` Format: double / single / half = single
 
 ### `fp2int` FP to Integer
 Turns a floating-point number into an integer (rounded toward zero, clamped).
 - pins: A@-4,0  Y@4,0
 - box: -4 -1 4 1
-- values: `bits` Integer bits = 8; `signed` Numbers: unsigned / signed = signed; `format` Format: single / half = single
+- values: `bits` Integer bits = 8; `signed` Numbers: unsigned / signed = signed; `format` Format: double / single / half = single
 
 ## Memory
 

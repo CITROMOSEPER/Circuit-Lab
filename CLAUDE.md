@@ -134,6 +134,9 @@ line there, and its PDF in `docs/datasheets/`, which git leaves out: the PDFs ma
 
 - Speed must not cost accuracy: what is reused is reused only where it is the same to the last bit. `junctionOf` (diodes, LEDs, `js/components.js`) keeps the last look in `el.mem`, which `setNetlist` forgets; the same for transistors made amplifiers 4 to 8 % slower. SPICE's
   bypass (reuse when “nearly the same”) is not wanted. After a change, run all the examples on the last release's engine and on this one: every voltage has to be the same bits.
+- A bus has up to 64 bits (`BUS_MAX`, `js/digital.js`). On one of 32 or fewer the parts work with numbers, as always; beyond, with BigInts (`D.v` gives one), and the two never mix. What a part keeps in the file is a number, or text when that isn't exact
+  (`keepWhole`; read it with `wholeOf`, and mark such a value `whole`). Custom parts are exact only if they have a pin of more than 32 bits (`exact` in `js/parts.js`). After a change, compare with BigInt arithmetic on random inputs at 32, 33, 53, 54 and 64 bits,
+  and the Verilog of `js/fabric.js` with the board. A memory with more than 16 address bits keeps only the pages that were written (`BigMem`).
 - `SparseLU` keeps 6 elimination orders. No example needs more than 4, so more of them bring nothing (measured).
 - An op-amp's rails are `RP` and `RN`, set by `rails()` before `f` or `after` is called: its values, or with `supply` what is on its pins V+ and V−. Then its output's current comes from those pins (`feed`): its currents have to add up to
   zero, and with supply pins on ideal rails it has to do what one without does.

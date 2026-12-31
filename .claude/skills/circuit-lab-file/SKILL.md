@@ -320,7 +320,7 @@ an instrument's electronics, with resistors and op-amps between them. To show wh
 
 ## What goes wrong
 
-- Buses: parts with `bits` have pins that are several wires wide. Both ends must have the same width; a `splitter` (`bus`, `0`, `1`, …; set
+- Buses: parts with `bits` have pins that are several wires wide, up to 64 (a memory's `addr` too: 24 for 16 million words; its contents set at most the first 1 048 576). Write a value beyond 2^53 as text: `"0xFFFFFFFFFFFFFFFF"`. Both ends must have the same width; a `splitter` (`bus`, `0`, `1`, …; set
   `bits` and `fan`; `gap=2` spreads its branches, a grid step each is the default) takes a bus apart. Pins that depend on a value (`inputs=3`, `bits=8`, `sel=2`) exist once the value is in the same line.
 - An input nothing is joined to floats, and reads anything: give buttons a pull-up (`INPUT_PULLUP`, `-pullup yes`) and tie unused logic inputs.
 - LEDs need a resistor. The simulator reports parts that would burn out.

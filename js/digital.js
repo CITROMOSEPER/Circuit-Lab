@@ -10,10 +10,32 @@
 
 const CODE_CH = ['0', '1', 'Z', 'X'];
 const ci = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number.isFinite(+v) ? +v : lo)));
-const wmask = (w) => (w >= 32 ? 4294967295 : 2 ** w - 1);
-const bitOf = (v, i) => (i < 32 ? (v >>> i) & 1 : 0);
+/* A bus has up to 64 bits. What is on one of 32 or fewer is a number; of more, a BigInt, as a number is exact only up to
+   2^53. The two don't mix (an error, not a wrong digit), so what a part keeps and works out is of one kind, by its width. */
+const BUS_MAX = 64;
+const wmask = (w) => (w > 32 ? (1n << BigInt(w)) - 1n : w === 32 ? 4294967295 : 2 ** w - 1);
+const bitOf = (v, i) => (typeof v === 'bigint' ? Number((v >> BigInt(i)) & 1n) : i < 32 ? (v >>> i) & 1 : Math.floor(v / 2 ** i) & 1);
+/** A whole number of any size as it is kept in a file or used in a formula: a number where that is exact. */
+const tidy = (b) => (b >= -9007199254740991n && b <= 9007199254740991n ? Number(b) : b);
+/** A BigInt from a number or from text: decimal, 0x… or 0b… (what can't be read is 0). */
+function wholeOf(x) {
+  if (typeof x === 'bigint') return x;
+  if (typeof x === 'number') return Number.isFinite(x) ? BigInt(Math.trunc(x)) : 0n;
+  const s = String(x ?? '').trim().replace(/_/g, ''), m = s.match(/^0x[\da-f]+/i) || s.match(/^0b[01]+/i) || s.match(/^[-+]?\d+/);
+  return m ? BigInt(m[0].replace(/^\+/, '')) : 0n;
+}
+/** A value as the part keeps it: a number, or what is too long for one as text (a file is JSON). */
+const keepWhole = (v) => { const t = typeof v === 'bigint' ? tidy(v) : v; return typeof t === 'bigint' ? String(t) : t; };
+/** What was typed for such a value (null: no number). */
+function wholeIn(t) {
+  const s = String(t).trim().replace(/_/g, '');
+  if (/^(0x[\da-f]+|0b[01]+|\d+)$/i.test(s)) return keepWhole(BigInt(s));
+  const v = parseSI(s); return Number.isFinite(v) ? v : null;
+}
+/** u (0 to 1) of the way to m. */
+const partOf = (m, u) => (typeof m === 'bigint' ? (m * BigInt(Math.round(u * 2 ** 53))) >> 53n : Math.round(u * m));
 const pv = (c, key, def, lo, hi) => ci(c.props[key] ?? def, lo, hi);
-const BITS = (def = 1, label = 'Data bits') => ({ key: 'bits', label, def, min: 1, max: 32, int: true });
+const BITS = (def = 1, label = 'Data bits') => ({ key: 'bits', label, def, min: 1, max: BUS_MAX, int: true });
 
 /* What a pin carries, as text: one bit as 0/1/Z/X, more as hex (a digit with an unknown bit in it: X). */
 function codesText(codes) {
@@ -34,8 +56,9 @@ const DIO = {
   el: null, S: null,
   /** bit i of pin k: 0, 1, 2 or 3 */
   b(k, i = 0) { return this.S.code(this.el.g[k][i]); },
-  /** pin k as a number (unknown bits as 0) */
-  v(k) { const g = this.el.g[k]; const S = this.S; let v = 0; for (let i = 0; i < g.length && i < 32; i++) if (S.code(g[i]) === 1) v |= 1 << i; return v >>> 0; },
+  /** pin k as a number, a BigInt beyond 32 bits (unknown bits as 0) */
+  v(k) { const g = this.el.g[k]; const S = this.S; let v = 0; for (let i = 0; i < g.length && i < 32; i++) if (S.code(g[i]) === 1) v |= 1 << i; if (g.length <= 32) return v >>> 0;
+    let u = 0; for (let i = 32; i < g.length; i++) if (S.code(g[i]) === 1) u |= 1 << (i - 32); return (BigInt(u >>> 0) << 32n) | BigInt(v >>> 0); },
   /** are all of pin k's bits 0 or 1? */
   ok(k) { const g = this.el.g[k]; for (let i = 0; i < g.length; i++) if (this.S.code(g[i]) > 1) return false; return true; },
   codes(k) { const g = this.el.g[k], S = this.S, o = new Array(g.length); for (let i = 0; i < g.length; i++) o[i] = S.code(g[i]); return o; },
@@ -49,7 +72,12 @@ const DIO = {
   V(k) { return this.S.V(this.el.n[k]); },
   out(k, v, x = 0, z = 0) {
     const o = this.el.st.o[k];
-    if (!x && !z) { for (let i = 0; i < o.length; i++) o[i] = bitOf(v, i); return; }
+    if (!x && !z) {
+      if (o.length <= 32 && typeof v === 'number') { for (let i = 0; i < o.length; i++) o[i] = bitOf(v, i); return; }
+      const b = wholeOf(v), lo = Number(b & 0xffffffffn), hi = Number((b >> 32n) & 0xffffffffn);
+      for (let i = 0; i < o.length; i++) o[i] = i < 32 ? (lo >>> i) & 1 : (hi >>> (i - 32)) & 1;
+      return;
+    }
     for (let i = 0; i < o.length; i++) o[i] = bitOf(z, i) ? 2 : bitOf(x, i) ? 3 : bitOf(v, i);
   },
   outCodes(k, codes) { const o = this.el.st.o[k]; for (let i = 0; i < o.length; i++) o[i] = codes[i] ?? 3; },
@@ -275,15 +303,15 @@ function gateDef(name, kind, invd, single) {
   return {
     name, cat: 'Logic', prefix: 'U', props, labelOff: [0, -1.8],
     desc: `Logic ${name.split(' ')[0]} gate, at the circuit’s logic levels.`,
-    lkey: (c) => nIn(c) + '/' + pv(c, 'bits', 1, 1, 32),
+    lkey: (c) => nIn(c) + '/' + pv(c, 'bits', 1, 1, BUS_MAX),
     layout(c) {
-      const n = nIn(c), w = pv(c, 'bits', 1, 1, 32), ys = gateYs(n);
+      const n = nIn(c), w = pv(c, 'bits', 1, 1, BUS_MAX), ys = gateYs(n);
       const pins = ys.map((y, i) => ({ x: -3, y, w, name: n > 1 ? String.fromCharCode(65 + i) : 'A' }));
       pins.push({ x: 3, y: 0, w, o: true, name: 'Y' });
       const h = n === 1 ? 1.2 : Math.max(1.5, ys[ys.length - 1] + 0.5);
       return { pins, box: [-3, -h - 0.1, 3, h + 0.1] };
     },
-    draw(g, c) { drawGate(g, kind, invd, nIn(c), pv(c, 'bits', 1, 1, 32)); },
+    draw(g, c) { drawGate(g, kind, invd, nIn(c), pv(c, 'bits', 1, 1, BUS_MAX)); },
     paths: (c) => [{ pts: [[3, 0], [2, 0]], k: nIn(c) }],
     eval(el, D) {
       const n = el.g.length - 1, w = el.g[n].length, o = el.st.o[n], cs = new Array(n), S = D.S, dull = kind === 'and' ? 0 : kind === 'or' ? 1 : -1;
@@ -318,10 +346,10 @@ function triDef(name, invd) {
   return {
     name, cat: 'Logic', prefix: 'U', props: [BITS()], labelOff: [0, -1.6],
     desc: invd ? 'Inverts while its control input is 1; otherwise its output floats.' : 'Passes its input while its control input is 1; otherwise its output floats.',
-    lkey: (c) => pv(c, 'bits', 1, 1, 32),
-    layout(c) { const w = pv(c, 'bits', 1, 1, 32); return { pins: [{ x: -3, y: 0, w, name: 'A' }, { x: 0, y: 2, w: 1, name: 'EN' }, { x: 3, y: 0, w, o: true, name: 'Y' }], box: [-3, -1.3, 3, 2] }; },
+    lkey: (c) => pv(c, 'bits', 1, 1, BUS_MAX),
+    layout(c) { const w = pv(c, 'bits', 1, 1, BUS_MAX); return { pins: [{ x: -3, y: 0, w, name: 'A' }, { x: 0, y: 2, w: 1, name: 'EN' }, { x: 3, y: 0, w, o: true, name: 'Y' }], box: [-3, -1.3, 3, 2] }; },
     draw(g, c) {
-      const f = g.fg, w = pv(c, 'bits', 1, 1, 32);
+      const f = g.fg, w = pv(c, 'bits', 1, 1, BUS_MAX);
       lead(g, -3, 0, -1.2, 0, 0, w);
       g.poly([[-1.2, -1.2], [-1.2, 1.2], [1.2, 0]], f, true, g.bg);
       lead(g, 0, 2, 0, 0.6, 1, 1);
@@ -344,10 +372,10 @@ ddef('triinv', triDef('Controlled Inverter', true));
 
 /* How a splitter shares its bus out: “1,1,2” or, empty, as evenly as it can. */
 function splitSizes(c) {
-  const W = pv(c, 'bits', 4, 2, 32);
+  const W = pv(c, 'bits', 4, 2, BUS_MAX);
   const txt = String(c.props.split ?? '').trim();
   if (txt) {
-    const a = txt.split(/[\s,;]+/).map((x) => ci(x, 1, 32)).filter((x) => x > 0);
+    const a = txt.split(/[\s,;]+/).map((x) => ci(x, 1, BUS_MAX)).filter((x) => x > 0);
     if (a.length && a.reduce((s, x) => s + x, 0) === W) return a;
   }
   const F = pv(c, 'fan', 4, 1, W), base = Math.floor(W / F), extra = W - base * F;
@@ -357,8 +385,8 @@ ddef('splitter', {
   name: 'Splitter', cat: 'Logic', labelOff: [0, -1],
   desc: 'Splits a bus into narrower ones, or joins them (both ways at once, as a wire does).',
   props: [
-    { key: 'bits', label: 'Bus width', def: 4, min: 2, max: 32, int: true },
-    { key: 'fan', label: 'Fan-out', def: 4, min: 1, max: 32, int: true },
+    { key: 'bits', label: 'Bus width', def: 4, min: 2, max: BUS_MAX, int: true },
+    { key: 'fan', label: 'Fan-out', def: 4, min: 1, max: BUS_MAX, int: true },
     { key: 'split', label: 'Bits per branch', type: 'text', def: '' },
     { key: 'gap', label: 'Spacing', def: 1, min: 1, max: 16, int: true, pins: true },      // (grid steps from branch to branch)
   ],
@@ -391,17 +419,19 @@ ddef('splitter', {
 });
 
 const parseNum = (s) => { s = String(s ?? '').trim().replace(/_/g, ''); const v = /^0x/i.test(s) ? parseInt(s.slice(2), 16) : /^0b/i.test(s) ? parseInt(s.slice(2), 2) : parseInt(s, 10); return Number.isFinite(v) ? v : 0; };
-const constText = (c) => { const w = pv(c, 'bits', 1, 1, 32), m = wmask(w) + 1, v = ((parseNum(c.props.value) % m) + m) % m; return w <= 4 ? String(v) : '0x' + v.toString(16).toUpperCase(); };
+const constVal = (c, w) => { if (w > 32) return BigInt.asUintN(w, wholeOf(c.props.value)); const m = wmask(w) + 1; return ((parseNum(c.props.value) % m) + m) % m; };
+const constText = (c) => { const w = pv(c, 'bits', 1, 1, BUS_MAX), v = constVal(c, w); return w <= 4 ? String(v) : '0x' + v.toString(16).toUpperCase(); };
 /* A part whose value needs more bits than it has says so (def.misfit): { value, bits }. */
 const misfitOf = (v, w) => (v > wmask(w) || v < -(2 ** (w - 1)) ? { value: v, bits: w } : null);
+const wideOr = (x, w) => (w > 32 ? wholeOf(x) : +x || 0);              // (a value that is a number, for a part of w bits)
 ddef('const', {
   name: 'Constant', cat: 'Logic', prefix: 'K', labelOff: (c) => [TYPES.const.lay(c).box[0] - 0.4, 0],
   desc: 'A fixed value: decimal, 0x… hexadecimal or 0b… binary.',
   props: [BITS(), { key: 'value', label: 'Value', type: 'text', def: '1' }],
-  lkey: (c) => pv(c, 'bits', 1, 1, 32) + '/' + constText(c),
-  misfit: (c) => misfitOf(parseNum(c.props.value), pv(c, 'bits', 1, 1, 32)),
+  lkey: (c) => pv(c, 'bits', 1, 1, BUS_MAX) + '/' + constText(c),
+  misfit: (c) => { const w = pv(c, 'bits', 1, 1, BUS_MAX); return misfitOf(w > 32 ? wholeOf(c.props.value) : parseNum(c.props.value), w); },
   layout(c) {
-    const w = pv(c, 'bits', 1, 1, 32), tw = Math.max(1.2, textW(constText(c), 0.8, 600) + 0.6);
+    const w = pv(c, 'bits', 1, 1, BUS_MAX), tw = Math.max(1.2, textW(constText(c), 0.8, 600) + 0.6);
     return { pins: [{ x: 2, y: 0, w, o: true, name: 'Y' }], box: [0.8 - tw, -0.8, 2, 0.8], tw };
   },
   draw(g, c) {
@@ -410,7 +440,7 @@ ddef('const', {
     g.roundRect(0.8 - l.tw, -0.7, l.tw, 1.4, 0.2, g.fg, g.bg);
     g.text(constText(c), 0.8 - l.tw / 2, 0, { size: 0.8, weight: 600, color: g.fg, rotate: true });
   },
-  eval(el, D) { D.out(0, parseNum(el.c.props.value)); },
+  eval(el, D) { const w = el.g[0].length; D.out(0, w > 32 ? constVal(el.c, w) : parseNum(el.c.props.value)); },
 });
 
 /* The logic input: one bit (a toggle), or several (a row of bits, each tapped on its own). */
@@ -422,7 +452,7 @@ function inGeom(w) {
 }
 ddef('logicin', {
   name: 'Logic Input', cat: 'Logic', key: 'h', prefix: 'IN', interactive: true,
-  labelOff: (c) => [pv(c, 'bits', 1, 1, 32) === 1 ? -1.6 : inGeom(pv(c, 'bits', 1, 1, 32)).x0 - 0.3, 0],
+  labelOff: (c) => [pv(c, 'bits', 1, 1, BUS_MAX) === 1 ? -1.6 : inGeom(pv(c, 'bits', 1, 1, BUS_MAX)).x0 - 0.3, 0],
   desc: 'Click to toggle between 0 and 1. With more bits, click a bit to toggle it.',
   props: [
     { key: 'high', label: 'High', type: 'bool', def: false, when: (p) => (+p.bits || 1) === 1 },
@@ -431,17 +461,17 @@ ddef('logicin', {
     { key: 'label', label: 'Label', type: 'text', def: '' },
   ],
   label: (c) => c.props.label || '',
-  lkey: (c) => pv(c, 'bits', 1, 1, 32),
-  misfit: (c) => { const w = pv(c, 'bits', 1, 1, 32); return w === 1 ? null : misfitOf(+c.props.value || 0, w); },
+  lkey: (c) => pv(c, 'bits', 1, 1, BUS_MAX),
+  misfit: (c) => { const w = pv(c, 'bits', 1, 1, BUS_MAX); return w === 1 ? null : misfitOf(wideOr(c.props.value, w), w); },
   layout(c) {
-    const w = pv(c, 'bits', 1, 1, 32);
+    const w = pv(c, 'bits', 1, 1, BUS_MAX);
     if (w === 1) return { pins: [{ x: 2, y: 0, w: 1, o: true, name: 'Y' }], box: [-1.4, -0.8, 2, 0.8] };
     const G = inGeom(w);
     return { pins: [{ x: 2, y: 0, w, o: true, name: 'Y' }], box: [G.x0 - 0.1, G.y0 - 0.1, 2, G.y0 + G.h + 0.1] };
   },
-  valueOf(c) { const w = pv(c, 'bits', 1, 1, 32); return w === 1 ? (c.props.high ? 1 : 0) : (+c.props.value || 0) % (wmask(w) + 1); },
+  valueOf(c) { const w = pv(c, 'bits', 1, 1, BUS_MAX); return w === 1 ? (c.props.high ? 1 : 0) : w > 32 ? BigInt.asUintN(w, wholeOf(c.props.value)) : (+c.props.value || 0) % (wmask(w) + 1); },
   draw(g, c) {
-    const w = pv(c, 'bits', 1, 1, 32);
+    const w = pv(c, 'bits', 1, 1, BUS_MAX);
     if (w === 1) {
       const on = c.props.high;
       lead(g, 0.8, 0, 2, 0, 0, 1);
@@ -462,13 +492,14 @@ ddef('logicin', {
   },
   interact(c, phase, pos) {
     if (phase !== 'click') return false;
-    const w = pv(c, 'bits', 1, 1, 32);
+    const w = pv(c, 'bits', 1, 1, BUS_MAX);
     if (w === 1) { c.props.high = !c.props.high; return true; }
     if (!pos) return false;
     const G = inGeom(w), col = Math.floor((pos[0] - G.x0 - 0.3) / LI_CELL), r = Math.floor(pos[1] - G.y0 - 0.25);
     if (col < 0 || col >= G.cols || r < 0 || r >= G.rows) return false;
     const b = (G.rows - 1 - r) * LI_COLS + (G.cols - 1 - col);
     if (b >= w) return false;
+    if (w > 32) { c.props.value = keepWhole(this.valueOf(c) ^ (1n << BigInt(b))); return true; }
     c.props.value = (this.valueOf(c) ^ (2 ** b)) >>> 0;
     if (w < 32) c.props.value %= 2 ** w;
     return true;
@@ -476,7 +507,7 @@ ddef('logicin', {
   paths: () => [{ pts: [[2, 0], [0.8, 0]], k: 0 }],
   eval(el, D) { D.out(0, TYPES.logicin.valueOf(el.c)); },
   readout(el, S) {
-    const w = pv(el.c, 'bits', 1, 1, 32), v = TYPES.logicin.valueOf(el.c);
+    const w = pv(el.c, 'bits', 1, 1, BUS_MAX), v = TYPES.logicin.valueOf(el.c);
     return w === 1 ? [['State', v ? '1 (high)' : '0 (low)'], ['Voltage', fmtSI(S.V(el.n[0]), 'V')]] : [['Value', `${v} (0x${v.toString(16).toUpperCase()})`]];
   },
 });
@@ -488,6 +519,7 @@ function probeText(codes, radix) {
   if (codes.every((c) => c === 2)) return 'Z';
   if (radix === 'binary') return codes.slice().reverse().map((c) => CODE_CH[c]).join('');
   if (radix === 'hex' || codes.some((c) => c > 1)) return codesText(codes).replace(/^0x/, '');
+  if (codes.length > 32) { const b = codes.reduceRight((m, c) => (m << 1n) | BigInt(c), 0n); return String(radix === 'signed' ? BigInt.asIntN(codes.length, b) : b); }
   let v = 0;
   codes.forEach((c, i) => { if (c === 1) v += 2 ** i; });
   if (radix === 'signed' && codes[codes.length - 1] === 1) v -= 2 ** codes.length;
@@ -500,15 +532,15 @@ ddef('logicout', {
   desc: 'Lights up when its input is 1; X when it is undefined. With more bits, shows the value.',
   props: [BITS(), { key: 'radix', label: 'Shown as', type: 'select', def: 'hex', options: RADIX, when: (p) => (+p.bits || 1) > 1 }, { key: 'label', label: 'Label', type: 'text', def: '' }],
   label: (c) => c.props.label || '',
-  lkey: (c) => pv(c, 'bits', 1, 1, 32) + (c.props.radix || 'hex'),
+  lkey: (c) => pv(c, 'bits', 1, 1, BUS_MAX) + (c.props.radix || 'hex'),
   layout(c) {
-    const w = pv(c, 'bits', 1, 1, 32);
+    const w = pv(c, 'bits', 1, 1, BUS_MAX);
     if (w === 1) return { pins: [{ x: -2, y: 0, w: 1, name: 'A' }], box: [-2, -0.8, 0.8, 0.8] };
     const tw = 0.6 + probeChars(w, c.props.radix || 'hex') * 0.56;
     return { pins: [{ x: -2, y: 0, w, name: 'A' }], box: [-2, -0.8, -0.75 + tw + 0.05, 0.8], tw };
   },
   draw(g, c, el, S) {
-    const w = pv(c, 'bits', 1, 1, 32), codes = el && S && el.g ? el.g[0].map((q) => S.code(q)) : null;
+    const w = pv(c, 'bits', 1, 1, BUS_MAX), codes = el && S && el.g ? el.g[0].map((q) => S.code(q)) : null;
     if (w === 1) {
       const b = codes ? seen(el) : 0, code = !codes ? 0 : codes[0] > 1 ? codes[0] : b > 0.5 ? 1 : 0, on = code === 1, und = code > 1;
       lead(g, -2, 0, -0.75, 0, 0, 1);
@@ -620,8 +652,8 @@ const range = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 ddef('mux', {
   name: 'Multiplexer', cat: 'Plexers', prefix: 'U', labelOff: [0, -1], desc: 'Passes the input its select value picks.',
   props: [SELBITS, BITS()],
-  lkey: (c) => pv(c, 'sel', 1, 1, 5) + '/' + pv(c, 'bits', 1, 1, 32),
-  layout(c) { const s = pv(c, 'sel', 1, 1, 5), w = pv(c, 'bits', 1, 1, 32), n = 2 ** s; return trapLayout(n, 1, true, w, w, s, 'S', range(n, String), ['Y']); },
+  lkey: (c) => pv(c, 'sel', 1, 1, 5) + '/' + pv(c, 'bits', 1, 1, BUS_MAX),
+  layout(c) { const s = pv(c, 'sel', 1, 1, 5), w = pv(c, 'bits', 1, 1, BUS_MAX), n = 2 ** s; return trapLayout(n, 1, true, w, w, s, 'S', range(n, String), ['Y']); },
   draw(g, c) { drawTrap(g, this.lay(c), 'MUX'); },
   eval(el, D) {
     const n = el.g.length - 2, s = n + 1;
@@ -633,8 +665,8 @@ ddef('mux', {
 ddef('demux', {
   name: 'Demultiplexer', cat: 'Plexers', prefix: 'U', labelOff: [0, -1], desc: 'Sends its input to the output its select value picks; the others are 0.',
   props: [SELBITS, BITS()],
-  lkey: (c) => pv(c, 'sel', 1, 1, 5) + '/' + pv(c, 'bits', 1, 1, 32),
-  layout(c) { const s = pv(c, 'sel', 1, 1, 5), w = pv(c, 'bits', 1, 1, 32), n = 2 ** s; return trapLayout(1, n, true, w, w, s, 'S', ['A'], range(n, String)); },
+  lkey: (c) => pv(c, 'sel', 1, 1, 5) + '/' + pv(c, 'bits', 1, 1, BUS_MAX),
+  layout(c) { const s = pv(c, 'sel', 1, 1, 5), w = pv(c, 'bits', 1, 1, BUS_MAX), n = 2 ** s; return trapLayout(1, n, true, w, w, s, 'S', ['A'], range(n, String)); },
   draw(g, c) { drawTrap(g, this.lay(c), 'DMX', 'right'); },
   eval(el, D) {
     const n = el.g.length - 2, s = n + 1, ok = D.ok(s), sel = D.v(s), a = D.codes(0).map((c) => (c > 1 ? 3 : c));
@@ -672,10 +704,10 @@ ddef('encoder', {
 });
 ddef('bitsel', {
   name: 'Bit Selector', cat: 'Plexers', prefix: 'U', labelOff: [0, -1.6], desc: 'Picks one group of bits out of its input, by its select value.',
-  props: [BITS(8), { key: 'out', label: 'Output bits', def: 1, min: 1, max: 32, int: true }],
-  lkey: (c) => pv(c, 'bits', 8, 1, 32) + '/' + pv(c, 'out', 1, 1, 32),
+  props: [BITS(8), { key: 'out', label: 'Output bits', def: 1, min: 1, max: BUS_MAX, int: true }],
+  lkey: (c) => pv(c, 'bits', 8, 1, BUS_MAX) + '/' + pv(c, 'out', 1, 1, BUS_MAX),
   layout(c) {
-    const w = pv(c, 'bits', 8, 1, 32), o = Math.min(w, pv(c, 'out', 1, 1, 32)), s = Math.max(1, Math.ceil(Math.log2(Math.ceil(w / o))));
+    const w = pv(c, 'bits', 8, 1, BUS_MAX), o = Math.min(w, pv(c, 'out', 1, 1, BUS_MAX)), s = Math.max(1, Math.ceil(Math.log2(Math.ceil(w / o))));
     return { pins: [{ x: -2, y: 0, w, name: 'A' }, { x: 0, y: 2, w: s, name: 'S' }, { x: 2, y: 0, w: o, o: true, name: 'Y' }], box: [-2, -1.2, 2, 2] };
   },
   draw(g, c) {
@@ -697,16 +729,17 @@ const bcdDigits = (w) => Math.max(1, Math.ceil(w * Math.log10(2) + 1e-9));
 ddef('bin2bcd', {
   name: 'Binary to BCD', cat: 'Plexers', prefix: 'U', labelOff: [0, -1], desc: 'Splits a binary number into decimal digits, 4 bits each (ones at the bottom).',
   props: [BITS(8)],
-  lkey: (c) => pv(c, 'bits', 8, 1, 32),
+  lkey: (c) => pv(c, 'bits', 8, 1, BUS_MAX),
   layout(c) {
-    const w = pv(c, 'bits', 8, 1, 32), n = bcdDigits(w);
-    return blockLayout({ hw: 2, sp: 2, pins: [{ name: 'A', side: 'l', w }, ...range(n, (i) => ({ name: String(10 ** (n - 1 - i)), side: 'r', w: 4, o: true }))] });
+    const w = pv(c, 'bits', 8, 1, BUS_MAX), n = bcdDigits(w);
+    return blockLayout({ hw: w > 32 ? 5 : 2, sp: 2, pins: [{ name: 'A', side: 'l', w }, ...range(n, (i) => ({ name: String(10 ** (n - 1 - i)), side: 'r', w: 4, o: true }))] });
   },
   draw(g, c) { drawBlock(g, this.lay(c), 'BCD'); },
   eval(el, D) {
     const n = el.g.length - 1;
     if (!D.ok(0)) { for (let i = 1; i <= n; i++) D.fill(i, 3); return; }
     let v = D.v(0);
+    if (typeof v === 'bigint') { for (let i = n; i >= 1; i--) { D.out(i, Number(v % 10n)); v /= 10n; } return; }
     for (let i = n; i >= 1; i--) { D.out(i, v % 10); v = Math.floor(v / 10); }
   },
 });
@@ -734,8 +767,8 @@ ddef('bcd7', {
 /* Arithmetic                                                          */
 /* ------------------------------------------------------------------ */
 
-const W8 = (c) => pv(c, 'bits', 8, 1, 32);
-const big = (v) => BigInt(Math.floor(v));
+const W8 = (c) => pv(c, 'bits', 8, 1, BUS_MAX);
+const big = (v) => (typeof v === 'bigint' ? v : BigInt(Math.floor(v)));
 function arith(name, desc, title, pins, fn, extraProps = []) {
   return {
     name, cat: 'Arithmetic', prefix: 'U', labelOff: [0, -2.6], desc,
@@ -752,6 +785,7 @@ ddef('adder', arith('Adder', 'A + B + carry in.', '+',
   (el, D, w) => {
     const ci0 = D.ctl(2, 0);
     if (!D.ok(0) || !D.ok(1) || ci0 > 1) return allX(D, 3, 4);
+    if (w > 32) { const s = D.v(0) + D.v(1) + BigInt(ci0); D.out(3, s); D.out(4, s >> BigInt(w)); return; }
     const s = D.v(0) + D.v(1) + ci0;
     D.out(3, s % 2 ** w); D.out(4, s >= 2 ** w ? 1 : 0);
   }));
@@ -760,6 +794,7 @@ ddef('subtractor', arith('Subtractor', 'A − B − borrow in.', '−',
   (el, D, w) => {
     const bi = D.ctl(2, 0);
     if (!D.ok(0) || !D.ok(1) || bi > 1) return allX(D, 3, 4);
+    if (w > 32) { const d = D.v(0) - D.v(1) - BigInt(bi); D.out(3, d); D.out(4, d < 0n ? 1 : 0); return; }
     const d = D.v(0) - D.v(1) - bi;
     D.out(3, (d + 2 ** w) % 2 ** w); D.out(4, d < 0 ? 1 : 0);
   }));
@@ -769,20 +804,20 @@ ddef('multiplier', arith('Multiplier', 'A × B + carry in: the low bits, and the
     const cin = D.open(2) ? 0 : D.v(2);
     if (!D.ok(0) || !D.ok(1) || (!D.open(2) && !D.ok(2))) return allX(D, 3, 4);
     const p = big(D.v(0)) * big(D.v(1)) + big(cin), m = 1n << BigInt(w);
-    D.out(3, Number(p % m)); D.out(4, Number((p / m) % m));
+    D.out(3, p % m); D.out(4, (p / m) % m);
   }));
 ddef('divider', arith('Divider', '(Upper : A) ÷ B: quotient and remainder.', '÷',
   (w) => [{ name: 'A', side: 'l', w }, { name: 'B', side: 'l', w }, { name: 'Upper', side: 't', w }, { name: 'Q', side: 'r', w, o: true }, { name: 'R', side: 'r', w, o: true }],
   (el, D, w) => {
     const up = D.open(2) ? 0 : D.v(2), b = D.v(1);
-    if (!D.ok(0) || !D.ok(1) || b === 0 || (!D.open(2) && !D.ok(2))) return allX(D, 3, 4);
+    if (!D.ok(0) || !D.ok(1) || !b || (!D.open(2) && !D.ok(2))) return allX(D, 3, 4);
     const n = (big(up) << BigInt(w)) + big(D.v(0)), m = 1n << BigInt(w);
-    D.out(3, Number((n / big(b)) % m)); D.out(4, Number(n % big(b)));
+    D.out(3, (n / big(b)) % m); D.out(4, n % big(b));
   }));
 ddef('negator', arith('Negator', 'The two’s complement: −A.', '−A',
   (w) => [{ name: 'A', side: 'l', w }, { name: 'Y', side: 'r', w, o: true }],
-  (el, D, w) => { if (!D.ok(0)) return allX(D, 1); D.out(1, (2 ** w - D.v(0)) % 2 ** w); }));
-const signedOf = (v, w) => (w < 32 ? (v >= 2 ** (w - 1) ? v - 2 ** w : v) : v | 0);
+  (el, D, w) => { if (!D.ok(0)) return allX(D, 1); D.out(1, w > 32 ? -D.v(0) : (2 ** w - D.v(0)) % 2 ** w); }));
+const signedOf = (v, w) => (w > 32 ? BigInt.asIntN(w, v) : w < 32 ? (v >= 2 ** (w - 1) ? v - 2 ** w : v) : v | 0);
 ddef('comparator', arith('Comparator', 'Compares A and B: greater, equal, less.', 'CMP',
   (w) => [{ name: 'A', side: 'l', w }, { name: 'B', side: 'l', w }, { name: '>', side: 'r', w: 1, o: true }, { name: '=', side: 'r', w: 1, o: true }, { name: '<', side: 'r', w: 1, o: true }],
   (el, D, w) => {
@@ -805,8 +840,8 @@ ddef('bitadder', arith('Bit Counter', 'How many of A’s bits are 1.', 'Σ1',
   (w) => [{ name: 'A', side: 'l', w }, { name: 'N', side: 'r', w: Math.ceil(Math.log2(w + 1)), o: true }],
   (el, D) => { const a = D.codes(0); if (a.some((c) => c > 1)) return allX(D, 1); D.out(1, a.reduce((s, c) => s + c, 0)); }));
 
-/* Floating point: IEEE 754 single (32 bits) or half (16 bits) precision. */
-const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
+/* Floating point: IEEE 754 double (64 bits), single (32) or half (16) precision. */
+const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer), F64 = new Float64Array(1), B64 = new BigUint64Array(F64.buffer);
 function toHalf(x) {
   F32[0] = x; const b = U32[0], s = (b >>> 16) & 0x8000, e = ((b >>> 23) & 0xff) - 127 + 15, m = b & 0x7fffff;
   if (Number.isNaN(x)) return 0x7e00;
@@ -820,10 +855,17 @@ function fromHalf(h) {
   if (e === 31) return m ? NaN : s * Infinity;
   return s * (1 + m / 1024) * 2 ** (e - 15);
 }
-const fpW = (c) => (c.props.format === 'half' ? 16 : 32);
-const fpGet = (v, w) => (w === 16 ? fromHalf(v) : (U32[0] = v, F32[0]));
-const fpPut = (x, w) => (w === 16 ? toHalf(x) : (F32[0] = x, U32[0]));
-const FPFMT = { key: 'format', label: 'Format', type: 'select', def: 'single', options: ['single', 'half'] };
+const fpW = (c) => (c.props.format === 'half' ? 16 : c.props.format === 'double' ? 64 : 32);
+const fpGet = (v, w) => (w === 64 ? (B64[0] = v, F64[0]) : w === 16 ? fromHalf(v) : (U32[0] = v, F32[0]));
+const fpPut = (x, w) => (w === 64 ? (F64[0] = x, B64[0]) : w === 16 ? toHalf(x) : (F32[0] = x, U32[0]));
+/** A whole number of more than 32 bits for a floating-point one: cut to 53 bits with the last telling that something was lost, so that it is rounded only once. */
+function fpFrom(v, w) {
+  if (typeof v !== 'bigint') return v;
+  if (w === 64) return Number(v);
+  const a = v < 0n ? -v : v, s = Math.max(0, a.toString(2).length - 53), q = a >> BigInt(s), x = Number((a & ((1n << BigInt(s)) - 1n)) ? q | 1n : q) * 2 ** s;
+  return v < 0n ? -x : x;
+}
+const FPFMT = { key: 'format', label: 'Format', type: 'select', def: 'single', options: ['double', 'single', 'half'], names: { double: 'Double (64 bits)' } };
 const FPOPS = { add: (a, b) => a + b, subtract: (a, b) => a - b, multiply: (a, b) => a * b, divide: (a, b) => a / b, minimum: Math.min, maximum: Math.max, 'square root': (a) => Math.sqrt(a) };
 const FP_SIGN = { add: '+', subtract: '−', multiply: '×', divide: '÷', minimum: 'min', maximum: 'max', 'square root': '√' };
 function fpDef(name, desc, pins, fn, props, title) {
@@ -854,7 +896,7 @@ ddef('int2fp', fpDef('Integer to FP', 'Turns an integer into a floating-point nu
   (el, D, w) => {
     if (!D.ok(0)) return allX(D, 1);
     const n = el.g[0].length, v = el.c.props.signed === 'signed' ? signedOf(D.v(0), n) : D.v(0);
-    D.out(1, fpPut(v, w));
+    D.out(1, fpPut(fpFrom(v, w), w));
   }, [BITS(8, 'Integer bits'), { key: 'signed', label: 'Numbers', type: 'select', def: 'signed', options: ['unsigned', 'signed'] }, FPFMT], () => 'I→F'));
 ddef('fp2int', fpDef('FP to Integer', 'Turns a floating-point number into an integer (rounded toward zero, clamped).',
   (w, c) => [{ name: 'A', side: 'l', w }, { name: 'Y', side: 'r', w: W8(c), o: true }],
@@ -862,6 +904,7 @@ ddef('fp2int', fpDef('FP to Integer', 'Turns a floating-point number into an int
     if (!D.ok(0)) return allX(D, 1);
     const n = el.g[1].length, x = Math.trunc(fpGet(D.v(0), w)), sg = el.c.props.signed === 'signed';
     if (Number.isNaN(x)) return allX(D, 1);
+    if (n > 32) { const m = 2 ** (sg ? n - 1 : n), least = sg ? -m : 0; D.out(1, x >= m ? wmask(sg ? n - 1 : n) : x <= least ? big(least) : BigInt(x)); return; }
     const lo = sg ? -(2 ** (n - 1)) : 0, hi = sg ? 2 ** (n - 1) - 1 : 2 ** n - 1, v = clamp(x, lo, hi);
     D.out(1, v < 0 ? v + 2 ** n : v);
   }, [BITS(8, 'Integer bits'), { key: 'signed', label: 'Numbers', type: 'select', def: 'signed', options: ['unsigned', 'signed'] }, FPFMT], () => 'F→I'));
@@ -880,40 +923,47 @@ ddef('register', {
   eval(el, D) {
     const st = el.st;
     if (D.ctl(4, 0) === 1) { st.v = 0; st.x = 0; }
-    else if (D.rise(2) && D.ctl(1, 1) === 1) { const cs = D.codes(0); st.v = D.v(0); st.x = cs.reduce((m, c, i) => (c > 1 ? m + 2 ** i : m), 0); }
+    else if (D.rise(2) && D.ctl(1, 1) === 1) { const cs = D.codes(0); st.v = D.v(0); st.x = cs.length > 32 ? cs.reduce((m, c, i) => (c > 1 ? m | (1n << BigInt(i)) : m), 0n) : cs.reduce((m, c, i) => (c > 1 ? m + 2 ** i : m), 0); }
     D.out(3, st.v, st.x);
   },
   more: (el) => [['Stored', '0x' + (el.st?.v ?? 0).toString(16).toUpperCase()]],
 });
+/** Where a counter of w bits ends: its maximum value, or all ones. */
+function counterTop(c, w) {
+  const m = wmask(w);
+  if (w > 32) { const x = wholeOf(c.props.max); return x > 0n && x < m ? x : m; }
+  return +c.props.max > 0 ? Math.min(+c.props.max, m) : m;
+}
 ddef('counter', {
   name: 'Counter', cat: 'Memory', prefix: 'U', labelOff: [0, -2.6], desc: 'Counts on each rising clock while EN is 1 (or not wired), down while DN is 1. LD loads D; CLR clears; C is 1 at the end of the count.',
   optTerms: 1,
-  misfit: (c) => misfitOf(+c.props.max || 0, pv(c, 'bits', 4, 1, 32)),
-  props: [BITS(4), { key: 'max', label: 'Maximum value', def: 0, min: 0, hint: '0: all ones' }, { key: 'dir', label: 'Direction', type: 'select', def: 'up', options: ['up', 'down'] }, { key: 'edge', label: 'Clock edges', type: 'select', def: 'rising edges', options: ['rising edges', 'both edges'] }],
-  lkey: (c) => pv(c, 'bits', 4, 1, 32),
+  misfit: (c) => { const w = pv(c, 'bits', 4, 1, BUS_MAX); return misfitOf(wideOr(c.props.max, w), w); },
+  props: [BITS(4), { key: 'max', label: 'Maximum value', def: 0, min: 0, whole: true, hint: '0: all ones' }, { key: 'dir', label: 'Direction', type: 'select', def: 'up', options: ['up', 'down'] }, { key: 'edge', label: 'Clock edges', type: 'select', def: 'rising edges', options: ['rising edges', 'both edges'] }],
+  lkey: (c) => pv(c, 'bits', 4, 1, BUS_MAX),
   layout(c) {
-    const w = pv(c, 'bits', 4, 1, 32);
+    const w = pv(c, 'bits', 4, 1, BUS_MAX);
     return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'D', side: 'l', w }, { name: 'LD', side: 'l', w: 1 }, { name: 'EN', side: 'l', w: 1 }, { name: 'CLK', side: 'l', w: 1, clk: true }, { name: 'Q', side: 'r', w, o: true, row: 0 }, { name: 'C', side: 'r', w: 1, o: true, row: 3 }, { name: 'CLR', side: 'b', w: 1, at: 0 }, { name: 'DN', side: 'b', w: 1, at: 2 }] });
   },
   draw(g, c) { drawBlock(g, this.lay(c), 'CTR'); },
   setup(el) { el.st.v = 0; },
   eval(el, D) {
-    const st = el.st, w = el.g[0].length, top = (+el.c.props.max > 0 ? Math.min(+el.c.props.max, wmask(w)) : wmask(w)), down = el.c.props.dir === 'down' || D.ctl(7, 0) === 1;
-    if (D.ctl(6, 0) === 1) st.v = 0;
+    const st = el.st, w = el.g[0].length, top = counterTop(el.c, w), one = w > 32 ? 1n : 1, zero = one - one, down = el.c.props.dir === 'down' || D.ctl(7, 0) === 1;
+    if (w > 32) st.v = big(st.v);
+    if (D.ctl(6, 0) === 1) st.v = zero;
     else if (el.c.props.edge === 'both edges' ? D.turn(3) : D.rise(3)) {
-      if (D.ctl(1, 0) === 1) st.v = D.v(0) % (top + 1);
-      else if (D.ctl(2, 1) === 1) st.v = down ? (st.v <= 0 ? top : st.v - 1) : (st.v >= top ? 0 : st.v + 1);
+      if (D.ctl(1, 0) === 1) st.v = D.v(0) % (top + one);
+      else if (D.ctl(2, 1) === 1) st.v = down ? (st.v <= 0 ? top : st.v - one) : (st.v >= top ? zero : st.v + one);
     }
-    D.out(4, st.v); D.out(5, (down ? st.v === 0 : st.v === top) ? 1 : 0);
+    D.out(4, st.v); D.out(5, (down ? st.v === zero : st.v === top) ? 1 : 0);
   },
   more: (el) => [['Count', String(el.st?.v ?? 0)]],
 });
 ddef('shiftreg', {
   name: 'Shift Register', cat: 'Memory', prefix: 'U', labelOff: [0, -1], desc: 'On each rising clock (while SH is 1 or not wired) its stages move along by one, D coming in at Q0.',
   props: [BITS(1), { key: 'stages', label: 'Stages', def: 8, min: 1, max: 32, int: true }],
-  lkey: (c) => pv(c, 'bits', 1, 1, 32) + '/' + pv(c, 'stages', 8, 1, 32),
+  lkey: (c) => pv(c, 'bits', 1, 1, BUS_MAX) + '/' + pv(c, 'stages', 8, 1, 32),
   layout(c) {
-    const w = pv(c, 'bits', 1, 1, 32), n = pv(c, 'stages', 8, 1, 32);
+    const w = pv(c, 'bits', 1, 1, BUS_MAX), n = pv(c, 'stages', 8, 1, 32);
     return blockLayout({ hw: 3, sp: 1, center: false, pins: [{ name: 'D', side: 'l', w, row: 0 }, { name: 'SH', side: 'l', w: 1, row: 2 }, { name: 'CLK', side: 'l', w: 1, clk: true, row: 4 }, ...range(n, (i) => ({ name: 'Q' + i, side: 'r', w, o: true })), { name: 'CLR', side: 'b', w: 1 }] });
   },
   draw(g, c) { drawBlock(g, this.lay(c), 'SRG', { titleSize: 0.6 }); },
@@ -927,35 +977,68 @@ ddef('shiftreg', {
   },
 });
 
-/* ROM contents: numbers in hexadecimal, separated by spaces, commas or new lines (“3*FF” repeats). */
+/* ROM contents: numbers in hexadecimal, separated by spaces, commas or new lines (“3*FF” repeats). wide: BigInts, for words of more than 32 bits. */
 const romCache = new Map();
-function romWords(text) {
-  let a = romCache.get(text);
+const MEM_SHOWN = 2 ** 20;                    // (as many words as contents can have, and as the window shows)
+function romWords(text, wide = false) {
+  const key = wide ? '\0' + text : text;
+  let a = romCache.get(key);
   if (a) return a;
   a = [];
+  const word = wide ? (t) => { const m = t.match(/^[0-9a-f]+/i); return m ? BigInt('0x' + m[0]) : 0n; } : (t) => { const v = parseInt(t, 16); return Number.isFinite(v) ? v : 0; };
   for (const t of String(text || '').split(/[\s,;]+/)) {
     if (!t) continue;
     const m = t.match(/^(\d+)\*([0-9a-fA-F]+)$/);
-    if (m) { for (let i = 0; i < Math.min(+m[1], 65536); i++) a.push(parseInt(m[2], 16)); }
-    else { const v = parseInt(t.replace(/^0x/i, ''), 16); a.push(Number.isFinite(v) ? v : 0); }
-    if (a.length > 65536) break;
+    if (m) { const v = word(m[2]); for (let i = 0; i < Math.min(+m[1], MEM_SHOWN); i++) a.push(v); }
+    else a.push(word(t.replace(/^0x/i, '')));
+    if (a.length > MEM_SHOWN) break;
   }
-  romCache.set(text, a);
+  romCache.set(key, a);
   if (romCache.size > 50) romCache.delete(romCache.keys().next().value);
   return a;
 }
-const ADDR = { key: 'addr', label: 'Address bits', def: 4, min: 1, max: 16, int: true };
+const ADDR = { key: 'addr', label: 'Address bits', def: 4, min: 1, max: BUS_MAX, int: true };
+const addrBits = (c) => pv(c, 'addr', 4, 1, BUS_MAX);
 /* A memory's contents: its words (as many as its addresses), from its text (as above), and back to
    text: hexadecimal, a run of four or more of the same word as “n*word”, the zeros at the end left out. */
-const memSize = (c) => 2 ** pv(c, 'addr', 4, 1, 16);
+const memSize = (c) => 2 ** addrBits(c);
+const memShown = (c) => Math.min(memSize(c), MEM_SHOWN);
+const memArray = (n, w) => (w > 32 ? new BigUint64Array(n) : new Uint32Array(n));
+/* The words of a memory with more than 16 address bits: only the pages something was written to are there, the rest is 0.
+   So 24 bits take what is used of them, and 64 are possible. An address is a number, or a BigInt beyond 32 bits. */
+const PAGE = 256, PAGES_MAX = 2 ** 18;
+class BigMem {
+  constructor(w) { this.wide = w > 32; this.zero = this.wide ? 0n : 0; this.pages = new Map(); this.count = 0; this.full = false; }
+  page(a) { return typeof a === 'bigint' ? a >> 8n : Math.floor(a / PAGE); }
+  get(a) { const p = this.pages.get(this.page(a)); return p ? p[typeof a === 'bigint' ? Number(a & 255n) : a % PAGE] : this.zero; }
+  set(a, v) {
+    const k = this.page(a), i = Number(typeof a === 'bigint' ? a & 255n : a % PAGE);
+    let p = this.pages.get(k);
+    if (!p) {
+      if (!v) return;
+      if (this.pages.size >= PAGES_MAX) { this.full = true; return; }       // (64 million words: the browser's memory ends too)
+      this.pages.set(k, p = memArray(PAGE, this.wide ? 64 : 32));
+    }
+    this.count += (v ? 1 : 0) - (p[i] ? 1 : 0);
+    p[i] = v;
+  }
+  clear() { this.pages.clear(); this.count = 0; this.full = false; }
+  /** The first n words, and these put in their place. */
+  first(n) { const a = memArray(n, this.wide ? 64 : 32); for (let i = 0; i < n; i += PAGE) { const p = this.pages.get(this.key(i)); if (p) a.set(p.subarray(0, Math.min(PAGE, n - i)), i); } return a; }
+  put(a) { for (let i = 0; i < a.length; i++) this.set(this.by ? BigInt(i) : i, a[i]); }
+  key(i) { return this.page(this.by ? BigInt(i) : i); }
+}
+const memFits = (m, c) => { const w = W8(c), a = addrBits(c); return a > 16 ? m instanceof BigMem && m.wide === w > 32 && m.by === a > 32 : (w > 32 ? m instanceof BigUint64Array : m instanceof Uint32Array) && m.length === memSize(c); };
 function memFromText(c) {
-  const n = memSize(c), m = wmask(W8(c)), a = new Uint32Array(n), w = romWords(c.props.data);
-  for (let i = 0; i < n && i < w.length; i++) a[i] = (w[i] >>> 0) & m;
-  return a;
+  const a = addrBits(c), wb = W8(c), m = wmask(wb), w = romWords(c.props.data, wb > 32), n = memShown(c);
+  const big = a > 16 ? new BigMem(wb) : null, out = big ? null : memArray(n, wb);
+  if (big) big.by = a > 32;                             // (by: its addresses are BigInts)
+  for (let i = 0; i < n && i < w.length; i++) { const v = wb > 32 ? w[i] & m : ((w[i] >>> 0) & m) >>> 0; if (big) big.set(big.by ? BigInt(i) : i, v); else out[i] = v; }
+  return big || out;
 }
 function memToText(a, w) {
   let end = a.length;
-  while (end > 0 && a[end - 1] === 0) end--;
+  while (end > 0 && !a[end - 1]) end--;
   const d = Math.max(1, Math.ceil(w / 4)), out = [];
   for (let i = 0; i < end;) {
     let j = i + 1;
@@ -968,30 +1051,30 @@ function memToText(a, w) {
   for (let i = 0; i < out.length; i += 16) lines.push(out.slice(i, i + 16).join(' '));
   return lines.join('\n');
 }
-/* The words a memory shows now: a RAM's as the simulation has them, a ROM's (or a RAM's before it runs) from its contents. */
+/* The words a memory shows now: a RAM's as the simulation has them, a ROM's (or a RAM's before it runs) from its contents. Of a big one, the first. */
 function memWords(c, el) {
-  if (c.type === 'ram' && el?.st?.mem instanceof Uint32Array && el.st.mem.length === memSize(c)) return el.st.mem;
-  return memFromText(c);
+  const m = c.type === 'ram' && memFits(el?.st?.mem, c) ? el.st.mem : memFromText(c);
+  return m instanceof BigMem ? m.first(memShown(c)) : m;
 }
-const memMisfit = (c) => { const w = W8(c), m = wmask(w), v = romWords(c.props.data).find((x) => x > m); return v === undefined ? null : { value: '0x' + v.toString(16).toUpperCase(), bits: w }; };
+const memMisfit = (c) => { const w = W8(c), m = wmask(w), v = romWords(c.props.data, w > 32).find((x) => x > m); return v === undefined ? null : { value: '0x' + v.toString(16).toUpperCase(), bits: w }; };
 const memInspect = (app, host, c) => app.actions(host, [['chip', 'Contents…', () => MemEdit.open(app, c), 'wide']]);
 
 ddef('rom', {
   name: 'ROM', cat: 'Memory', prefix: 'U', labelOff: [0, -2.6], desc: 'Read-only memory: Q is the word at address A. Contents… shows and edits its words.',
   props: [ADDR, BITS(8), { key: 'data', label: 'Contents (hex)', type: 'multiline', tells: 'its words, in hex, from address 0', def: '00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F', hidden: true }],
-  lkey: (c) => pv(c, 'addr', 4, 1, 16) + '/' + W8(c),
-  layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'A', side: 'l', w: pv(c, 'addr', 4, 1, 16) }, { name: 'Q', side: 'r', w: W8(c), o: true }] }); },
+  lkey: (c) => addrBits(c) + '/' + W8(c),
+  layout(c) { return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'A', side: 'l', w: addrBits(c) }, { name: 'Q', side: 'r', w: W8(c), o: true }] }); },
   draw(g, c) { drawBlock(g, this.lay(c), 'ROM'); },
   inspect: memInspect, misfit: memMisfit,
-  eval(el, D) { if (!D.ok(0)) return allX(D, 1); D.out(1, (romWords(el.c.props.data)[D.v(0)] || 0) & wmask(el.g[1].length)); },
+  eval(el, D) { if (!D.ok(0)) return allX(D, 1); const w = el.g[1].length, a = D.v(0); D.out(1, w > 32 ? romWords(el.c.props.data, true)[a] || 0 : (romWords(el.c.props.data)[a] || 0) & wmask(w)); },
 });
 ddef('ram', {
   name: 'RAM', cat: 'Memory', prefix: 'U', labelOff: [0, -2.6],
   desc: 'Q is the word at address A while OE is 1 (or not wired; at 0 it floats); on a rising clock while WE is 1 it stores D there. CLR clears it. Contents… shows and edits its words.',
   props: [ADDR, BITS(8), { key: 'data', label: 'Contents (hex)', type: 'multiline', tells: 'its words, in hex, from address 0', def: '', hidden: true }],
-  lkey: (c) => pv(c, 'addr', 4, 1, 16) + '/' + W8(c),
+  lkey: (c) => addrBits(c) + '/' + W8(c),
   layout(c) {
-    const a = pv(c, 'addr', 4, 1, 16), w = W8(c);
+    const a = addrBits(c), w = W8(c);
     return blockLayout({ hw: 3, sp: 2, pins: [{ name: 'A', side: 'l', w: a }, { name: 'D', side: 'l', w }, { name: 'WE', side: 'l', w: 1 }, { name: 'OE', side: 'l', w: 1 }, { name: 'CLK', side: 'l', w: 1, clk: true }, { name: 'Q', side: 'r', w, o: true }, { name: 'CLR', side: 'b', w: 1 }] });
   },
   draw(g, c) { drawBlock(g, this.lay(c), 'RAM'); },
@@ -1000,15 +1083,16 @@ ddef('ram', {
   // pins: A 0, D 1, WE 2, OE 3, CLK 4, Q 5, CLR 6
   eval(el, D) {
     const st = el.st;
-    if (!(st.mem instanceof Uint32Array) || st.mem.length !== memSize(el.c)) st.mem = memFromText(el.c);
-    if (D.ctl(6, 0) === 1) st.mem.fill(0);
-    else if (D.rise(4) && D.ctl(2, 0) === 1 && D.ok(0)) st.mem[D.v(0)] = D.ok(1) ? D.v(1) : 0;
+    if (!memFits(st.mem, el.c)) st.mem = memFromText(el.c);
+    const M = st.mem, big = M instanceof BigMem, none = el.g[5].length > 32 ? 0n : 0;
+    if (D.ctl(6, 0) === 1) { if (big) M.clear(); else M.fill(none); }
+    else if (D.rise(4) && D.ctl(2, 0) === 1 && D.ok(0)) { const v = D.ok(1) ? D.v(1) : none; if (big) M.set(D.v(0), v); else M[D.v(0)] = v; }
     const oe = D.ctl(3, 1);
     if (oe === 0) return D.fill(5, 2);
     if (oe !== 1 || !D.ok(0)) return allX(D, 5);
-    D.out(5, st.mem[D.v(0)] || 0);
+    D.out(5, (big ? M.get(D.v(0)) : M[D.v(0)]) || 0);
   },
-  more: (el) => [['Words stored', String(el.st?.mem ? el.st.mem.reduce((n, v) => n + (v ? 1 : 0), 0) : 0)]],
+  more: (el) => [...(el.st?.mem?.full ? [['State', 'full: no more words can be stored']] : []), ['Words stored', el.st?.mem instanceof BigMem ? String(el.st.mem.count) : String(el.st?.mem ? el.st.mem.reduce((n, v) => n + (v ? 1 : 0), 0) : 0)]],
 });
 
 /* ------------------------------------------------------------------ */
@@ -1047,15 +1131,16 @@ const Stick = {
 ddef('slider', {
   name: 'Slider', cat: 'Logic', prefix: 'SL', labelOff: [0, -1.4], interactive: true,
   desc: 'Drag its knob: puts out a number, from 0 to all ones.',
-  props: [BITS(4), { key: 'value', label: 'Value', def: 0, min: 0 }],
-  label: (c) => String(Math.min(+c.props.value || 0, wmask(pv(c, 'bits', 4, 1, 32)))),
-  misfit: (c) => misfitOf(+c.props.value || 0, pv(c, 'bits', 4, 1, 32)),
-  lkey: (c) => pv(c, 'bits', 4, 1, 32),
-  layout(c) { return { pins: [{ x: 4, y: 0, w: pv(c, 'bits', 4, 1, 32), o: true, name: 'Y' }], box: [-4, -1, 4, 1] }; },
-  frac(c) { const m = wmask(pv(c, 'bits', 4, 1, 32)); return Math.min(+c.props.value || 0, m) / m; },
+  props: [BITS(4), { key: 'value', label: 'Value', def: 0, min: 0, whole: true }],
+  now(c, w = pv(c, 'bits', 4, 1, BUS_MAX)) { const v = wideOr(c.props.value, w), m = wmask(w); return v > m ? m : v; },
+  label: (c) => String(TYPES.slider.now(c)),
+  misfit: (c) => { const w = pv(c, 'bits', 4, 1, BUS_MAX); return misfitOf(wideOr(c.props.value, w), w); },
+  lkey: (c) => pv(c, 'bits', 4, 1, BUS_MAX),
+  layout(c) { return { pins: [{ x: 4, y: 0, w: pv(c, 'bits', 4, 1, BUS_MAX), o: true, name: 'Y' }], box: [-4, -1, 4, 1] }; },
+  frac(c) { const m = wmask(pv(c, 'bits', 4, 1, BUS_MAX)); return Number(this.now(c)) / Number(m); },
   draw(g, c) {
     const f = g.fg, x = -2.7 + 5 * this.frac(c);          // (the track: -2.7 to 2.3, the same room left at both ends)
-    lead(g, 3, 0, 4, 0, 0, pv(c, 'bits', 4, 1, 32));
+    lead(g, 3, 0, 4, 0, 0, pv(c, 'bits', 4, 1, BUS_MAX));
     g.roundRect(-3.4, -0.9, 6.4, 1.8, 0.3, f, g.bg);
     g.line(-2.7, 0, 2.3, 0, g.muted, 2);
     g.line(-2.7, 0, x, 0, g.on, 2);
@@ -1064,23 +1149,23 @@ ddef('slider', {
   grabs: (c, p) => p[0] > -3.4 && p[0] < 3 && Math.abs(p[1]) < 0.9,
   interact(c, phase, pos) {
     if ((phase !== 'down' && phase !== 'drag') || !pos) return false;
-    const m = wmask(pv(c, 'bits', 4, 1, 32)), v = Math.round(clamp((pos[0] + 2.7) / 5, 0, 1) * m);
-    if (v === +c.props.value) return false;
+    const m = wmask(pv(c, 'bits', 4, 1, BUS_MAX)), v = keepWhole(partOf(m, clamp((pos[0] + 2.7) / 5, 0, 1)));
+    if (v === c.props.value) return false;
     c.props.value = v;
     return true;
   },
-  eval(el, D) { D.out(0, Math.min(+el.c.props.value || 0, wmask(el.g[0].length))); },
+  eval(el, D) { D.out(0, TYPES.slider.now(el.c, el.g[0].length)); },
 });
 ddef('joystick', {
   name: 'Joystick', cat: 'Logic', prefix: 'JS', labelOff: [0, -3], interactive: true,
   desc: 'Drag its knob: puts out X and Y, from 0 to all ones (the middle when let go).',
   props: [BITS(4), ...Stick.props],
   label: (c) => TYPES.joystick.values(c).join(', '),
-  values(c) { const m = wmask(pv(c, 'bits', 4, 1, 32)); return Stick.at(c).map((u) => Math.round(u * m)); },
-  lkey: (c) => pv(c, 'bits', 4, 1, 32),
-  layout(c) { const w = pv(c, 'bits', 4, 1, 32); return { pins: [{ x: 4, y: -1, w, o: true, name: 'X' }, { x: 4, y: 1, w, o: true, name: 'Y' }], box: [-2.6, -2.6, 4, 2.6] }; },
+  values(c) { const m = wmask(pv(c, 'bits', 4, 1, BUS_MAX)); return Stick.at(c).map((u) => partOf(m, u)); },
+  lkey: (c) => pv(c, 'bits', 4, 1, BUS_MAX),
+  layout(c) { const w = pv(c, 'bits', 4, 1, BUS_MAX); return { pins: [{ x: 4, y: -1, w, o: true, name: 'X' }, { x: 4, y: 1, w, o: true, name: 'Y' }], box: [-2.6, -2.6, 4, 2.6] }; },
   draw(g, c) {
-    const w = pv(c, 'bits', 4, 1, 32);
+    const w = pv(c, 'bits', 4, 1, BUS_MAX);
     lead(g, 2.5, -1, 4, -1, 0, w); lead(g, 2.5, 1, 4, 1, 1, w);
     Stick.draw(g, c);
     g.text('X', 2.2, -1, { size: 0.45, align: 'right', color: g.muted, rotate: true });

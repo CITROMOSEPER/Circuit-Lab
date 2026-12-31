@@ -51,7 +51,7 @@ on a side gets a 2-step lead outside the body; the body grows to fit its pins.
 kind (drawing only): input, output, bidirectional, power, passive.
 Pin names have no spaces; in formulas write odd names in backticks: \`\` \`CS+\` \`\`.
 Pins with the same name (two GNDs) are joined inside the part. A bus is one pin
-with its number of bits in square brackets: \`D[8]\` (2 to 32 bits; only for the
+with its number of bits in square brackets: \`D[8]\` (2 to 64 bits; only for the
 Logic section, and for the bus pins of logic parts in the Netlist).
 
     - 1 1A left 2 input
@@ -147,7 +147,9 @@ Numbers (with SI prefixes, 0x… or 0b…), parameters, pins, remembered values,
 \`t\` (time, s) and \`pi\`. Operators: \`+ - * / %\`, shifts \`<< >>\`, comparisons
 \`< <= > >= == !=\`, \`!\` (not), \`& | ^\` and \`~\` (bit by bit on numbers), \`&& ||\`, and
 \`a ? b : c\`. Bits: \`x[3]\`, \`x[7:4]\`, and \`{a, b[3:0]}\` puts bits together, the
-highest first. Functions: V(pin) V(pin, pin) bit(x, n) min max abs sign sqrt exp
+highest first. In a part with a pin of more than 32 bits, whole numbers are exact
+however long they get (a division that leaves something over is not a whole
+number: write \`(a - a % b) / b\`). Functions: V(pin) V(pin, pin) bit(x, n) min max abs sign sqrt exp
 log log10 pow sin cos tan asin acos atan atan2 tanh floor ceil round
 clamp(x, lo, hi) if(c, a, b); only in Logic: rising(pin) falling(pin) and
 after(time, x), what x was that long ago. A time shorter than the circuit's time
@@ -214,7 +216,8 @@ function lexFormula(src, known = () => false) {
       if (/^(?:\d+\.?\d*|\.\d+)[eE]$/.test(s.slice(i, j)) && /[-+]/.test(s[j]) && /\d/.test(s[j + 1] || '')) { j += 2; while (j < s.length && /\d/.test(s[j])) j++; }
       const w = s.slice(i, j), lit = s.slice(j).match(/^\[\d+\]/);
       if (lit && known(w + lit[0])) { out.push({ t: 'id', v: w + lit[0], quoted: true }); i = j + lit[0].length; continue; }      // (pins called A[0], A[1]…)
-      if (INT_RE.test(w)) out.push({ t: 'num', v: Number(w) });
+      if (INT_RE.test(w)) out.push({ t: 'num', v: Number(w), x: tidy(BigInt(w)) });
+      else if (/^\d+$/.test(w)) out.push({ t: 'num', v: parseSI(w), x: tidy(BigInt(w)) });
       else if (NUM_RE.test(w)) out.push({ t: 'num', v: parseSI(w) });
       else out.push({ t: 'id', v: w });
       i = j; continue;
@@ -243,6 +246,31 @@ function bitsAt(x, lo, w) {
   const v = Math.floor(x / 2 ** lo), m = 2 ** w;
   return ((v % m) + m) % m;
 }
+/* In a part with a pin of more than 32 bits, whole numbers are exact at any length: a number while that is exact, a BigInt
+   beyond (tidy, js/digital.js). Parts without one work as they always did, to the last bit. */
+const isWhole = (v) => typeof v === 'bigint' || (typeof v === 'number' && Number.isInteger(v));
+function bitsExact(x, lo, w) {
+  if (!(lo >= 0) || lo > 4096) return 0;
+  if (typeof x !== 'bigint') { x = Math.floor(x); if (!Number.isFinite(x)) return 0; if (x >= 0 && w <= 52 && Number.isSafeInteger(x)) return Math.floor(x / 2 ** lo) % 2 ** w; x = BigInt(x); }
+  return tidy(BigInt.asUintN(w, x >> BigInt(lo)));
+}
+function exactOp(op, a, b) {
+  if (isWhole(a) && isWhole(b)) {
+    const quick = typeof a === 'number' && typeof b === 'number';
+    if (op === '+' || op === '-' || op === '*') {
+      if (quick) { const r = op === '+' ? a + b : op === '-' ? a - b : a * b; if (Number.isSafeInteger(r)) return r; }
+      const x = BigInt(a), y = BigInt(b); return tidy(op === '+' ? x + y : op === '-' ? x - y : x * y);
+    }
+    if ((op === '<<' || op === '>>') && b >= 0 && b <= 4096) return tidy(op === '<<' ? BigInt(a) << BigInt(b) : BigInt(a) >> BigInt(b));
+    if ((op === '/' || op === '%') && !quick && b != 0) { const x = BigInt(a), y = BigInt(b); if (op === '%') return tidy(x % y); if (x % y === 0n) return tidy(x / y); }
+  }
+  a = Number(a); b = Number(b);
+  return op === '+' ? a + b : op === '-' ? a - b : op === '*' ? a * b : op === '/' ? a / b : op === '%' ? a % b : op === '<<' ? a * 2 ** Math.floor(b) : Math.floor(a / 2 ** Math.floor(b));
+}
+const EXACT_FUNCS = {
+  floor: (x) => x, ceil: (x) => x, round: (x) => x, abs: (x) => (x < 0 ? -x : x), min: (...a) => a.reduce((m, x) => (x < m ? x : m)), max: (...a) => a.reduce((m, x) => (x > m ? x : m)),
+  clamp: (x, a, b) => { const y = x < b ? x : b; return y > a ? y : a; },
+};
 
 /*
  * Compile a formula. ctx: resolve(name) gives a function (env) => value for a bare name, or throws;
@@ -257,19 +285,22 @@ function compileFormula(src, ctx) {
   const peek = () => toks[p], next = () => toks[p++];
   const isOp = (v) => toks[p] && toks[p].t === 'op' && toks[p].v === v;
   const expect = (v) => { if (!isOp(v)) throw new Error(`“${v}” is missing`); p++; };
-  const num = (x) => (x === Z_STATE ? NaN : +x);
+  const exact = !!ctx.exact, bitsOf = exact ? bitsExact : bitsAt;
+  const num = (x) => (x === Z_STATE ? NaN : typeof x === 'bigint' ? x : +x);
   const mark = (fn, w, volts) => { fn.w = w; fn.volts = !!volts; return fn; };
   const bin = (sub, ops, make) => () => {
     let a = sub();
     while (toks[p] && toks[p].t === 'op' && ops.includes(toks[p].v)) a = make(next().v, a, sub());
     return a;
   };
-  const arith = (f) => (op, l, r) => mark((env) => f(op, num(l(env)), num(r(env))), undefined, l.volts || r.volts);
+  const arith = (f) => (op, l, r) => mark(exact ? (env) => exactOp(op, num(l(env)), num(r(env))) : (env) => f(op, num(l(env)), num(r(env))), undefined, l.volts || r.volts);
   const both = (l, r) => (l.w && r.w ? Math.max(l.w, r.w) : undefined);
   const whole = (v) => typeof v === 'number' && Number.isInteger(v);
+  // (exact: a long or negative one as a BigInt; Boolean logic on those is the same)
+  const long = (v) => typeof v === 'bigint' || v < 0 || v > 4294967295;
   const bitwise = (ints, bools) => (op, l, r) => {
     if (op.length > 1 || l.volts || r.volts || !ctx.edges || both(l, r) === 1) return mark((env) => bools(truth(l(env)), truth(r(env))), 1);
-    return mark((env) => { const a = l(env), b = r(env); return whole(a) && whole(b) ? ints(a, b) >>> 0 : bools(truth(a), truth(b)); }, both(l, r));
+    return mark((env) => { const a = l(env), b = r(env); if (exact && isWhole(a) && isWhole(b) && (long(a) || long(b))) return tidy(ints(BigInt(a), BigInt(b))); return whole(a) && whole(b) ? ints(a, b) >>> 0 : bools(truth(a), truth(b)); }, both(l, r));
   };
   const pinArg = (a, fname) => {
     if (!a || a.t !== 'id') throw new Error(`“${fname}” is written ${fname}(pin)`);
@@ -288,21 +319,21 @@ function compileFormula(src, ctx) {
     }
     const at = ternary();
     expect(']');
-    return { lo: (env) => Math.floor(num(at(env))), w: 1 };
+    return { lo: (env) => Math.floor(Number(num(at(env)))), w: 1 };
   };
   const post = (e) => {
     while (isOp('[')) {
       p++;
       const s = slice(), x = e;
       if (!ctx.edges) throw new Error('[ ] only works in the Logic section');
-      e = mark((env) => bitsAt(num(x(env)), s.lo(env), s.w), s.w);
+      e = mark((env) => bitsOf(num(x(env)), s.lo(env), s.w), s.w);
     }
     return e;
   };
   const primary = () => {
     const t = next();
     if (!t) throw new Error('the formula ends too soon');
-    if (t.t === 'num') { const v = t.v; return () => v; }
+    if (t.t === 'num') { const v = exact ? t.x ?? t.v : t.v; return () => v; }
     if (t.t === 'text') { const v = t.v; return () => v; }
     if (t.t === 'op' && t.v === '(') { const e = ternary(); expect(')'); return post(e); }
     if (t.t === 'op' && t.v === '{') {
@@ -310,6 +341,7 @@ function compileFormula(src, ctx) {
       do { items.push(ternary()); } while (isOp(',') && ++p);
       expect('}');
       if (items.some((e) => !e.w)) throw new Error('“{ }” needs a number of bits: write x[3:0]');
+      if (exact) return post(mark((env) => tidy(items.reduce((v, e) => (v << BigInt(e.w)) | BigInt(bitsExact(num(e(env)) || 0, 0, e.w)), 0n)), items.reduce((n, e) => n + e.w, 0)));
       return post(mark((env) => items.reduce((v, e) => v * 2 ** e.w + bitsAt(num(e(env)) || 0, 0, e.w), 0), items.reduce((n, e) => n + e.w, 0)));
     }
     if (t.t === 'op' && (t.v === '-' || t.v === '+')) { const e = primary(); return t.v === '-' ? mark((env) => -num(e(env)), undefined, e.volts) : e; }
@@ -317,6 +349,7 @@ function compileFormula(src, ctx) {
     if (t.t === 'op' && t.v === '~') {
       const e = primary(), w = e.w;
       if (!w) throw new Error('“~” needs a number of bits: write x[3:0]');
+      if (exact) return mark((env) => tidy((1n << BigInt(w)) - 1n - BigInt(bitsExact(num(e(env)) || 0, 0, w))), w);
       return mark((env) => 2 ** w - 1 - bitsAt(num(e(env)) || 0, 0, w), w);
     }
     if (t.t !== 'id') throw new Error(`“${t.v}” is out of place`);
@@ -346,11 +379,12 @@ function compileFormula(src, ctx) {
         if (!ctx.edges) throw new Error('after() only works in the Logic section');
         if (args.length !== 2) throw new Error('“after” is written after(time, x)');
         const [d, x] = args, site = ctx.sites = (ctx.sites || 0) + 1;
-        return mark((env) => env.after(site, num(d(env)), x(env)), x.w, x.volts);
+        return mark((env) => env.after(site, Number(num(d(env))), x(env)), x.w, x.volts);
       }
       const f = Object.hasOwn(FUNCS, name) ? FUNCS[name] : null;
       if (!f) throw new Error(`there is no function “${name}”`);
       if (ARITY[name] ? args.length !== ARITY[name] : !args.length) throw new Error(`“${name}” is written ${name}(${name === 'clamp' ? 'x, lo, hi' : name === 'bit' ? 'x, n' : ARITY[name] === 1 ? 'x' : 'a, b'})`);
+      if (exact) { const g = Object.hasOwn(EXACT_FUNCS, name) ? EXACT_FUNCS[name] : null; return mark((env) => { const v = args.map((a) => num(a(env))); return name === 'bit' ? bitsExact(v[0], Math.floor(Number(v[1])), 1) : g && v.some((x) => typeof x === 'bigint') ? g(...v) : f(...v.map(Number)); }, name === 'bit' ? 1 : undefined, args.some((a) => a.volts)); }
       return mark((env) => f(...args.map((a) => num(a(env)))), name === 'bit' ? 1 : undefined, args.some((a) => a.volts));
     }
     const M = ctx.mem?.(name);
@@ -359,7 +393,7 @@ function compileFormula(src, ctx) {
       p++;
       const at = ternary();
       expect(']');
-      return post(mark((env) => env.word(name, num(at(env)))));
+      return post(mark((env) => env.word(name, Number(num(at(env))))));
     }
     if (!t.quoted) {
       if (name === 'pi') return () => Math.PI;
@@ -557,7 +591,7 @@ function compilePart(text, opt = {}) {
     if (!m || stems[m[1]] > 1) continue;
     const w = m[2] !== undefined ? +m[2] + 1 : +m[3];
     line = p.line;
-    if (w > 32) err('Pins', `“${p.name}”: from 2 to 32`);
+    if (w > BUS_MAX) err('Pins', `“${p.name}”: from 2 to 64`);
     else if (w > 1) { p.name = m[1]; p.w = w; }
   }
   const pinIx = new Map();
@@ -569,7 +603,7 @@ function compilePart(text, opt = {}) {
   }
   line = heads.pins || 0;
   if (!pins.length) err('Pins', 'the part has no pins');
-  const hasBus = pins.some((p) => p.w > 1);
+  const hasBus = pins.some((p) => p.w > 1), exact = pins.some((p) => p.w > 32);
 
   // Where the side pins go, and the body's size.
   const sides = { left: [], right: [], top: [], bottom: [] };
@@ -649,13 +683,13 @@ function compilePart(text, opt = {}) {
       last = { name: m[1], size, words: [], line }; mems.set(m[1], last); vals = m[3] || '';
     } else if (/^[-*]\s/.test(s) || !last) { err('Memory', `can’t read “${s}”`); return; }
     for (const w of vals.split(/[\s,]+/).filter(Boolean)) {
-      const v = INT_RE.test(w) ? Number(w) : NUM_RE.test(w.replace(/^-/, '')) ? parseSI(w) : NaN;
-      if (!Number.isFinite(v)) { err('Memory', `“${w}” isn’t a number`); return; }
+      const v = exact && (INT_RE.test(w) || /^\d+$/.test(w)) ? tidy(BigInt(w)) : INT_RE.test(w) ? Number(w) : NUM_RE.test(w.replace(/^-/, '')) ? parseSI(w) : NaN;
+      if (!Number.isFinite(Number(v))) { err('Memory', `“${w}” isn’t a number`); return; }
       if (last.words.length >= last.size) { err('Memory', `“${last.name}” has more values than its ${last.size} words`); return; }
       last.words.push(v);
     }
   });
-  for (const m of mems.values()) { m.init = new Float64Array(m.size); m.init.set(m.words); }
+  for (const m of mems.values()) { if (exact) m.init = Array.from({ length: m.size }, (_, i) => m.words[i] ?? 0); else { m.init = new Float64Array(m.size); m.init.set(m.words); } }
 
   // Formulas
   const usedPins = new Set();
@@ -697,7 +731,7 @@ function compilePart(text, opt = {}) {
   });
   const nothing = (n) => new Error(pinIx.has('~' + n) ? `the pin is called “~${n}”` : `“${n}” isn’t a pin, a parameter or a value set here`);
   const logicCtx = {
-    edges: true, node: pinOf, known, width, mem, sites: 0,
+    edges: true, exact, node: pinOf, known, width, mem, sites: 0,
     resolve: (n, deps, mark) => {
       if (pinIx.has(n)) {
         const k = pinOf(n), w = pins[k].w;
@@ -724,7 +758,7 @@ function compilePart(text, opt = {}) {
   for (const n of ['high', 'low']) if (read.filter((q) => q.ts.some((t) => t.value === n)).length > 1) delete rails[n];
   const eqs = [];
   const eqCtx = {
-    node: pinOf, known, width, mem,
+    exact, node: pinOf, known, width, mem,
     resolve: (n, deps, mark) => {
       if (pinIx.has(n)) { const k = pinOf(n); if (pins[k].w > 1) throw new Error(`“${n}” is a bus, not a single pin`); deps.add(k); return mark((env) => env.V(k), undefined, true); }
       if (logicVars.has(n)) return (env) => env.get(n);
@@ -875,21 +909,22 @@ function hashText(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { 
 /* Logic and equations: how the part takes part in the simulation (see the Simulator's stamp/accept).
    st.out: what each single pin is driven to (0, 1 or z); st.o: the bits of each bus. */
 function attachBehaviour(def, { pins, logic, eqs, mems, rails, assigned, defaults, special, vars: names }) {
+  const exact = pins.some((p) => p.w > 32), bitsOf = exact ? bitsExact : bitsAt, sum = (codes) => tidy(codes.reduceRight((m, c) => (m << 1n) | BigInt(c), 0n));
   const N = pins.length, outPins = [...assigned].filter((k) => pins[k].w === 1);
   const vEqs = eqs.filter((q) => q.kind === 'V'), iEqs = eqs.filter((q) => q.kind === 'I');
-  const spec = (el, n, d) => { if (!special.has(n)) return d; const v = +(names.has(n) ? el.st.vars[n] : paramValue(el.c.props[n] ?? defaults[n])); return Number.isFinite(v) ? v : d; };
-  const num = (v) => { v = +v; return Number.isFinite(v) ? v : 0; };
+  const spec = (el, n, d) => { if (!special.has(n)) return d; const v = Number(names.has(n) ? el.st.vars[n] : paramValue(el.c.props[n] ?? defaults[n])); return Number.isFinite(v) ? v : d; };
+  const num = (v) => { if (typeof v === 'bigint') return v; v = +v; return Number.isFinite(v) ? v : 0; }, real = (v) => Number(num(v));
   const highOf = (el) => spec(el, 'high', LOGIC_HIGH), lowOf = (el) => spec(el, 'low', 0);
   const thOf = (el) => spec(el, 'threshold', special.has('high') ? (highOf(el) + lowOf(el)) / 2 : LOGIC_TH);
   const env = (el, S, over) => {
     const st = el.st, vars = st.vars;
     const V = (k) => { const n = el.n[k]; if (over && over.has(n)) return over.get(n); return S ? S.V(n) : 0; };
     const bool = (k) => (V(k) > thOf(el) ? 1 : 0);
-    const net = (k) => { const g = el.g?.[k]; let v = 0; if (S && g) for (let i = 0; i < g.length; i++) if (S.code(g[i]) === 1) v += 2 ** i; return v; };
+    const net = (k) => { const g = el.g?.[k]; if (exact && S && g) return sum(g.map((q) => (S.code(q) === 1 ? 1 : 0))); let v = 0; if (S && g) for (let i = 0; i < g.length; i++) if (S.code(g[i]) === 1) v += 2 ** i; return v; };
     return {
       t: S ? S.t : 0, V, bool, bus: net,
       out: (k) => (st.out[k] === Z_STATE ? bool(k) : st.out[k] ? 1 : 0),
-      busOut: (k) => { const o = st.o[k]; let v = 0; const on = o.includes(2) ? net(k) : 0; for (let i = 0; i < o.length; i++) if (o[i] === 1 || (o[i] === 2 && bitsAt(on, i, 1))) v += 2 ** i; return v; },
+      busOut: (k) => { const o = st.o[k]; let v = 0; const on = o.includes(2) ? net(k) : 0; if (exact) return sum(Array.from(o, (c, i) => (c === 1 || (c === 2 && bitsExact(on, i, 1)) ? 1 : 0))); for (let i = 0; i < o.length; i++) if (o[i] === 1 || (o[i] === 2 && bitsAt(on, i, 1))) v += 2 ** i; return v; },
       rising: (k) => (!S?.boot && !st.prev[k] && V(k) > thOf(el) ? 1 : 0),
       falling: (k) => (!S?.boot && st.prev[k] && !(V(k) > thOf(el)) ? 1 : 0),
       get: (n) => vars[n] ?? 0,
@@ -910,7 +945,7 @@ function attachBehaviour(def, { pins, logic, eqs, mems, rails, assigned, default
     if (pins[k].w === 1) { st.out[k] = v === Z_STATE ? Z_STATE : (typeof v === 'number' && Number.isNaN(v) ? 0 : v ? 1 : 0); return; }
     const o = st.o[k];
     if (v !== Z_STATE) v = num(v);
-    for (let i = 0; i < w; i++) if (lo + i < o.length && lo + i >= 0) o[lo + i] = v === Z_STATE ? 2 : bitsAt(v, i, 1);
+    for (let i = 0; i < w; i++) if (lo + i < o.length && lo + i >= 0) o[lo + i] = v === Z_STATE ? 2 : bitsOf(v, i, 1);
   };
   const runLogic = (el, S) => {
     const st = el.st, e = env(el, S), late = special.has('delay');
@@ -920,11 +955,12 @@ function attachBehaviour(def, { pins, logic, eqs, mems, rails, assigned, default
       if (late && q.ts.some((t) => t.pin !== undefined)) v = e.after('o' + n, spec(el, 'delay', 0), v);
       let up = 0;                                            // (the bits already given out, from the lowest: the last target)
       for (let i = q.ts.length - 1; i >= 0; i--) {
-        const t = q.ts[i], w = t.w || 1, x = v === Z_STATE || !q.many ? v : bitsAt(num(v), up, w);
+        const t = q.ts[i], w = t.w || 1, x = v === Z_STATE || !q.many ? v : bitsOf(num(v), up, w);
         up += w;
-        const lo = typeof t.lo === 'function' ? Math.floor(num(t.lo(e))) : t.lo || 0;
+        const lo = typeof t.lo === 'function' ? Math.floor(real(t.lo(e))) : t.lo || 0;
         if (t.pin !== undefined) drive(st, t.pin, lo, w, x);
         else if (t.mem) { const M = (st.mem ||= Object.create(null))[t.mem] ||= mems.get(t.mem).init.slice(); if (lo >= 0 && lo < M.length) M[lo] = num(x); }
+        else if (t.part && exact) { const was = num(st.vars[t.value]), b = isWhole(was) ? was : Math.floor(was); if (lo >= 0 && lo <= 4096) st.vars[t.value] = tidy(BigInt(b) + ((BigInt(bitsExact(num(x), 0, w)) - BigInt(bitsExact(b, lo, w))) << BigInt(lo))); }
         else if (t.part) { const was = num(st.vars[t.value]); st.vars[t.value] = was + (bitsAt(num(x), 0, w) - bitsAt(was, lo, w)) * 2 ** lo; }
         else st.vars[t.value] = x;
       }
@@ -955,11 +991,11 @@ function attachBehaviour(def, { pins, logic, eqs, mems, rails, assigned, default
     // Equations, linearised about the present guess (Newton): f(V) ≈ f(V0) + Σ ∂f/∂Vk (Vk − V0k).
     const lin = (q) => {
       const nodes = [...new Set(q.deps.map((k) => el.n[k]))];
-      const e0 = env(el, S), f0 = num(q.fn(e0));
+      const e0 = env(el, S), f0 = real(q.fn(e0));
       const g = nodes.map((n) => {
         if (n <= 0) return 0;
         const over = new Map([[n, S.V(n) + H]]);
-        return (num(q.fn(env(el, S, over))) - f0) / H;
+        return (real(q.fn(env(el, S, over))) - f0) / H;
       });
       return { nodes, f0, g };
     };
@@ -993,7 +1029,7 @@ function attachBehaviour(def, { pins, logic, eqs, mems, rails, assigned, default
     }
     let row = el.vrow;
     for (const q of vEqs) { const i = S.I(row++); ti[q.a] += i; if (q.b >= 0) ti[q.b] -= i; }
-    for (const q of iEqs) { const i = num(q.fn(env(el, S))); ti[q.a] += i; if (q.b >= 0) ti[q.b] -= i; }
+    for (const q of iEqs) { const i = real(q.fn(env(el, S))); ti[q.a] += i; if (q.b >= 0) ti[q.b] -= i; }
     el.ti = ti;
   };
   def.accept = (el, S) => { def.currents(el, S); if (logic.length) runLogic(el, S); };

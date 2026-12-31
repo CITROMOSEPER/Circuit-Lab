@@ -41,7 +41,7 @@ def('vco', {
   name: 'Oscillator (VCO)', cat: 'Synthesizer', prefix: 'U', ...blockPart(VCO_LS[1], 'VCO'),
   desc: 'Four waves at once, ±5 V, from slow to beyond hearing. Each volt that reaches CV through 100 kΩ makes it an octave higher; several can be added there. PW: the width of the pulse, 0 to 5 V. OUT: the wave that SEL chooses, 0 to 5 V. With digital control, CV, PW and SEL are buses: the frequency, the width, and a bit for each wave. SYNC OUT goes high as each cycle ends; SYNC IN going high starts the cycle anew.',
   props: [{ key: 'dig', label: 'Digital control', type: 'bool', def: false }, { key: 'f', label: 'Frequency at 0 V', unit: 'Hz', def: 261.6256, min: 1e-4, max: 20000, when: (p) => !p.dig },
-    { key: 'step', label: 'Each step of CV', unit: 'Hz', def: 1, min: 1e-4, max: 20000, when: (p) => p.dig }, { key: 'fbits', label: 'CV bits', def: 16, min: 2, max: 32, int: true, when: (p) => p.dig }, { key: 'pbits', label: 'PW bits', def: 8, min: 2, max: 32, int: true, when: (p) => p.dig },
+    { key: 'step', label: 'Each step of CV', unit: 'Hz', def: 1, min: 1e-4, max: 20000, when: (p) => p.dig }, { key: 'fbits', label: 'CV bits', def: 16, min: 2, max: BUS_MAX, int: true, when: (p) => p.dig }, { key: 'pbits', label: 'PW bits', def: 8, min: 2, max: BUS_MAX, int: true, when: (p) => p.dig },
     { key: 'sync', label: 'Sync pins', type: 'bool', def: true, old: false, pins: true }],
   label: (c) => (c.props.dig ? '' : fmtSI(c.props.f, 'Hz')),
   as: (c) => (c.props.dig ? VCO_DIG : null),
@@ -103,8 +103,8 @@ def('vco', {
 
 const VCO_DIG = ddef('vcodig', {
   name: 'Oscillator (VCO)', cat: 'Synthesizer', prefix: 'U', between: true, props: TYPES.vco.props,
-  lkey: (c) => `${pv(c, 'fbits', 16, 2, 32)},${pv(c, 'pbits', 8, 2, 32)},${!!c.props.sync}`,
-  layout: (c) => vcoLayout(c.props.sync, { w: pv(c, 'fbits', 16, 2, 32) }, { w: pv(c, 'pbits', 8, 2, 32) }, { w: 4 }, { w: 1, a: true }),
+  lkey: (c) => `${pv(c, 'fbits', 16, 2, BUS_MAX)},${pv(c, 'pbits', 8, 2, BUS_MAX)},${!!c.props.sync}`,
+  layout: (c) => vcoLayout(c.props.sync, { w: pv(c, 'fbits', 16, 2, BUS_MAX) }, { w: pv(c, 'pbits', 8, 2, BUS_MAX) }, { w: 4 }, { w: 1, a: true }),
   draw: TYPES.vco.draw, wave: TYPES.vco.wave, jump: TYPES.vco.jump, pulse: TYPES.vco.pulse, took: TYPES.vco.took,
   setup(el) { Object.assign(el.st, { ph: 0, f: 0, pw: 0.5, y: [0, 0, 0, 0], sel: 0, mix: 0, ...vcoSync() }); },
   out(st) { const m = st.mix || 2, y = st.y; let v = 0, n = 0; for (let k = 0; k < 4; k++) if ((m >> k) & 1) { v += y[k]; n++; } return v / n; },
@@ -116,7 +116,7 @@ const VCO_DIG = ddef('vcodig', {
   },
   eval(el, D) {
     const st = el.st, c = el.c;
-    if (D.ok(0)) st.f = Math.min(20000, D.v(0) * (+c.props.step || 0)); if (D.ok(1)) st.pw = clamp(D.v(1) / 2 ** el.g[1].length, 0.05, 0.95); if (D.ok(2)) st.mix = D.v(2);
+    if (D.ok(0)) st.f = Math.min(20000, Number(D.v(0)) * (+c.props.step || 0)); if (D.ok(1)) st.pw = clamp(Number(D.v(1)) / 2 ** el.g[1].length, 0.05, 0.95); if (D.ok(2)) st.mix = D.v(2);
   },
   aaccept(el, S, ti) { const st = el.st, n = el.n, on = S.mode === 'tran'; for (let k = 0; k < 4; k++) ti[k + 3] = outI(S, n[k + 3], on ? st.y[k] : 0); ti[7] = outI(S, n[7], on ? this.out(st) : 0); if (n.length > 8) ti[9] = outI(S, n[9], on ? st.so : 0); },
   measure: TYPES.vco.measure,

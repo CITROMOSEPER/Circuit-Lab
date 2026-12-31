@@ -3,6 +3,8 @@
 // where it is drawn by hand or tried out on a bench (js/partbench.js), and what is wrong with it below. The
 // file's text is the only thing edited: the form and the drawing change lines of it, and it is read again.
 
+/** A number typed for a bus (null: it isn't one): exact, up to 64 bits. */
+const busNumber = (t) => { t = String(t).trim(); if (INT_RE.test(t) || /^\d+$/.test(t)) return tidy(BigInt(t)); const v = t ? Number(t) : NaN; return v >= 0 && Number.isInteger(v) ? v : null; };
 const PE_KINDS = ['input', 'output', 'bidirectional', 'power', 'passive'];
 const PE_SIDES = ['left', 'right', 'top', 'bottom', 'at'];
 const PE_TIMES = [1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 0.1, 1, 10];
@@ -794,7 +796,7 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
       const out = pe.r.def.outs.has(p.k), kinds = out ? [['open', 'Output'], ...(p.w > 1 ? [] : [['load', 'Resistor to ground'], ['pull', 'Resistor to 5 V']])] : p.w > 1 ? [['open', 'Not connected'], ['logic', 'Number']] : [['open', 'Not connected'], ['logic', 'Logic level'], ['volts', 'Voltage'], ['ground', 'Ground'], ['clock', 'Clock'], ['sine', 'Sine'], ['load', 'Resistor to ground'], ['pull', 'Resistor to 5 V'], ['amps', 'Current']];
       const d = p.drive, val = document.createElement('span'); val.className = 'pe-val';
       const num = (v, unit, f, o) => val.append(this.numberInput(v, unit, f, o));
-      if (d.kind === 'logic' && p.w > 1) { const i = document.createElement('input'); i.className = 'field mono'; i.type = 'text'; i.value = '0x' + (d.v || 0).toString(16).toUpperCase(); i.setAttribute('aria-label', 'Number'); i.onchange = () => { const v = Number(i.value); if (v >= 0 && Number.isInteger(v)) set(p, { ...p.drive, v: v % 2 ** p.w }); i.value = '0x' + p.drive.v.toString(16).toUpperCase(); }; i.onkeydown = (e) => { if (e.key === 'Enter') i.blur(); }; val.append(i); }
+      if (d.kind === 'logic' && p.w > 1) { const i = document.createElement('input'); i.className = 'field mono'; i.type = 'text'; i.value = '0x' + (d.v || 0).toString(16).toUpperCase(); i.setAttribute('aria-label', 'Number'); i.onchange = () => { const v = busNumber(i.value); if (v !== null) set(p, { ...p.drive, v: bitsExact(v, 0, p.w) }); i.value = '0x' + p.drive.v.toString(16).toUpperCase(); }; i.onkeydown = (e) => { if (e.key === 'Enter') i.blur(); }; val.append(i); }
       else if (d.kind === 'logic') val.append(this.toggle(d.v, (v) => set(p, { ...p.drive, v: +v })));
       else if (d.kind === 'volts') num(d.v, 'V', (v) => set(p, { ...p.drive, v }));
       else if (d.kind === 'amps') num(d.v, 'A', (v) => set(p, { ...p.drive, v }));
@@ -856,10 +858,10 @@ Object.defineProperties(PartsMixin, Object.getOwnPropertyDescriptors({
     const f = pe.field = document.createElement('input'), stage = $('#pe-canvas').parentElement, W = Math.max(84, c.w * v.s + 20), H = Math.max(28, c.h * v.s);
     f.type = 'text'; f.className = 'seq-name pe-value'; f.value = was; f.spellcheck = false; f.autocomplete = 'off'; f.placeholder = bus ? '0x0' : '5 V'; f.setAttribute('aria-label', bus ? 'Number' : 'Value');
     Object.assign(f.style, { width: W + 'px', height: H + 'px', left: clamp(v.x + (c.x + c.w / 2) * v.s - W / 2, 4, Math.max(4, stage.clientWidth - W - 4)) + 'px', top: clamp(v.y + (c.y + c.h / 2) * v.s - H / 2, 4, Math.max(4, stage.clientHeight - H - 4)) + 'px' });
-    const read = () => { const t = f.value.trim(), n = bus ? (t ? Number(t) : NaN) : parseSI(t); return Number.isFinite(n) && (!bus || (n >= 0 && Number.isInteger(n))) && !(d.kind === 'load' && n < 1e-3) && !(d.kind === 'clock' && n < 1e-6) ? n : null; };
+    const read = () => { const t = f.value.trim(); if (bus) return busNumber(t); const n = parseSI(t); return Number.isFinite(n) && !(d.kind === 'load' && n < 1e-3) && !(d.kind === 'clock' && n < 1e-6) ? n : null; };
     f.done = (keep) => {
       if (pe.field !== f) return; pe.field = null; const n = keep && f.value.trim() !== was ? read() : null; f.remove(); if (n === null || !pe.bench || pe.bench.pin(p.name) !== p) return;
-      this.pePut(p, bus ? { kind: 'logic', v: n % 2 ** p.w } : d.kind === 'amps' ? { ...d, v: n } : d.kind === 'load' ? { ...d, r: n } : d.kind === 'clock' ? { ...d, f: n } : d.kind === 'sine' ? { ...d, amp: n } : { kind: 'volts', v: n }); this.pePins();
+      this.pePut(p, bus ? { kind: 'logic', v: bitsExact(n, 0, p.w) } : d.kind === 'amps' ? { ...d, v: n } : d.kind === 'load' ? { ...d, r: n } : d.kind === 'clock' ? { ...d, f: n } : d.kind === 'sine' ? { ...d, amp: n } : { kind: 'volts', v: n }); this.pePins();
     };
     f.oninput = () => f.classList.toggle('bad', !!f.value.trim() && read() === null);
     f.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); f.done(false); } else if (e.key === 'Enter') { if (f.value.trim() && read() === null) { f.classList.add('shake'); setTimeout(() => f.classList.remove('shake'), 400); } else f.done(true); } });
